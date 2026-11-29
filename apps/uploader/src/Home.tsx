@@ -20,7 +20,7 @@ export function Home({ session }: { session: Session }) {
   return (
     <main className="h-full overflow-y-auto">
       <div className="max-w-[880px] mx-auto px-6 py-10 flex flex-col gap-10">
-        <a href="#send" className={`h-32 flex items-center justify-center bg-ink text-paper border-2 border-ink hover:opacity-90 ${press} ${focusRing}`}>
+        <a href="#send" className={`h-24 flex items-center justify-center bg-ink text-paper border-2 border-ink hover:opacity-90 ${press} ${focusRing}`}>
           <span className="font-display text-title font-[600] leading-tight">Upload photos</span>
         </a>
         {!(uploads && !uploads.length) && <Uploads uploads={uploads} counts={counts} failed={failed} />}

@@ -108,7 +108,7 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
                 details.resolve({ site: site!, deploymentID: deploymentId(site!.locationID, date), comments: notes.trim() });
                 setStep('send');
               }}
-              className={`${bigPrimary} h-[72px] px-12`}
+              className={`${bigPrimary} px-8`}
             >
               Finish
             </button>
@@ -169,7 +169,7 @@ function SitePicker({ sites, chosen, onPick }: { sites: Site[]; chosen?: Site; o
         aria-label="Find a site"
         autoComplete="off"
         spellCheck={false}
-        className="w-full h-16 px-4 border-2 border-ink bg-panel text-lead text-ink placeholder:text-inkMute focus:outline focus:outline-[3px] focus:outline-offset-2 focus:outline-accent"
+        className="w-full h-12 px-4 border-2 border-ink bg-panel text-lead text-ink placeholder:text-inkMute focus:outline focus:outline-[3px] focus:outline-offset-2 focus:outline-accent"
       />
       <ul aria-label="Sites" className="h-[min(52dvh,440px)] overflow-y-auto border border-rule bg-panel">
         {!shown.length && <li className="px-4 py-4 text-body text-inkSoft">No site has that name. Try a shorter word.</li>}
@@ -177,7 +177,7 @@ function SitePicker({ sites, chosen, onPick }: { sites: Site[]; chosen?: Site; o
           <li key={s.locationID} className="border-b border-ruleSoft last:border-b-0">
             <button
               onClick={() => onPick(s)}
-              className={`w-full min-h-16 px-4 py-2 flex items-center gap-3 text-left text-lead ${
+              className={`w-full min-h-14 px-4 py-2 flex items-center gap-3 text-left text-lead ${
                 s.locationID === chosen?.locationID ? 'bg-mark text-ink' : 'text-ink hover:bg-paperHover'
               } ${focusRing} -outline-offset-[3px]`}
             >
@@ -200,7 +200,7 @@ function SitePicker({ sites, chosen, onPick }: { sites: Site[]; chosen?: Site; o
 function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onPick: (d: string) => void }) {
   const [other, setOther] = useState(date !== daysAgo(0) && date !== daysAgo(1) && date !== guess ? date : '');
   const choice = (iso: string, label: string) => (
-    <button onClick={() => onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ')} w-full justify-between`}>
+    <button onClick={() => onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
       <span>{label}</span>
       <span className="text-body font-[400] text-inkSoft">{longDay(iso)}</span>
     </button>
@@ -220,9 +220,9 @@ function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onP
           value={other}
           max={daysAgo(0)}
           onChange={(e) => setOther(e.target.value)}
-          className={`h-14 px-3 border border-rule bg-panel text-body text-ink ${focusRing}`}
+          className={`h-12 px-3 border border-rule bg-panel text-body text-ink ${focusRing}`}
         />
-        <button disabled={!/^\d{4}-\d{2}-\d{2}$/.test(other) || other > daysAgo(0)} onClick={() => onPick(other)} className={`${bigPrimary} h-14 px-6`}>
+        <button disabled={!/^\d{4}-\d{2}-\d{2}$/.test(other) || other > daysAgo(0)} onClick={() => onPick(other)} className={bigPrimary}>
           Next
         </button>
       </div>
@@ -281,7 +281,7 @@ function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: Ca
                 in <span className="font-mono text-body text-ink">{folderOf(card)}</span>
               </p>
             )}
-            <button onClick={onNext} className={`${bigPrimary} h-[72px] px-12`}>
+            <button onClick={onNext} className={`${bigPrimary} px-8`}>
               Next
             </button>
           </>
@@ -292,7 +292,7 @@ function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: Ca
                 {state === 'failed' ? 'That folder couldn’t be read. Try again.' : 'No photos in that folder. Choose another one.'}
               </p>
             )}
-            <button onClick={() => picker.current!.click()} className={`${bigPrimary} h-[72px] px-12`}>
+            <button onClick={() => picker.current!.click()} className={`${bigPrimary} px-8`}>
               Choose the folder
             </button>
             <p className="text-body text-inkSoft">or drag it here</p>
@@ -473,7 +473,7 @@ function UploadBar({ upload, card }: { upload: Upload; card: CardFile[] }) {
   const c = counts(upload, card);
   const { speed, left } = usePace(upload.progress, card);
   return (
-    <div className="h-[76px] mb-6 flex flex-col justify-center gap-2 px-4 border border-ruleSoft bg-panel" data-testid="upload-bar">
+    <div className="h-16 mb-6 flex flex-col justify-center gap-2 px-4 border border-ruleSoft bg-panel" data-testid="upload-bar">
       <Bar pct={c.pct} />
       <p className="text-detail text-inkSoft tabular-nums truncate">
         {!upload.online
@@ -535,7 +535,7 @@ function Done({ outcome, line, card }: { outcome: Outcome; line: string; card: C
   return (
     <main className="h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-[72px] pb-10 flex flex-col items-start gap-6">
-        <p aria-hidden className="w-20 h-20 grid place-items-center rounded-full bg-ok text-paper text-hero">
+        <p aria-hidden className="w-16 h-16 grid place-items-center rounded-full bg-ok text-paper text-hero">
           ✓
         </p>
         <h1 className="font-display text-hero leading-tight font-[600] text-ink" data-testid="saved">
@@ -557,11 +557,11 @@ function Done({ outcome, line, card }: { outcome: Outcome; line: string; card: C
         )}
         <div className="mt-4 flex flex-wrap gap-4">
           {outcome.cardHasPhotos && (
-            <a href={`${TAG_URL}#card=${encodeURIComponent(outcome.deploymentID)}`} className={`${bigPrimary} h-[72px] px-12`}>
+            <a href={`${TAG_URL}#card=${encodeURIComponent(outcome.deploymentID)}`} className={`${bigPrimary} px-8`}>
               Tag them now
             </a>
           )}
-          <a href="#" className={`${bigSecondary} h-[72px]`}>
+          <a href="#" className={bigSecondary}>
             Back to the start
           </a>
         </div>
