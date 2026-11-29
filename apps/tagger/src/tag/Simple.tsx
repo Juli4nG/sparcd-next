@@ -72,6 +72,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   const [filter, setFilter] = useState<GridFilter>('all');
   const [brighten, setBrighten] = useState(0);
   const [moveOn, setMoveOn] = useMoveOn();
+  const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const undoFocus = useRef<number[]>([]);
   const latest = useRef(tags);
@@ -105,6 +106,11 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   const no = (i: number) => (i + 1).toLocaleString();
   const nameOf = (t: PhotoTag) => (t.observationType === 'blank' ? 'Blank' : (byKey.get(t.key)?.name ?? (t.scientificName || 'Unknown')));
   const moveTo = (i: number) => {
+    // A photo seen moments ago loads and settles again before it takes tags.
+    if (i !== focus) {
+      setLoaded(undefined);
+      setSettled(undefined);
+    }
     setFocus(i);
     setCount(1);
   };
@@ -145,7 +151,8 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
 
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (dialogOpen()) return;
+    // Keys pressed in the header, like the app menu, aren't meant for the photo.
+    if (dialogOpen() || (e.target instanceof Element && e.target !== document.body && !screen.current?.contains(e.target))) return;
     if (grid) {
       if (e.key === 'Escape') setGrid(false);
       return;
@@ -180,13 +187,16 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   const searching = !!query.trim();
   /** A species picked from the filter's matches; the filter empties so the buttons come back. */
   const pickFound = (s: Species) => {
+    // Before the photo has shown nothing is tagged, so the query stays for another try.
+    if (!shown) return false;
     pickSpecies(s);
     setQuery('');
+    return true;
   };
   const blankLetter = species.find((s) => s.observationType === 'blank' && letterOf(s, letters));
 
   return (
-    <div className="h-full flex flex-col min-h-0">
+    <div ref={screen} className="h-full flex flex-col min-h-0">
       <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
         <a href="#" aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
           <span aria-hidden>←</span>
@@ -264,7 +274,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
             className="min-w-0 flex flex-col gap-3 px-4 pt-3 pb-6 sm:px-5 border-t border-rule min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:border-l min-[900px]:pt-0"
           >
             {finished && (
-              <div className="order-first flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
                 <p className="text-body font-[600] text-ok">All {photos.length.toLocaleString()} photos tagged.</p>
                 <a href="#" className={quietLink}>
                   Back to uploads
@@ -273,7 +283,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
             )}
             <SpeciesFilter inputRef={filterInput} query={query} onQuery={setQuery} top={searching ? results[0] : undefined} onPick={pickFound} />
 
-            <div className="order-1 shrink-0 min-h-10 flex items-center min-[900px]:order-none">
+            <div className="shrink-0 min-h-10 flex items-center">
               {untagged ? (
                 <div className="w-full flex items-center justify-between gap-3">
                   <span className="text-body text-inkSoft">Count</span>
@@ -307,12 +317,12 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
             </div>
 
             {searching ? (
-              <div className="order-5 min-[900px]:order-none">
+              <div>
                 <SpeciesRows species={results} applied={applied} letters={letters} onPick={pickFound} empty={`No species matches “${query.trim()}”.`} />
               </div>
             ) : (
               <>
-                <div role="group" aria-label="Common species" className="order-2 flex flex-col gap-1.5 min-[900px]:order-none">
+                <div role="group" aria-label="Common species" className="flex flex-col gap-1.5">
                   <Kicker>Common species</Kicker>
                   <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-2 gap-1.5">
                     {favorites.map((s, i) => (
@@ -321,7 +331,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
                   </div>
                 </div>
 
-                <div className="order-3 grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-1 items-center gap-1.5 min-[900px]:order-none">
+                <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-1 items-center gap-1.5">
                   <button
                     onClick={() => apply(NOTHING)}
                     aria-pressed={applied.has(NOTHING.key)}
@@ -339,7 +349,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
                   </label>
                 </div>
 
-                <div role="group" aria-label="All species" className="order-5 flex flex-col gap-1.5 min-[900px]:order-none">
+                <div role="group" aria-label="All species" className="flex flex-col gap-1.5">
                   <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
                   <SpeciesRows species={pickable} applied={applied} letters={letters} onPick={pickSpecies} />
                 </div>
@@ -379,11 +389,11 @@ function SpeciesFilter({ inputRef, query, onQuery, top, onPick }: {
   query: string;
   onQuery: (q: string) => void;
   top: Species | undefined;
-  onPick: (s: Species) => void;
+  onPick: (s: Species) => boolean;
 }) {
   const [focused, setFocused] = useState(false);
   return (
-    <div className="order-4 bg-paper min-[900px]:order-none min-[900px]:sticky min-[900px]:top-0 min-[900px]:z-10 min-[900px]:pt-3 min-[900px]:pb-1">
+    <div className="bg-paper min-[900px]:sticky min-[900px]:top-0 min-[900px]:z-10 min-[900px]:pt-3 min-[900px]:pb-1">
       <div className="relative">
         <input
           ref={inputRef}
@@ -399,8 +409,7 @@ function SpeciesFilter({ inputRef, query, onQuery, top, onPick }: {
               e.currentTarget.blur();
             } else if (e.key === 'Enter' && top) {
               e.preventDefault();
-              onPick(top);
-              e.currentTarget.blur();
+              if (onPick(top)) e.currentTarget.blur();
             }
           }}
           aria-label="Filter species"
@@ -439,7 +448,7 @@ function SpeciesRows({ species, applied, letters, onPick, empty }: {
               onClick={() => onPick(s)}
               aria-pressed={on}
               title={fullName(s)}
-              className={`w-full h-11 min-[900px]:h-10 flex items-center gap-2 px-2 text-left ${on ? 'bg-accentSoft' : 'hover:bg-panelHover'} ${focusRing}`}
+              className={`w-full h-11 flex items-center gap-2 px-2 text-left ${on ? 'bg-accentSoft' : 'hover:bg-panelHover'} ${focusRing}`}
             >
               <span className="flex-1 min-w-0 truncate">
                 <span className="text-body text-ink">{s.name}</span> <span className="font-display italic text-small text-inkSoft">{s.scientificName}</span>

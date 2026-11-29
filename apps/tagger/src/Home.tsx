@@ -32,7 +32,8 @@ export function Home({ session }: { session: Session }) {
   const [range, setRange] = useState(ALL);
 
   useEffect(() => {
-    readCards(session.bucket).then(setCards, () => setFailed(true));
+    // An upload still being written has its deployment before any of its photos.
+    readCards(session.bucket).then((all) => setCards(all.filter((c) => c.photos > 0)), () => setFailed(true));
   }, [session]);
 
   const sites = useMemo(() => [...new Set((cards ?? []).map(siteOf))].filter(Boolean).sort(), [cards]);
@@ -149,7 +150,10 @@ function Row({ card: c }: { card: CardSummary }) {
           <span className="font-mono">{d.locationID}</span>
         </span>
       </span>
-      <span className="max-sm:hidden text-right text-detail text-ink tabular-nums">{c.photos.toLocaleString()}</span>
+      <span className="max-sm:hidden text-right text-detail text-ink tabular-nums">
+        {c.photos.toLocaleString()}
+        <span className="sr-only"> photos</span>
+      </span>
       <span className="max-sm:col-start-2 max-sm:row-start-2 flex flex-col gap-1 max-sm:items-end">
         <span className={`text-detail tabular-nums whitespace-nowrap ${done ? 'text-ok' : 'text-ink'}`}>
           <span className="sm:hidden">{done ? `${c.photos.toLocaleString()} of ${c.photos.toLocaleString()} done` : `${c.untagged.toLocaleString()} of ${c.photos.toLocaleString()} left`}</span>

@@ -354,6 +354,7 @@ test('plays a video over its still, without zoom, and tags it like a photo', asy
   // The lab's letter key for Bobcat is L, shown on its row.
   const bobcatRow = page.getByRole('group', { name: 'All species' }).getByRole('button', { name: /^Bobcat/ });
   await expect(bobcatRow.locator('kbd')).toHaveText('L');
+  await expect(bobcatRow.locator('kbd')).toBeVisible();
   await page.keyboard.press('l');
   await expect(page.getByTestId('receipt')).toContainText('Bobcat on video 1');
   await saved();
