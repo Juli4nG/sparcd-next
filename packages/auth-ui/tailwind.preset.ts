@@ -10,12 +10,12 @@ export default {
       kicker: '11px',
       chip: '12px',
       small: '14px',
-      detail: '18px',
-      body: '20px',
-      lead: '22px',
-      heading: '28px',
-      title: '36px',
-      hero: '44px',
+      detail: '15px',
+      body: '16px',
+      lead: '18px',
+      heading: '22px',
+      title: '28px',
+      hero: '36px',
     },
     extend: {
       colors: Object.fromEntries(

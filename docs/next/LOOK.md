@@ -54,12 +54,12 @@ The type scale is the only set of sizes **(checked)**. A size written as
 
 | class          | size | for                                                      |
 | -------------- | ---- | -------------------------------------------------------- |
-| `text-hero`    | 44px | the one big line on a finished screen                    |
-| `text-title`   | 36px | page title, the app name on Home                         |
-| `text-heading` | 28px | section heading                                          |
-| `text-lead`    | 22px | big buttons, card titles, the line that matters most     |
-| `text-body`    | 20px | body text, list rows, most buttons                       |
-| `text-detail`  | 18px | secondary lines, table cells                             |
+| `text-hero`    | 36px | the one big line on a finished screen                    |
+| `text-title`   | 28px | page title, the app name on Home                         |
+| `text-heading` | 22px | section heading                                          |
+| `text-lead`    | 18px | big buttons, card titles, the line that matters most     |
+| `text-body`    | 16px | body text, list rows, most buttons                       |
+| `text-detail`  | 15px | secondary lines, table cells                             |
 | `text-small`   | 14px | help text, menus, table headers, the sign-in form        |
 | `text-chip`    | 12px | the header's connection chip and decorative ▾ ✓ glyphs   |
 | `text-kicker`  | 11px | small uppercase labels above a field or section          |
@@ -82,6 +82,8 @@ The type scale is the only set of sizes **(checked)**. A size written as
 - Corners are square: `rounded` is 0. Use `rounded-full` only for status dots.
 - Main actions use `bigPrimary`, the second choice uses `bigSecondary`, and the
   way back uses `quietLink`.
+- Most controls are 36–44px tall. Big actions (`bigPrimary`, `bigSecondary`)
+  are 48px. Species and answer buttons stay at least 44px for touch.
 - Hit targets are at least 32px tall.
 - Every interactive element gets `focusRing`, which shows on `:focus-visible`
   only.
