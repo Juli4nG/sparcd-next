@@ -179,25 +179,29 @@ test('uploads videos with the photos: a still for each, the video type, and no l
 
 test('the Tagger opens with no second sign-in', async () => {
   await page.goto('/tag/');
-  await expect(page.getByRole('heading', { name: 'Photos to tag' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Uploads', exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Login name' })).toHaveCount(0);
 });
 
-test('tags a photo, and the tag is still there after a reload', async () => {
+test('tags a photo from the filter: / then a name then Enter, and the tag is still there after a reload', async () => {
   await page.goto(cardHref);
   await photoShown(1);
-  await page.getByRole('button', { name: 'Something else…' }).click();
-  await page.getByLabel('Search species').fill('Bobcat');
-  await page.getByRole('list', { name: 'Species' }).getByRole('button', { name: 'Bobcat' }).click();
+  const filter = page.getByRole('textbox', { name: 'Filter species' });
+  await page.keyboard.press('/');
+  await expect(filter).toBeFocused();
+  await page.keyboard.type('Bobcat');
+  await page.keyboard.press('Enter');
   await expect(page.getByTestId('receipt')).toContainText('Bobcat on photo 1');
+  await expect(filter).toHaveValue('');
+  await expect(filter).not.toBeFocused();
   await saved();
-  await expect(page.getByTestId('progress')).toContainText(`1 of ${PHOTOS} photos tagged`);
+  await expect(page.getByTestId('progress')).toContainText(`1 / ${PHOTOS} tagged`);
 
   await page.reload();
-  await expect(page.getByTestId('progress')).toContainText(`1 of ${PHOTOS} photos tagged`);
+  await expect(page.getByTestId('progress')).toContainText(`1 / ${PHOTOS} tagged`);
   await page.getByRole('button', { name: 'Photo 1, tagged' }).click();
   await photoShown(1);
-  await expect(page.getByRole('button', { name: 'Take Bobcat off this photo' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Bobcat from this photo' })).toBeVisible();
 });
 
 test('a big photo that fails to load offers Try again, which loads it', async () => {
@@ -219,10 +223,10 @@ test('a big photo that fails to load offers Try again, which loads it', async ()
   await photoShown(2);
   expect(views.length).toBeGreaterThan(before);
 
-  await page.getByRole('button', { name: 'Nothing in this photo' }).click();
-  await expect(page.getByTestId('receipt')).toContainText('Nothing in this photo on photo 2');
+  await page.getByRole('button', { name: 'Blank', exact: true }).click();
+  await expect(page.getByTestId('receipt')).toContainText('Photo 2 marked blank');
   await saved();
-  await expect(page.getByTestId('progress')).toContainText(`2 of ${PHOTOS} photos tagged`);
+  await expect(page.getByTestId('progress')).toContainText(`2 / ${PHOTOS} tagged`);
   await page.unrouteAll({ behavior: 'wait' });
 });
 
@@ -239,14 +243,15 @@ test('All photos shows the counts, filters, and opens a photo big', async () => 
   await expect(grid.locator('[aria-current="true"]')).toHaveAccessibleName('Photo 3');
 
   await filter('Tagged (2)').click();
-  await expect(grid.getByRole('button')).toHaveText(['Bobcat', 'Nothing']);
+  await expect(grid.getByRole('button')).toHaveText(['Bobcat', 'Blank']);
   await expect(grid.getByRole('button').first()).toHaveAccessibleName('Photo 1, Bobcat');
   await filter(`Left to tag (${PHOTOS - 2})`).click();
   await expect(grid.getByRole('button').first()).toHaveAccessibleName('Photo 3');
 
-  // One way out of the grid, and it isn't a second Back.
+  // One way out of the grid, and it isn't a second Back: the view switch, where All photos is pressed.
   await expect(page.getByRole('button', { name: /back/i })).toHaveCount(0);
-  await page.getByRole('button', { name: 'One photo' }).click();
+  await expect(page.getByRole('button', { name: 'All photos' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Photo', exact: true }).click();
   await expect(grid).toHaveCount(0);
   await photoShown(3);
   await page.getByRole('button', { name: 'All photos' }).click();
@@ -277,22 +282,43 @@ test('zooms with a double-click onto the original, brightens, and tags while zoo
   await expect(brighten).toHaveAttribute('aria-pressed', 'true');
   await expect(layer).toHaveAttribute('style', /filter: url\("?#brighten-1"?\)/);
 
-  await page.getByRole('button', { name: 'Something else…' }).click();
-  await page.getByLabel('Search species').fill('Bobcat');
-  await page.getByRole('list', { name: 'Species' }).getByRole('button', { name: 'Bobcat' }).click();
+  // The filter's matches stand in for the buttons; a click on one tags it.
+  const rail = page.getByRole('complementary', { name: 'Species' });
+  await rail.getByRole('textbox', { name: 'Filter species' }).fill('bobc');
+  await expect(rail.getByRole('group', { name: 'Common species' })).toHaveCount(0);
+  await rail.getByRole('button', { name: /^Bobcat/ }).click();
   await expect(page.getByTestId('receipt')).toContainText('Bobcat on photo 5');
   await saved();
-  await expect(page.getByTestId('progress')).toContainText(`3 of ${PHOTOS} photos tagged`);
+  await expect(page.getByTestId('progress')).toContainText(`3 / ${PHOTOS} tagged`);
   // On to the next photo: the zoom resets, Brighten stays on.
   await photoShown(6);
   await expect(layer).toHaveAttribute('style', /scale\(1\).*#brighten-1/);
 
   await page.reload();
-  await expect(page.getByTestId('progress')).toContainText(`3 of ${PHOTOS} photos tagged`);
+  await expect(page.getByTestId('progress')).toContainText(`3 / ${PHOTOS} tagged`);
   await expect(page.getByRole('button', { name: /^Brighten the photo/ })).toHaveAttribute('aria-pressed', 'false');
   await page.getByRole('button', { name: 'All photos' }).click();
   await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Tagged (3)' }).click();
   await expect(page.getByRole('list', { name: 'All photos' }).getByRole('button', { name: 'Photo 5, Bobcat' })).toBeVisible();
+});
+
+test('with Next photo after tagging off, tagging keeps the photo', async () => {
+  await page.getByRole('button', { name: 'Photo', exact: true }).click();
+  // After the reload the upload opened on its first untagged photo.
+  await photoShown(3);
+  const moveOn = page.getByRole('checkbox', { name: 'Next photo after tagging' });
+  await expect(moveOn).toBeChecked();
+  await moveOn.uncheck();
+  await page.keyboard.press('0');
+  await expect(page.getByTestId('receipt')).toContainText('Photo 3 marked blank');
+  await expect(page.getByTestId('progress')).toContainText(`4 / ${PHOTOS} tagged`);
+  await expect(page.getByText(`Photo 3 of ${PHOTOS}`)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Blank from this photo' })).toBeVisible();
+  await saved();
+  // It stays off on this computer until turned back on.
+  await page.reload();
+  await expect(moveOn).not.toBeChecked();
+  await moveOn.check();
 });
 
 test('plays a video over its still, without zoom, and tags it like a photo', async () => {
@@ -325,15 +351,16 @@ test('plays a video over its still, without zoom, and tags it like a photo', asy
   await brighten.click();
   await expect(brighten).toHaveAttribute('aria-pressed', 'false');
 
-  await page.getByRole('button', { name: 'Something else…' }).click();
-  await page.getByLabel('Search species').fill('Bobcat');
-  await page.getByRole('list', { name: 'Species' }).getByRole('button', { name: 'Bobcat' }).click();
+  // The lab's letter key for Bobcat is L, shown on its row.
+  const bobcatRow = page.getByRole('group', { name: 'All species' }).getByRole('button', { name: /^Bobcat/ });
+  await expect(bobcatRow.locator('kbd')).toHaveText('L');
+  await page.keyboard.press('l');
   await expect(page.getByTestId('receipt')).toContainText('Bobcat on video 1');
   await saved();
   await page.reload();
-  await expect(page.getByTestId('progress')).toContainText('1 of 4 photos tagged');
+  await expect(page.getByTestId('progress')).toContainText('1 / 4 tagged');
   await page.getByTestId('strip').getByRole('button', { name: 'Video 1, tagged' }).click();
-  await expect(page.getByRole('button', { name: 'Take Bobcat off this video' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Bobcat from this video' })).toBeVisible();
 });
 
 test("a video the browser can't play shows its still, and tags", async () => {
@@ -341,17 +368,42 @@ test("a video the browser can't play shows its still, and tags", async () => {
   await expect(page.getByText("This video can't play in this browser.")).toBeVisible();
   await expect(page.locator('video')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
-  await page.getByRole('button', { name: 'Nothing in this video' }).click();
-  await expect(page.getByTestId('receipt')).toContainText(/Nothing in this video on video [2-4]/);
+  await page.getByRole('button', { name: 'Blank', exact: true }).click();
+  await expect(page.getByTestId('receipt')).toContainText(/Video [2-4] marked blank/);
   await saved();
-  await expect(page.getByTestId('progress')).toContainText('2 of 4 photos tagged');
+  await expect(page.getByTestId('progress')).toContainText('2 / 4 tagged');
 
   await page.getByRole('button', { name: 'All photos' }).click();
   const grid = page.getByRole('list', { name: 'All photos' });
   await expect(grid.getByRole('button', { name: 'Video 1, Bobcat' }).getByTestId('play-badge')).toBeVisible();
   await expect(grid.getByTestId('play-badge')).toHaveCount(2);
-  await page.getByRole('button', { name: 'One photo' }).click();
+  await page.getByRole('button', { name: 'Photo', exact: true }).click();
   await expect(grid).toHaveCount(0);
+});
+
+test('finishing an upload says so, and Home keeps it under Tagged', async () => {
+  await page.reload();
+  // The two left; tagging the first moves on to the other.
+  for (const done of [3, 4]) {
+    await expect(page.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
+    await page.keyboard.press('0');
+    await expect(page.getByTestId('progress')).toContainText(`${done} / 4 tagged`);
+  }
+  await saved();
+  const rail = page.getByRole('complementary', { name: 'Species' });
+  await expect(rail.getByText('All 4 photos tagged.')).toBeVisible();
+  await rail.getByRole('link', { name: 'Back to uploads' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Uploads', exact: true })).toBeVisible();
+  const show = page.getByRole('group', { name: 'Show' });
+  const rows = page.getByTestId('card-row');
+  await expect(show.getByRole('button', { name: 'To tag (1)' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(`${PHOTOS - 4} left`);
+  await show.getByRole('button', { name: 'Tagged (1)' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Done');
+  await expect(rows.getByRole('link')).toHaveAttribute('href', videoCardHref.slice('/tag/'.length));
 });
 
 test('at phone width the header keeps the name and all of Logout', async () => {
@@ -411,7 +463,7 @@ test('signs out, in every open tab', async () => {
   await expect(page.getByRole('link', { name: 'Upload photos' })).toBeVisible();
   // A tab opened from this one starts with a copy of its sign-in.
   const [other] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => void window.open('/tag/'))]);
-  await expect(other.getByRole('heading', { name: 'Photos to tag' })).toBeVisible();
+  await expect(other.getByRole('heading', { name: 'Uploads', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Logout' }).click();
   await expect(page.getByRole('textbox', { name: 'Login name' })).toBeVisible();
   await expect(other.getByRole('textbox', { name: 'Login name' })).toBeVisible();
