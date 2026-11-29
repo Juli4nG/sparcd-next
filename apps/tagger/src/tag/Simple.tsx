@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { type Media, type Session, type Species } from '@sparcd/bucket';
 import type { Card } from '../data/card';
 import type { SaveStatus } from '../data/saver';
 import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
-import { Dialog, dialogOpen, focusRing, press } from '@sparcd/auth-ui';
+import { dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
 import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
-import { GridIcon, Pill, SunIcon } from './Pill';
-import { BRIGHTEN, isVideo, kindOf, nextBrighten, type GridFilter } from './view';
+import { GridIcon, PhotoIcon, SunIcon } from './icons';
+import { letterKeys, letterOf } from './keys';
+import { BRIGHTEN, isVideo, kindOf, nextAfterTagging, nextBrighten, type GridFilter } from './view';
 import { siteFavorites } from './favorites';
 import './simple.css';
 
@@ -21,11 +22,11 @@ const NONE: PhotoTag[] = [];
 const MAX_COUNT = 999;
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
-
+const MOVE_ON = 'sparcd-tagger-move-on';
 
 type Props = { session: Session; species: Species[]; card: Card; title: string; tagging: Tagging };
 
-/** The simpler tagging screen: one photo at a time, a few big answers, and it moves on by itself. */
+/** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
   const { species, card } = props;
   // A shared card, or one with no site, has no history of the person's own to rank by.
@@ -34,22 +35,44 @@ export function SimpleTag(props: Props) {
   return <Screen {...props} favorites={favorites} />;
 }
 
+/** "Next photo after tagging", remembered on this computer. */
+function useMoveOn(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem(MOVE_ON) !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const set = (next: boolean) => {
+    setOn(next);
+    try {
+      localStorage.setItem(MOVE_ON, next ? 'on' : 'off');
+    } catch {}
+  };
+  return [on, set];
+}
+
 function Screen({ species, card, title, tagging, favorites }: Props & { favorites: Species[] }) {
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
+  const pickable = useMemo(() => species.filter((s) => s.observationType !== 'blank').sort((a, b) => a.name.localeCompare(b.name)), [species]);
+  const letters = useMemo(() => letterKeys(species), [species]);
+  const [query, setQuery] = useState('');
+  const results = useSpeciesResults(pickable, query);
 
   const [focus, setFocus] = useState(() => Math.max(0, photos.findIndex((p) => tagState(tags.get(p.mediaID)) === 'untagged')));
   const [count, setCount] = useState(1);
-  const [picker, setPicker] = useState(false);
   const [loaded, setLoaded] = useState<string>();
   const [settled, setSettled] = useState<string>();
   const [receipt, setReceiptState] = useState<{ text: string; n: number } | null>(null);
   const setReceipt = (text: string) => setReceiptState((r) => ({ text, n: (r?.n ?? 0) + 1 }));
-  const [keysUsed, setKeysUsed] = useState(false);
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
   const [brighten, setBrighten] = useState(0);
+  const [moveOn, setMoveOn] = useMoveOn();
+  const filterInput = useRef<HTMLInputElement>(null);
   const undoFocus = useRef<number[]>([]);
   const latest = useRef(tags);
   useEffect(() => {
@@ -59,7 +82,6 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   const current: Media | undefined = photos[focus];
   const word = current ? kindOf(current) : 'photo';
   const Word = word === 'video' ? 'Video' : 'Photo';
-  const nothingHere = `Nothing in this ${word}`;
   const currentTags = (current && tags.get(current.mediaID)) || NONE;
   const untagged = tagState(currentTags) === 'untagged';
   const shown = !!current && loaded === current.mediaID && settled === current.mediaID;
@@ -81,12 +103,17 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   }, [card, photos, focus]);
 
   const no = (i: number) => (i + 1).toLocaleString();
-  const nameOf = (t: PhotoTag) => (t.observationType === 'blank' ? nothingHere : (byKey.get(t.key)?.name ?? (t.scientificName || 'Unknown')));
+  const nameOf = (t: PhotoTag) => (t.observationType === 'blank' ? 'Blank' : (byKey.get(t.key)?.name ?? (t.scientificName || 'Unknown')));
   const moveTo = (i: number) => {
     setFocus(i);
     setCount(1);
   };
   const go = (i: number) => moveTo(Math.min(photos.length - 1, Math.max(0, i)));
+  const openGrid = () => {
+    setGrid(true);
+    // Back from the grid, the photo counts as shown only once it has loaded again.
+    setLoaded(undefined);
+  };
 
   const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => {
     if (!shown) return null;
@@ -101,15 +128,12 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
 
   const apply = (tag: PhotoTag) => {
     if (!current) return;
-    const label = tag.observationType === 'blank' ? nothingHere : `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)}`;
-    const after = change([current.mediaID], (list) => addTag(list, tag), `${label} on ${word} ${no(focus)}`);
-    if (!after || !untagged) return;
-    for (let k = 1; k < photos.length; k++) {
-      const i = (focus + k) % photos.length;
-      if (tagState(after.get(photos[i].mediaID)) === 'untagged') return moveTo(i);
-    }
+    const note = tag.observationType === 'blank' ? `${Word} ${no(focus)} marked blank` : `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)} on ${word} ${no(focus)}`;
+    const after = change([current.mediaID], (list) => addTag(list, tag), note);
+    const next = after && nextAfterTagging(photos, after, focus, untagged, moveOn);
+    if (next !== null) moveTo(next);
   };
-  const pickSpecies = (s: Species) => apply(speciesTag(s, count));
+  const pickSpecies = (s: Species) => apply(s.observationType === 'blank' ? NOTHING : speciesTag(s, count));
 
   const undo = () => {
     if (!tagging.canUndo) return;
@@ -121,27 +145,30 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
 
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (picker || dialogOpen()) return;
+    if (dialogOpen()) return;
     if (grid) {
       if (e.key === 'Escape') setGrid(false);
       return;
     }
+    // The filter handles its own Enter and Escape; everything else typed there is the query.
+    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       return undo();
     }
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const digit = /^[0-9]$/.test(e.key) && !e.repeat ? Number(e.key) : -1;
+    const letter = e.key.length === 1 && !e.repeat ? letters.get(e.key.toLowerCase()) : undefined;
     if (digit > 0 && digit <= favorites.length) pickSpecies(favorites[digit - 1]);
     else if (digit === 0) apply(NOTHING);
+    else if (letter) pickSpecies(letter);
     // On a video the arrows seek.
     else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
     else if (e.key === 'ArrowRight') go(focus + 1);
     else if (e.key === 'ArrowLeft') go(focus - 1);
-    else if (e.key === '/') setPicker(true);
+    else if (e.key === '/') filterInput.current?.focus();
     else return;
     e.preventDefault();
-    setKeysUsed(true);
   };
   useEffect(() => {
     const handler = (e: KeyboardEvent) => onKey.current(e);
@@ -150,14 +177,28 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   }, []);
 
   const applied = new Set(currentTags.map((t) => t.key));
+  const searching = !!query.trim();
+  /** A species picked from the filter's matches; the filter empties so the buttons come back. */
+  const pickFound = (s: Species) => {
+    pickSpecies(s);
+    setQuery('');
+  };
+  const blankLetter = species.find((s) => s.observationType === 'blank' && letterOf(s, letters));
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="shrink-0 h-16 flex items-center gap-5 px-5 border-b border-rule bg-panel">
-        <a href="#" className={`shrink-0 min-h-11 inline-flex items-center text-body text-accent underline underline-offset-4 ${focusRing}`}>
-          ← Back
+      <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
+        <a href="#" aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
+          <span aria-hidden>←</span>
+          <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
         </a>
-        <h1 className="min-w-0 truncate font-display text-lead font-[600] text-ink">{title}</h1>
+        <h1 title={title} className="flex-1 min-w-0 font-display text-lead font-[600] text-ink sm:truncate max-sm:text-body max-sm:leading-tight max-sm:line-clamp-2">
+          {title}
+        </h1>
+        <div role="group" aria-label="View" className="shrink-0 flex border border-rule divide-x divide-rule">
+          <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
+          <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
+        </div>
         <Progress done={tagged} total={photos.length} />
         <SaveIndicator status={tagging.status} />
       </div>
@@ -175,148 +216,330 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
             moveTo(i);
             setGrid(false);
           }}
-          onClose={() => setGrid(false)}
         />
       ) : current ? (
-        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 min-[900px]:overflow-visible min-[900px]:grid-cols-[minmax(0,1fr)_clamp(440px,34vw,500px)]">
-          <section className="min-w-0 flex flex-col gap-3 px-5 pt-4 pb-4 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
+        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 content-start min-[900px]:content-stretch min-[900px]:overflow-hidden min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]">
+          <section className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
             <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
               <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} brighten={brighten} onShown={() => setLoaded(current.mediaID)} />
-              <Pill
-                className="absolute top-3 left-3"
-                onClick={() => {
-                  setGrid(true);
-                  // Back from the grid, the photo counts as shown only once it has loaded again.
-                  setLoaded(undefined);
-                }}
-                label="All photos"
-                icon={<GridIcon />}
-              />
-              <Pill
-                className="absolute top-3 right-3"
-                onClick={() => setBrighten(nextBrighten)}
-                label={BRIGHTEN[brighten].label}
-                pressed={brighten > 0}
-                ariaLabel={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`}
-                icon={<SunIcon />}
-              />
-              <NavButton side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
-              <NavButton side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
+              <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
+              <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
             </div>
-            <div className="shrink-0 h-12 flex items-center gap-4">
+            <div className="shrink-0 h-10 flex items-center gap-3 max-sm:px-4">
               <span className="shrink-0 text-body text-inkSoft tabular-nums">
-                {Word} {no(focus)} of {photos.length.toLocaleString()} <span className="text-inkMute">· {clock(current.timestamp)}</span>
+                <span className="max-sm:hidden">
+                  {Word} {no(focus)} of {photos.length.toLocaleString()}
+                </span>
+                <span className="sm:hidden">
+                  {no(focus)}/{photos.length.toLocaleString()} · <span className="font-mono text-small">{current.timestamp.slice(11, 16)}</span>
+                </span>
               </span>
-              <span role="status" className="ml-auto min-w-0 truncate text-body text-ink" data-testid="receipt">
+              <span className="max-sm:hidden shrink-0 font-mono text-small text-inkSoft">
+                {current.timestamp.slice(0, 10)} {current.timestamp.slice(11, 16)}
+              </span>
+              <span role="status" className="flex-1 min-w-0 text-body text-ink" data-testid="receipt">
                 {receipt && (
-                  <span key={receipt.n} className="fn-rise inline-flex items-center gap-2">
-                    {receipt.text !== 'Undone' && <span className="text-ok" aria-hidden>✓</span>}
+                  <span key={receipt.n} className="fn-rise block truncate">
+                    {receipt.text !== 'Undone' && (
+                      <span className="text-ok" aria-hidden>
+                        ✓{' '}
+                      </span>
+                    )}
                     {receipt.text}
                   </span>
                 )}
               </span>
-              <button
-                onClick={undo}
-                disabled={!tagging.canUndo}
-                title="Undo (Ctrl+Z)"
-                className={`shrink-0 h-12 px-4 border border-ink bg-paper text-body text-ink hover:bg-paperHover disabled:border-ruleSoft disabled:text-inkMute disabled:bg-transparent ${press} ${focusRing}`}
-              >
-                ↶ Undo
-              </button>
+              <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
+                {BRIGHTEN[brighten].label}
+              </BarButton>
+              <BarButton onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
+                Undo
+              </BarButton>
             </div>
             <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />
           </section>
 
-          <aside className="border-t border-rule px-6 py-5 flex flex-col gap-4 min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:border-l" aria-label={`What’s in this ${word}?`}>
-            {/* Room for two lines either way, so the thank-you doesn't push the answers down. */}
-            <h2 className={`h-[4.75rem] shrink-0 font-display text-heading leading-tight font-[600] ${finished ? 'text-ok' : 'text-ink'}`}>
-              {finished ? 'Every photo is tagged. Thank you!' : `What’s in this ${word}?`}
-            </h2>
-
-            {untagged ? (
-              <div className="h-14 flex items-center justify-between gap-3">
-                <span className="text-body text-ink">How many?</span>
-                <Stepper value={count} onChange={setCount} label="How many animals" />
-              </div>
-            ) : (
-              <div className="min-h-14 flex flex-col gap-2">
-                {currentTags.map((t) => (
-                  <div key={t.key} className="h-14 flex items-center gap-3 pl-3 bg-panel border border-rule">
-                    <span className="text-ok text-body" aria-hidden>
-                      ✓
-                    </span>
-                    <span className="flex-1 min-w-0 truncate text-body font-[550] text-ink">{nameOf(t)}</span>
-                    {t.observationType !== 'blank' && (
-                      <Stepper
-                        inRow
-                        value={t.count}
-                        label={`How many ${nameOf(t)}`}
-                        onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`)}
-                      />
-                    )}
-                    <button
-                      onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Took ${nameOf(t)} off ${word} ${no(focus)}`)}
-                      aria-label={`Take ${nameOf(t)} off this ${word}`}
-                      className={`h-14 w-14 shrink-0 grid place-items-center text-lead text-inkSoft hover:text-warn hover:bg-paperHover ${focusRing}`}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
+          <aside
+            aria-label="Species"
+            className="min-w-0 flex flex-col gap-3 px-4 pt-3 pb-6 sm:px-5 border-t border-rule min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:border-l min-[900px]:pt-0"
+          >
+            {finished && (
+              <div className="order-first flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
+                <p className="text-body font-[600] text-ok">All {photos.length.toLocaleString()} photos tagged.</p>
+                <a href="#" className={quietLink}>
+                  Back to uploads
+                </a>
               </div>
             )}
+            <SpeciesFilter inputRef={filterInput} query={query} onQuery={setQuery} top={searching ? results[0] : undefined} onPick={pickFound} />
 
-            <div className="grid grid-cols-2 gap-2.5">
-              {favorites.map((s, i) => (
-                <BigChoice key={s.scientificName + s.name} on={applied.has(speciesTag(s).key)} hint={keysUsed ? String(i + 1) : null} onClick={() => pickSpecies(s)}>
-                  <SpeciesPicture species={s} size={44} />
-                  <span className="min-w-0 line-clamp-2 leading-[1.15]">{s.name}</span>
-                </BigChoice>
-              ))}
-              <BigChoice strong on={applied.has(NOTHING.key)} hint={keysUsed ? '0' : null} onClick={() => apply(NOTHING)}>
-                <span className="w-full text-center">{nothingHere}</span>
-              </BigChoice>
-              <BigChoice quiet onClick={() => setPicker(true)}>
-                <span className="w-full text-center">Something else…</span>
-              </BigChoice>
+            <div className="order-1 shrink-0 min-h-10 flex items-center min-[900px]:order-none">
+              {untagged ? (
+                <div className="w-full flex items-center justify-between gap-3">
+                  <span className="text-body text-inkSoft">Count</span>
+                  <Stepper value={count} onChange={setCount} label="Count" />
+                </div>
+              ) : (
+                <ul aria-label={`Tags on this ${word}`} className="flex flex-wrap gap-2">
+                  {currentTags.map((t) => (
+                    <li key={t.key} className="h-9 max-w-full flex items-stretch border border-ink bg-panel">
+                      <span className="min-w-0 flex items-center px-2.5 truncate text-body font-[600] text-ink">{nameOf(t)}</span>
+                      {t.observationType !== 'blank' && (
+                        <Stepper
+                          inChip
+                          value={t.count}
+                          label={`Count of ${nameOf(t)}`}
+                          onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`)}
+                        />
+                      )}
+                      <button
+                        onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`)}
+                        aria-label={`Remove ${nameOf(t)} from this ${word}`}
+                        title={`Remove ${nameOf(t)}`}
+                        className={`w-8 shrink-0 grid place-items-center border-l border-ruleSoft text-body text-inkSoft hover:text-warn hover:bg-paperHover ${focusRing}`}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
-            {finished && (
-              <a href="#" className={`self-start inline-flex h-14 items-center px-5 bg-ink text-paper text-body ${focusRing}`}>
-                Back to the start
-              </a>
+
+            {searching ? (
+              <div className="order-5 min-[900px]:order-none">
+                <SpeciesRows species={results} applied={applied} letters={letters} onPick={pickFound} empty={`No species matches “${query.trim()}”.`} />
+              </div>
+            ) : (
+              <>
+                <div role="group" aria-label="Common species" className="order-2 flex flex-col gap-1.5 min-[900px]:order-none">
+                  <Kicker>Common species</Kicker>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-2 gap-1.5">
+                    {favorites.map((s, i) => (
+                      <Favorite key={s.scientificName + s.name} species={s} on={applied.has(speciesTag(s).key)} keycap={String(i + 1)} onClick={() => pickSpecies(s)} />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="order-3 grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-1 items-center gap-1.5 min-[900px]:order-none">
+                  <button
+                    onClick={() => apply(NOTHING)}
+                    aria-pressed={applied.has(NOTHING.key)}
+                    className={`h-11 flex items-center justify-between gap-2 px-3 border text-left text-body font-[600] text-ink ${chosen(applied.has(NOTHING.key))} ${press} ${focusRing}`}
+                  >
+                    Blank
+                    <span className="flex gap-1">
+                      <Keycap>0</Keycap>
+                      {blankLetter && <Keycap>{letterOf(blankLetter, letters)}</Keycap>}
+                    </span>
+                  </button>
+                  <label className="sm:col-span-2 min-[900px]:col-span-1 min-h-8 flex items-center gap-2 pl-1 text-small text-inkSoft cursor-pointer">
+                    <input type="checkbox" checked={moveOn} onChange={(e) => setMoveOn(e.target.checked)} className={`shrink-0 w-4 h-4 accent-ink ${focusRing}`} />
+                    Next photo after tagging
+                  </label>
+                </div>
+
+                <div role="group" aria-label="All species" className="order-5 flex flex-col gap-1.5 min-[900px]:order-none">
+                  <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
+                  <SpeciesRows species={pickable} applied={applied} letters={letters} onPick={pickSpecies} />
+                </div>
+              </>
             )}
           </aside>
         </div>
       ) : (
         <p className="p-8 text-body text-inkSoft">This upload has no photos.</p>
       )}
-
-      {picker && (
-        <SomethingElse
-          species={species}
-          onClose={() => setPicker(false)}
-          onPick={(s) => {
-            setPicker(false);
-            pickSpecies(s);
-          }}
-        />
-      )}
     </div>
   );
 }
 
-function clock(timestamp: string): string {
-  const [h, m] = timestamp.slice(11, 16).split(':').map(Number);
-  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+const fullName = (s: Species) => (s.scientificName ? `${s.name} (${s.scientificName})` : s.name);
+const chosen = (on: boolean) => (on ? 'bg-accentSoft border-accent' : 'bg-panel border-rule hover:border-ink');
+
+function Kicker({ children }: { children: ReactNode }) {
+  return <h2 className="text-kicker uppercase font-[600] tracking-[0.16em] text-inkSoft">{children}</h2>;
+}
+
+/** A shortcut key, shown only where there's a keyboard and a mouse to go with it. */
+function Keycap({ children }: { children: ReactNode }) {
+  return (
+    <kbd aria-hidden className="hidden [@media(hover:hover)]:inline-block shrink-0 min-w-[1.25rem] px-1 border border-ruleSoft text-center font-mono text-small leading-snug text-inkMute">
+      {children}
+    </kbd>
+  );
+}
+
+/**
+ * Always there: `/` focuses it, typing narrows every species by common and scientific name,
+ * Enter tags the top match, Escape lets go. While it holds a query its matches stand in for the buttons.
+ */
+function SpeciesFilter({ inputRef, query, onQuery, top, onPick }: {
+  inputRef: React.RefObject<HTMLInputElement>;
+  query: string;
+  onQuery: (q: string) => void;
+  top: Species | undefined;
+  onPick: (s: Species) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <div className="order-4 bg-paper min-[900px]:order-none min-[900px]:sticky min-[900px]:top-0 min-[900px]:z-10 min-[900px]:pt-3 min-[900px]:pb-1">
+      <div className="relative">
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => onQuery(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              onQuery('');
+              e.currentTarget.blur();
+            } else if (e.key === 'Enter' && top) {
+              e.preventDefault();
+              onPick(top);
+              e.currentTarget.blur();
+            }
+          }}
+          aria-label="Filter species"
+          placeholder="Filter species"
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="done"
+          className={`w-full h-10 pl-3 pr-10 border border-rule bg-panel text-body text-ink placeholder:text-inkMute hover:border-ink ${focusRing}`}
+        />
+        {!query && !focused && (
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 flex">
+            <Keycap>/</Keycap>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SpeciesRows({ species, applied, letters, onPick, empty }: {
+  species: Species[];
+  applied: Set<string>;
+  letters: Map<string, Species>;
+  onPick: (s: Species) => void;
+  empty?: string;
+}) {
+  if (!species.length) return <p className="py-2 text-body text-inkSoft">{empty}</p>;
+  return (
+    <ul className="border-y border-rule divide-y divide-ruleSoft">
+      {species.map((s) => {
+        const on = applied.has(speciesTag(s).key);
+        const letter = letterOf(s, letters);
+        return (
+          <li key={s.scientificName + s.name}>
+            <button
+              onClick={() => onPick(s)}
+              aria-pressed={on}
+              title={fullName(s)}
+              className={`w-full h-11 min-[900px]:h-10 flex items-center gap-2 px-2 text-left ${on ? 'bg-accentSoft' : 'hover:bg-panelHover'} ${focusRing}`}
+            >
+              <span className="flex-1 min-w-0 truncate">
+                <span className="text-body text-ink">{s.name}</span> <span className="font-display italic text-small text-inkSoft">{s.scientificName}</span>
+              </span>
+              {on && (
+                <span aria-hidden className="text-body text-ok">
+                  ✓
+                </span>
+              )}
+              {letter && <Keycap>{letter}</Keycap>}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Favorite({ species: s, on, keycap, onClick }: { species: Species; on: boolean; keycap: string; onClick: () => void }) {
+  const [picture, setPicture] = useState<'loading' | 'ok' | 'none'>(s.speciesIconURL ? 'loading' : 'none');
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      title={fullName(s)}
+      className={`min-w-0 h-12 flex items-center gap-2 pl-2 pr-1.5 border text-left ${chosen(on)} ${press} ${focusRing}`}
+    >
+      {picture !== 'none' && (
+        <img
+          src={s.speciesIconURL}
+          alt=""
+          onLoad={() => setPicture('ok')}
+          onError={() => setPicture('none')}
+          className={picture === 'ok' ? 'shrink-0 w-8 h-8 object-cover' : 'hidden'}
+        />
+      )}
+      <span className="flex-1 min-w-0 flex flex-col">
+        <span className="truncate text-body font-[600] leading-tight text-ink">{s.name}</span>
+        <span className="truncate font-display italic text-small leading-tight text-inkSoft">{s.scientificName}</span>
+      </span>
+      <span className="self-start pt-0.5">
+        <Keycap>{keycap}</Keycap>
+      </span>
+    </button>
+  );
+}
+
+function ViewButton({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: ReactNode; label: string }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      title={label}
+      className={`h-9 px-2.5 sm:px-3 inline-flex items-center gap-2 text-body whitespace-nowrap ${on ? 'bg-ink text-paper' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
+    >
+      <span className="sm:hidden">{icon}</span>
+      <span className="max-sm:sr-only">{label}</span>
+    </button>
+  );
+}
+
+/** Square buttons under the photo; at phone width just the icon, named by `label`. */
+function BarButton({ onClick, label, title, icon, pressed, disabled, children }: {
+  onClick: () => void;
+  label: string;
+  title?: string;
+  icon: ReactNode;
+  pressed?: boolean;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={pressed}
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      className={`shrink-0 h-9 min-w-9 px-2 sm:px-3 inline-flex items-center justify-center gap-2 border text-body ${
+        pressed ? 'bg-accentSoft border-accent text-ink' : 'bg-panel border-rule text-ink hover:border-ink'
+      } disabled:border-ruleSoft disabled:text-inkMute disabled:bg-transparent disabled:hover:border-ruleSoft ${focusRing}`}
+    >
+      {icon}
+      <span className="max-sm:hidden">{children}</span>
+    </button>
+  );
 }
 
 function Progress({ done, total }: { done: number; total: number }) {
   return (
-    <div className="ml-auto shrink-0 flex flex-col items-end gap-1.5" data-testid="progress">
-      <span className="text-body text-ink tabular-nums whitespace-nowrap">
-        <b className="font-[650]">{done.toLocaleString()}</b> of {total.toLocaleString()} photos tagged
+    <div className="shrink-0 flex flex-col items-end gap-1" data-testid="progress">
+      <span className="text-detail text-ink tabular-nums whitespace-nowrap">
+        <span className="max-sm:hidden">
+          {done.toLocaleString()} / {total.toLocaleString()} tagged
+        </span>
+        <span className="sm:hidden">
+          {done.toLocaleString()}/{total.toLocaleString()}
+        </span>
       </span>
-      <span aria-hidden className="block h-1.5 w-full overflow-hidden rounded-full bg-ruleSoft">
+      <span aria-hidden className="block h-1 w-full bg-ruleSoft">
         <span
           className="block h-full origin-left bg-ok transition-transform duration-300 ease-out motion-reduce:transition-none"
           style={{ transform: `scaleX(${total ? done / total : 0})` }}
@@ -327,23 +550,34 @@ function Progress({ done, total }: { done: number; total: number }) {
 }
 
 function SaveIndicator({ status }: { status: SaveStatus }) {
-  const text = { idle: '', saving: 'Saving…', saved: 'Saved ✓', error: "Couldn't save yet. Keep this page open." }[status];
+  if (status === 'idle') return <span role="status" data-save-status={status} className="hidden" />;
   return (
-    <span role="status" data-save-status={status} className={`shrink-0 text-body ${status === 'error' ? 'text-warn max-w-[16rem] leading-tight' : 'w-[6.5rem] text-ok'}`}>
-      {text}
+    <span
+      role="status"
+      data-save-status={status}
+      className={`shrink-0 text-detail ${status === 'error' ? 'max-w-[12rem] leading-tight text-warn max-sm:text-small' : 'text-ok whitespace-nowrap'}`}
+    >
+      {status === 'saving' ? 'Saving…' : status === 'saved' ? (
+        <>
+          <span className="max-sm:sr-only">Saved </span>✓
+        </>
+      ) : (
+        "Couldn't save yet. Keep this page open."
+      )}
     </span>
   );
 }
 
-function NavButton({ side, hidden, onClick }: { side: 'left' | 'right'; hidden: boolean; onClick: () => void }) {
+/** Square tabs flush with the frame's edges, so nothing but these floats over the photo. */
+function EdgeTab({ side, hidden, onClick }: { side: 'left' | 'right'; hidden: boolean; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
       aria-label={side === 'left' ? 'Previous photo' : 'Next photo'}
       title={side === 'left' ? 'Previous photo (←)' : 'Next photo (→)'}
-      className={`absolute top-1/2 ${side === 'left' ? 'left-3' : 'right-3'} -translate-y-1/2 w-14 h-14 grid place-items-center rounded-full bg-paper/80 text-title leading-none text-ink shadow hover:bg-paper ${hidden ? 'invisible' : ''} ${focusRing}`}
+      className={`absolute top-1/2 ${side === 'left' ? 'left-0' : 'right-0'} -translate-y-1/2 w-10 h-16 grid place-items-center bg-frame/60 text-heading leading-none text-frameInk hover:bg-frame/85 ${hidden ? 'invisible' : ''} ${focusRing}`}
     >
-      <span aria-hidden className="-mt-1">
+      <span aria-hidden className="-mt-0.5">
         {side === 'left' ? '‹' : '›'}
       </span>
     </button>
@@ -359,7 +593,7 @@ function Strip({ card, photos, tags, focus, onPick }: {
 }) {
   const start = Math.min(Math.max(0, focus - 2), Math.max(0, photos.length - STRIP));
   return (
-    <ol className="shrink-0 grid grid-cols-9 gap-2" aria-label="Photos in this upload" data-testid="strip">
+    <ol className="max-sm:hidden shrink-0 grid grid-cols-9 gap-1.5" aria-label="Photos in this upload" data-testid="strip">
       {photos.slice(start, start + STRIP).map((p, k) => {
         const i = start + k;
         const done = tagState(tags.get(p.mediaID)) !== 'untagged';
@@ -369,11 +603,11 @@ function Strip({ card, photos, tags, focus, onPick }: {
               onClick={() => onPick(i)}
               aria-current={i === focus ? 'true' : undefined}
               aria-label={`${isVideo(p) ? 'Video' : 'Photo'} ${i + 1}${done ? ', tagged' : ''}`}
-              className={`relative block w-full ${i === focus ? 'outline outline-[3px] outline-offset-2 outline-accent' : 'opacity-85 hover:opacity-100'} ${focusRing}`}
+              className={`relative block w-full ${i === focus ? 'outline outline-2 outline-offset-2 outline-accent' : 'opacity-85 hover:opacity-100'} ${focusRing}`}
             >
               <Thumb card={card} mediaID={p.mediaID} alt="" />
-              {done && <TaggedMark className="absolute top-1 left-1 w-[26%] aspect-square" />}
-              {isVideo(p) && <PlayBadge className="absolute top-1 right-1 w-[26%] aspect-square" />}
+              {done && <TaggedMark className="absolute top-1 left-1 w-[24%] aspect-square" />}
+              {isVideo(p) && <PlayBadge className="absolute top-1 right-1 w-[24%] aspect-square" />}
             </button>
           </li>
         );
@@ -382,106 +616,19 @@ function Strip({ card, photos, tags, focus, onPick }: {
   );
 }
 
-function Stepper({ value, onChange, label, inRow }: { value: number; onChange: (n: number) => void; label: string; inRow?: boolean }) {
-  const step = `w-14 h-14 grid place-items-center text-heading leading-none text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
+function Stepper({ value, onChange, label, inChip }: { value: number; onChange: (n: number) => void; label: string; inChip?: boolean }) {
+  const step = `${inChip ? 'w-7' : 'w-9 h-9'} grid place-items-center text-body text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
   return (
-    <div role="group" aria-label={label} className={`shrink-0 flex items-center bg-panel ${inRow ? 'self-stretch border-x border-ruleSoft' : 'border border-rule'}`}>
+    <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-ruleSoft' : 'items-center border border-rule bg-panel'}`}>
       <button onClick={() => onChange(value - 1)} disabled={value <= 1} aria-label="One fewer" className={step}>
         −
       </button>
-      <output aria-live="polite" className="w-12 text-center text-lead font-[600] tabular-nums text-ink">
+      <output aria-live="polite" className={`${inChip ? 'min-w-[1.5rem]' : 'w-9'} grid place-items-center text-body font-[600] tabular-nums text-ink`}>
         {value}
       </output>
       <button onClick={() => onChange(value + 1)} disabled={value >= MAX_COUNT} aria-label="One more" className={step}>
         +
       </button>
     </div>
-  );
-}
-
-function BigChoice({ children, on, strong, quiet, hint, onClick }: {
-  children: React.ReactNode;
-  on?: boolean;
-  strong?: boolean;
-  quiet?: boolean;
-  hint?: string | null;
-  onClick: () => void;
-}) {
-  const look = on
-    ? 'bg-ink text-paper border-ink'
-    : strong
-      ? 'bg-panel text-ink border-ink border-2 hover:bg-paperHover'
-      : quiet
-        ? 'bg-transparent text-ink border-rule border-dashed hover:bg-paperHover hover:border-ink'
-        : 'bg-panel text-ink border-rule shadow-[0_1px_0_var(--ruleSoft)] hover:border-ink';
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={quiet ? undefined : !!on}
-      className={`relative h-16 [@media(min-height:860px)]:h-[76px] flex items-center gap-3 px-2.5 border text-left text-body font-[550] ${look} ${press} ${focusRing}`}
-    >
-      {children}
-      {hint && (
-        <kbd aria-hidden className={`absolute top-1 right-1.5 font-mono text-small ${on ? 'text-paper/70' : 'text-inkMute'}`}>
-          {hint}
-        </kbd>
-      )}
-    </button>
-  );
-}
-
-function SpeciesPicture({ species, size }: { species: Species; size: number }) {
-  const [broken, setBroken] = useState(false);
-  return (
-    <span
-      aria-hidden
-      style={{ width: size, height: size }}
-      className="shrink-0 grid place-items-center overflow-hidden bg-paperHover border border-ruleSoft font-display text-lead text-inkSoft"
-    >
-      {species.speciesIconURL && !broken ? (
-        <img src={species.speciesIconURL} alt="" loading="lazy" onError={() => setBroken(true)} className="w-full h-full object-cover" />
-      ) : (
-        species.name[0]
-      )}
-    </span>
-  );
-}
-
-function SomethingElse({ species, onPick, onClose }: { species: Species[]; onPick: (s: Species) => void; onClose: () => void }) {
-  const [search, setSearch] = useState('');
-  const pickable = useMemo(() => species.filter((s) => s.observationType !== 'blank'), [species]);
-  const results = useSpeciesResults(pickable, search);
-  return (
-    <Dialog label="Something else" onClose={onClose} wide>
-      <div className="relative p-6">
-        <h2 className="font-display text-heading font-[600] text-ink">What did you see?</h2>
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || !results[0]) return;
-            e.preventDefault();
-            onPick(results[0]);
-          }}
-          aria-label="Search species"
-          placeholder="Type a name, like fox"
-          className="mt-4 w-full h-16 px-4 border-2 border-ink bg-panel text-lead text-ink placeholder:text-inkMute focus:outline focus:outline-[3px] focus:outline-offset-2 focus:outline-accent"
-        />
-        <ul className="mt-4 h-[min(52dvh,440px)] overflow-y-auto grid grid-cols-2 content-start gap-2 pr-1" aria-label="Species">
-          {results.map((s) => (
-            <li key={s.scientificName + s.name}>
-              <button onClick={() => onPick(s)} className={`w-full h-16 flex items-center gap-3 px-2.5 border border-rule bg-panel text-left text-body text-ink hover:border-ink hover:bg-paperHover ${press} ${focusRing}`}>
-                <SpeciesPicture species={s} size={44} />
-                <span className="min-w-0 line-clamp-2 leading-[1.15]">{s.name}</span>
-              </button>
-            </li>
-          ))}
-          {!results.length && <li className="col-span-2 py-6 text-body text-inkSoft">Nothing matches that name. Try a shorter word.</li>}
-        </ul>
-        <button onClick={onClose} aria-label="Close" className={`absolute top-5 right-5 w-14 h-14 grid place-items-center border border-rule text-lead text-inkSoft hover:text-ink ${focusRing}`}>
-          ✕
-        </button>
-      </div>
-    </Dialog>
   );
 }

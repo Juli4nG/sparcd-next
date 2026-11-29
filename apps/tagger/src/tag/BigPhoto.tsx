@@ -114,7 +114,7 @@ export function BigPhoto({ card, photo, alt, brighten, onShown }: { card: Card; 
     return (
       <div className="absolute inset-0 grid place-content-center justify-items-center gap-5 p-8 text-center">
         <p className="text-body text-frameInk/80">This {video ? 'video' : 'photo'} didn't load. Check your internet connection.</p>
-        <button onClick={retry} className={`h-14 px-6 border-2 border-frameInk/80 text-frameInk text-body font-[600] hover:bg-frameInk/10 ${focusRing}`}>
+        <button onClick={retry} className={`h-10 px-4 border border-frameInk/80 text-frameInk text-body font-[600] hover:bg-frameInk/10 ${focusRing}`}>
           Try again
         </button>
       </div>
@@ -174,14 +174,14 @@ export function BigPhoto({ card, photo, alt, brighten, onShown }: { card: Card; 
         </div>
       </div>
       {video && cantPlay && card.own && (
-        <p className="absolute bottom-3 inset-x-3 mx-auto w-fit max-w-full px-4 py-2 rounded-full bg-frame/85 text-center text-detail text-frameInk">
+        <p className="absolute bottom-3 inset-x-3 mx-auto w-fit max-w-full px-3 py-1.5 bg-frame/85 border border-frameInk/30 text-center text-detail text-frameInk">
           This video can't play in this browser.
         </p>
       )}
       {zoomed && (
         <button
           onClick={() => setZoom(NO_ZOOM, true)}
-          className={`absolute bottom-3 left-1/2 -translate-x-1/2 h-12 px-5 rounded-full bg-paper/85 text-detail font-[600] text-ink shadow hover:bg-paper ${focusRing}`}
+          className={`absolute bottom-3 left-1/2 -translate-x-1/2 h-9 px-3 bg-frame/75 border border-frameInk/40 text-detail font-[600] text-frameInk hover:bg-frame/90 ${focusRing}`}
         >
           Zoom out
         </button>

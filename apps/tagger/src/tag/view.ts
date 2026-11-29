@@ -6,6 +6,19 @@ export const isVideo = (m: Media): boolean => m.fileMediatype.startsWith('video/
 /** "photo" or "video", for words about one item; counts of the whole upload still say photos. */
 export const kindOf = (m: Media): 'photo' | 'video' => (isVideo(m) ? 'video' : 'photo');
 
+/**
+ * Where tagging photo `from` moves to: the next untagged photo, wrapping round, but only when the photo
+ * was untagged and "Next photo after tagging" is on. Adding to a tagged photo stays put.
+ */
+export function nextAfterTagging(photos: Media[], tags: Map<string, PhotoTag[]>, from: number, wasUntagged: boolean, moveOn: boolean): number | null {
+  if (!wasUntagged || !moveOn) return null;
+  for (let k = 1; k < photos.length; k++) {
+    const i = (from + k) % photos.length;
+    if (tagState(tags.get(photos[i].mediaID)) === 'untagged') return i;
+  }
+  return null;
+}
+
 // Zoom on the big photo. The transform is translate(x, y) scale(s) about the box's centre.
 
 export const MAX_ZOOM = 4;
@@ -77,10 +90,10 @@ export function filtered(photos: Media[], tags: Map<string, PhotoTag[]>, filter:
   return out;
 }
 
-/** "Coyote", "Coyote +1", or "Nothing"; empty for an untagged photo. */
+/** "Coyote", "Coyote +1", or "Blank"; empty for an untagged photo. */
 export function tileLabel(tags: PhotoTag[] | undefined, nameOf: (t: PhotoTag) => string): string {
   if (!tags?.length) return '';
-  if (tagState(tags) === 'nothing') return 'Nothing';
+  if (tagState(tags) === 'nothing') return 'Blank';
   return tags.length > 1 ? `${nameOf(tags[0])} +${tags.length - 1}` : nameOf(tags[0]);
 }
 

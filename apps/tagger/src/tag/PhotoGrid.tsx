@@ -4,7 +4,6 @@ import { focusRing } from '@sparcd/auth-ui';
 import type { Card } from '../data/card';
 import type { PhotoTag } from '../data/tags';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
-import { PhotoIcon, Pill } from './Pill';
 import { filterCounts, filtered, gridColumns, isVideo, tileLabel, type GridFilter } from './view';
 
 const GAP = 12;
@@ -27,11 +26,10 @@ type Props = {
   onFilter: (f: GridFilter) => void;
   nameOf: (t: PhotoTag) => string;
   onPick: (i: number) => void;
-  onClose: () => void;
 };
 
 /** Every photo in the upload as thumbnails, for seeing and jumping. Only the rows on screen are mounted. */
-export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf, onPick, onClose }: Props) {
+export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf, onPick }: Props) {
   const counts = useMemo(() => filterCounts(photos, tags), [photos, tags]);
   const shown = useMemo(() => filtered(photos, tags, filter), [photos, tags, filter]);
   const scroller = useRef<HTMLDivElement>(null);
@@ -73,16 +71,14 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
 
   return (
     <div className="flex-1 min-h-0 flex flex-col" data-testid="grid">
-      <div className="shrink-0 flex flex-wrap items-center gap-3 px-5 py-3 border-b border-rule">
-        {/* Where All photos sat over the photo, so it reads as switching the view back, not as leaving the upload. */}
-        <Pill className="shrink-0 border border-rule" onClick={onClose} label="One photo" icon={<PhotoIcon />} />
-        <div role="group" aria-label="Show" className="flex-1 min-w-[min(100%,30rem)] grid grid-cols-3 border border-rule divide-x divide-rule">
+      <div className="shrink-0 px-4 py-2.5 sm:px-5 border-b border-rule">
+        <div role="group" aria-label="Show" className="w-full max-w-[30rem] grid grid-cols-3 border border-rule divide-x divide-rule">
           {FILTERS.map((f) => (
             <button
               key={f.id}
               onClick={() => onFilter(f.id)}
               aria-pressed={filter === f.id}
-              className={`min-h-12 px-2 py-1 leading-tight text-detail ${filter === f.id ? 'bg-ink text-paper font-[600]' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
+              className={`h-10 px-2 whitespace-nowrap text-body ${filter === f.id ? 'bg-ink text-paper font-[600]' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
             >
               {f.label} <span className="tabular-nums">({counts[f.id].toLocaleString()})</span>
             </button>

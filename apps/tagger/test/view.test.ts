@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Media } from '@sparcd/bucket';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
-import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, brightenFilter, clampZoom, contained, filterCounts, filtered, gridColumns, kindOf, nextBrighten, tileLabel, zoomAt } from '../src/tag/view';
+import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, brightenFilter, clampZoom, contained, filterCounts, filtered, gridColumns, kindOf, nextAfterTagging, nextBrighten, tileLabel, zoomAt } from '../src/tag/view';
 
 const box = { w: 800, h: 600 };
 const photo = { w: 800, h: 450 }; // a 16:9 photo in a 4:3 box, letterboxed top and bottom
@@ -72,7 +72,7 @@ describe('grid', () => {
     ['m4', []],
   ]);
 
-  it('counts the photos left to tag, tagged, and all; Nothing counts as tagged', () => {
+  it('counts the photos left to tag, tagged, and all; Blank counts as tagged', () => {
     expect(filterCounts(photos, tags)).toEqual({ left: 3, tagged: 2, all: 5 });
     expect(filterCounts([], tags)).toEqual({ left: 0, tagged: 0, all: 0 });
   });
@@ -86,7 +86,7 @@ describe('grid', () => {
   it('labels a tile with its first species, and +N for more', () => {
     expect(tileLabel(undefined, nameOf)).toBe('');
     expect(tileLabel([], nameOf)).toBe('');
-    expect(tileLabel([NOTHING], nameOf)).toBe('Nothing');
+    expect(tileLabel([NOTHING], nameOf)).toBe('Blank');
     expect(tileLabel([coyote], nameOf)).toBe('Coyote');
     expect(tileLabel([deer, coyote], nameOf)).toBe('Mule deer +1');
     expect(tileLabel([deer, coyote, fox], nameOf)).toBe('Mule deer +2');
@@ -96,6 +96,31 @@ describe('grid', () => {
     expect(gridColumns(350)).toBe(3);
     expect(gridColumns(0)).toBe(3);
     expect(gridColumns(1240)).toBe(6);
+  });
+});
+
+describe('next photo after tagging', () => {
+  const photos = [0, 1, 2, 3, 4].map(media);
+  // Photo 2 was just tagged; 0 and 3 are still untagged.
+  const after = new Map<string, PhotoTag[]>([
+    ['m1', [coyote]],
+    ['m2', [fox]],
+    ['m4', [NOTHING]],
+  ]);
+
+  it('moves on to the next untagged photo, wrapping round to the start', () => {
+    expect(nextAfterTagging(photos, after, 2, true, true)).toBe(3);
+    expect(nextAfterTagging(photos, after, 4, true, true)).toBe(0);
+  });
+
+  it('stays put when the setting is off, or the photo already had a tag', () => {
+    expect(nextAfterTagging(photos, after, 2, true, false)).toBeNull();
+    expect(nextAfterTagging(photos, after, 2, false, true)).toBeNull();
+  });
+
+  it('stays put when no photo is left to tag', () => {
+    const done = new Map(photos.map((p) => [p.mediaID, [coyote]]));
+    expect(nextAfterTagging(photos, done, 2, true, true)).toBeNull();
   });
 });
 
