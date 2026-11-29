@@ -407,6 +407,48 @@ test('finishing an upload says so, and Home keeps it under Tagged', async () => 
   await expect(rows.getByRole('link')).toHaveAttribute('href', videoCardHref.slice('/tag/'.length));
 });
 
+test('the species panel sits left of the photo until Settings moves it right, and the choice stays after a reload', async () => {
+  await page.goto(cardHref);
+  const rail = page.getByRole('complementary', { name: 'Species' });
+  const photo = page.getByRole('region', { name: 'Photo' });
+  await expect(photo).toHaveAttribute('data-shown', 'true');
+  const side = async () => {
+    const [r, p] = [(await rail.boundingBox())!, (await photo.boundingBox())!];
+    return r.x + r.width <= p.x ? 'left' : r.x >= p.x + p.width ? 'right' : 'overlap';
+  };
+  expect(await side()).toBe('left');
+
+  const settings = page.getByRole('button', { name: 'Settings' });
+  await settings.click();
+  const panel = page.getByRole('dialog', { name: 'Settings' });
+  const right = panel.getByRole('group', { name: 'Species panel' }).getByRole('button', { name: 'Right' });
+  await right.click();
+  await expect(right).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(side).toBe('right');
+
+  await page.reload();
+  await expect(photo).toHaveAttribute('data-shown', 'true');
+  expect(await side()).toBe('right');
+});
+
+test('Settings switches to dark at once, and Escape closes it and gives focus back', async () => {
+  const settings = page.getByRole('button', { name: 'Settings' });
+  const panel = page.getByRole('dialog', { name: 'Settings' });
+  await settings.click();
+  await panel.getByRole('button', { name: 'Dark' }).click();
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(settings).toBeFocused();
+
+  await settings.click();
+  await panel.getByRole('button', { name: 'Light' }).click();
+  await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
+  // A click on the empty middle of the header, outside the panel.
+  await page.mouse.click(640, 28);
+  await expect(panel).toHaveCount(0);
+});
+
 test('at phone width the header keeps the name and all of Logout', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const app of ['/upload/', '/tag/']) {
@@ -417,11 +459,16 @@ test('at phone width the header keeps the name and all of Logout', async () => {
     expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth), `${app} shows the whole name`).toBe(true);
     await expect(header.getByText('localhost')).toBeHidden();
     const bar = (await header.boundingBox())!;
-    for (const button of [header.getByRole('button', { name: 'Logout' }), header.getByRole('button', { name: /^Switch to/ })]) {
+    for (const button of [header.getByRole('button', { name: 'Logout' }), header.getByRole('button', { name: 'Settings' })]) {
       const b = (await button.boundingBox())!;
       expect(b.x + b.width, app).toBeLessThanOrEqual(390);
       expect(b.y + b.height, app).toBeLessThanOrEqual(bar.y + bar.height);
     }
+    await header.getByRole('button', { name: 'Settings' }).click();
+    const panel = (await page.getByRole('dialog', { name: 'Settings' }).boundingBox())!;
+    expect(panel.x, app).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width, app).toBeLessThanOrEqual(390);
+    await page.keyboard.press('Escape');
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 });

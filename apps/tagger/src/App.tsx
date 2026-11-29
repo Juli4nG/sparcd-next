@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, Message, Shell, focusRing } from '@sparcd/auth-ui';
+import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-ui';
 import type { About, Session, Species } from '@sparcd/bucket';
 import { loadCard, loadSettings, type Card } from './data/card';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine } from './cardLine';
 import { Home } from './Home';
+import { usePanelSide } from './panelSide';
 import { SimpleTag } from './tag/Simple';
 
 /** '' is the list of photos to tag, '#card=<id>' tags one upload. The hash keeps the place on reload. */
@@ -40,7 +41,7 @@ export function App() {
 
   return (
     <>
-      <Shell toolName="Tagger" beforeSignOut={(go) => void leave(go)}>
+      <Shell toolName="Tagger" beforeSignOut={(go) => void leave(go)} settings={<PanelSideSetting />}>
         {(session) => (cardId ? <CardPage key={cardId} session={session} cardId={cardId} /> : <Home session={session} />)}
       </Shell>
       {leaving && (
@@ -55,6 +56,16 @@ export function App() {
       )}
     </>
   );
+}
+
+const SIDES = [
+  ['left', 'Left'],
+  ['right', 'Right'],
+] as const;
+
+function PanelSideSetting() {
+  const [side, setSide] = usePanelSide();
+  return <SettingChoice label="Species panel" value={side} options={SIDES} onChange={setSide} note="On wide screens" />;
 }
 
 function CardPage({ session, cardId }: { session: Session; cardId: string }) {

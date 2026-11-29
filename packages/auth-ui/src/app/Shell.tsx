@@ -6,7 +6,7 @@ import { clearSharedConnection, loadSessionConnection, subscribeSharedConnection
 import { loadSharedTheme, saveSharedTheme, type Theme } from '../theme';
 import { GateSignIn } from './GateSignIn';
 import { PawTrail } from './Paw';
-import { focusRing } from './look';
+import { SettingChoice, Settings } from './Settings';
 
 loadSessionConnection();
 
@@ -19,18 +19,21 @@ const TOOLS = [
   { name: 'Tagger', href: TAG_URL },
 ];
 
-function useTheme(): [Theme, () => void] {
+const THEMES = [
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+] as const;
+
+function useTheme(): [Theme, (theme: Theme) => void] {
   const [theme, setTheme] = useState<Theme>(() => loadSharedTheme() ?? 'light');
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
-  const toggle = () =>
-    setTheme((t) => {
-      const next = t === 'light' ? 'dark' : 'light';
-      saveSharedTheme(next);
-      return next;
-    });
-  return [theme, toggle];
+  const choose = (next: Theme) => {
+    saveSharedTheme(next);
+    setTheme(next);
+  };
+  return [theme, choose];
 }
 
 type Start = { config: Config; session: Session | null } | { failed: true };
@@ -39,20 +42,23 @@ type Start = { config: Config; session: Session | null } | { failed: true };
  * Sign-in, then the header and the app. The sign-in lives in this tab's
  * sessionStorage, so it carries between the Uploader and the Tagger.
  * `beforeSignOut` lets an app finish its work first; `busy` blocks signing out.
+ * `settings` adds the app's own choices to the header's Settings, after Appearance.
  */
 export function Shell({
   toolName,
   busy,
   beforeSignOut = (go) => go(),
+  settings,
   children,
 }: {
   toolName: string;
   busy?: boolean;
   beforeSignOut?: (go: () => void) => void;
+  settings?: ReactNode;
   children: (session: Session) => ReactNode;
 }) {
   const [start, setStart] = useState<Start | null>(null);
-  const [theme, toggleTheme] = useTheme();
+  const [theme, setTheme] = useTheme();
 
   useEffect(() => {
     loadConfig()
@@ -91,14 +97,10 @@ export function Shell({
             disconnectDisabled={busy}
             disconnectExplanation="Wait until your photos are uploaded."
           />
-          <button
-            onClick={toggleTheme}
-            className={`shrink-0 w-10 h-10 grid place-items-center border border-rule text-body text-inkSoft hover:text-ink ${focusRing}`}
-            aria-label={theme === 'light' ? 'Switch to dark' : 'Switch to light'}
-            title={theme === 'light' ? 'Switch to dark' : 'Switch to light'}
-          >
-            <span aria-hidden>{theme === 'light' ? '☾' : '☀'}</span>
-          </button>
+          <Settings>
+            <SettingChoice label="Appearance" value={theme} options={THEMES} onChange={setTheme} />
+            {settings}
+          </Settings>
         </div>
       </header>
       <div className="flex-1 min-h-0">{children(session)}</div>

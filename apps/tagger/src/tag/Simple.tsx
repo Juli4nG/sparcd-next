@@ -5,6 +5,7 @@ import type { SaveStatus } from '../data/saver';
 import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
+import { usePanelSide } from '../panelSide';
 import { dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
 import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
@@ -72,6 +73,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   const [filter, setFilter] = useState<GridFilter>('all');
   const [brighten, setBrighten] = useState(0);
   const [moveOn, setMoveOn] = useMoveOn();
+  const left = usePanelSide()[0] === 'left';
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const undoFocus = useRef<number[]>([]);
@@ -195,6 +197,48 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   };
   const blankLetter = species.find((s) => s.observationType === 'blank' && letterOf(s, letters));
 
+  const photoPane = current && (
+    <section className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
+      <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
+        <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} brighten={brighten} onShown={() => setLoaded(current.mediaID)} />
+        <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
+        <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
+      </div>
+      <div className="shrink-0 h-10 flex items-center gap-3 max-sm:px-4">
+        <span className="shrink-0 text-body text-inkSoft tabular-nums">
+          <span className="max-sm:hidden">
+            {Word} {no(focus)} of {photos.length.toLocaleString()}
+          </span>
+          <span className="sm:hidden">
+            {no(focus)}/{photos.length.toLocaleString()} · <span className="font-mono text-small">{current.timestamp.slice(11, 16)}</span>
+          </span>
+        </span>
+        <span className="max-sm:hidden shrink-0 font-mono text-small text-inkSoft">
+          {current.timestamp.slice(0, 10)} {current.timestamp.slice(11, 16)}
+        </span>
+        <span role="status" className="flex-1 min-w-0 text-body text-ink" data-testid="receipt">
+          {receipt && (
+            <span key={receipt.n} className="fn-rise block truncate">
+              {receipt.text !== 'Undone' && (
+                <span className="text-ok" aria-hidden>
+                  ✓{' '}
+                </span>
+              )}
+              {receipt.text}
+            </span>
+          )}
+        </span>
+        <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
+          {BRIGHTEN[brighten].label}
+        </BarButton>
+        <BarButton onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
+          Undo
+        </BarButton>
+      </div>
+      <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />
+    </section>
+  );
+
   return (
     <div ref={screen} className="h-full flex flex-col min-h-0">
       <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
@@ -228,50 +272,18 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
           }}
         />
       ) : current ? (
-        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 content-start min-[900px]:content-stretch min-[900px]:overflow-hidden min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]">
-          <section className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
-            <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
-              <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} brighten={brighten} onShown={() => setLoaded(current.mediaID)} />
-              <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
-              <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
-            </div>
-            <div className="shrink-0 h-10 flex items-center gap-3 max-sm:px-4">
-              <span className="shrink-0 text-body text-inkSoft tabular-nums">
-                <span className="max-sm:hidden">
-                  {Word} {no(focus)} of {photos.length.toLocaleString()}
-                </span>
-                <span className="sm:hidden">
-                  {no(focus)}/{photos.length.toLocaleString()} · <span className="font-mono text-small">{current.timestamp.slice(11, 16)}</span>
-                </span>
-              </span>
-              <span className="max-sm:hidden shrink-0 font-mono text-small text-inkSoft">
-                {current.timestamp.slice(0, 10)} {current.timestamp.slice(11, 16)}
-              </span>
-              <span role="status" className="flex-1 min-w-0 text-body text-ink" data-testid="receipt">
-                {receipt && (
-                  <span key={receipt.n} className="fn-rise block truncate">
-                    {receipt.text !== 'Undone' && (
-                      <span className="text-ok" aria-hidden>
-                        ✓{' '}
-                      </span>
-                    )}
-                    {receipt.text}
-                  </span>
-                )}
-              </span>
-              <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
-                {BRIGHTEN[brighten].label}
-              </BarButton>
-              <BarButton onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
-                Undo
-              </BarButton>
-            </div>
-            <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />
-          </section>
-
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto grid grid-cols-1 content-start min-[900px]:content-stretch min-[900px]:overflow-hidden ${
+            left ? 'min-[900px]:grid-cols-[clamp(340px,28vw,400px)_minmax(0,1fr)]' : 'min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]'
+          }`}
+        >
+          {/* The DOM follows the chosen side so Tab goes left to right; at phone width the panel stays under the photo. */}
+          {!left && photoPane}
           <aside
             aria-label="Species"
-            className="min-w-0 flex flex-col gap-3 px-4 pt-3 pb-6 sm:px-5 border-t border-rule min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:border-l min-[900px]:pt-0"
+            className={`min-w-0 flex flex-col gap-3 px-4 pt-3 pb-6 sm:px-5 border-t border-rule min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:pt-0 ${
+              left ? 'max-[899px]:order-last min-[900px]:border-r' : 'min-[900px]:border-l'
+            }`}
           >
             {finished && (
               <div className="flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
@@ -356,6 +368,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
               </>
             )}
           </aside>
+          {left && photoPane}
         </div>
       ) : (
         <p className="p-8 text-body text-inkSoft">This upload has no photos.</p>
