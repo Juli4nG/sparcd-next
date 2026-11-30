@@ -54,7 +54,7 @@ export function buildListing({
  * jumps past the whole tree in one move rather than paging through it.
  */
 export async function listAroundAccess({
-  upstream, bucket, prefix, delimiter, maxKeys, after,
+  upstream, bucket, prefix, delimiter, maxKeys, after, signal,
 }) {
   const hidden = (name) => name.startsWith(ACCESS_PREFIX);
   const keys = [];
@@ -67,7 +67,7 @@ export async function listAroundAccess({
 
   for (let page = 0; page < 20; page += 1) {
     const got = await upstream.listPage(bucket, {
-      prefix, delimiter, startAfter: cursor, maxKeys: 1000,
+      prefix, delimiter, startAfter: cursor, maxKeys: 1000, signal,
     });
 
     // Folders and keys are two halves of one page and both count against

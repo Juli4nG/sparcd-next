@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { createServer, STATUS_CODES } from 'node:http';
-import { Readable, pipeline } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 import {
   verifySignature, peekAccessKeyId, escapeXml, DROP_FROM_CLIENT, EMPTY_SHA256,
@@ -22,7 +22,7 @@ import {
 } from './rules.mjs';
 import { buildListing, decodeListingToken, listAroundAccess } from './listing.mjs';
 import { makePeople, loadMasterKey } from './people.mjs';
-import { makeUpstream, normalizeIfMatch, loadDataKey } from './upstream.mjs';
+import { makeUpstream, normalizeIfMatch, loadDataKey, discardBody } from './upstream.mjs';
 
 // Ordinary headers that may travel upstream, and only when the caller signed
 // them. `range` on a GET is the one exception, in proxyFetch.
@@ -107,6 +107,7 @@ export async function createGate(input) {
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
     dataKey: loadDataKey(config.dataKey),
+    timeoutMs: config.upstreamTimeoutMs,
   });
   const people = makePeople({
     upstream,
@@ -128,9 +129,9 @@ export async function createGate(input) {
   const server = createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     handle(req, res).catch((err) => {
-      // The detail goes to the operator, never to the caller.
       // The client left and took its upstream request with it.
-      if (err.name === 'AbortError') return res.destroy();
+      if (res.destroyed || err.name === 'AbortError') return res.destroy();
+      // The detail goes to the operator, never to the caller.
       log('request failed', err);
       if (res.headersSent) return res.destroy();
       if (err.name === 'TimeoutError') {
@@ -198,6 +199,8 @@ export async function createGate(input) {
       lookupSecret: (id) => people.secret(id),
       allowPresigned: !isApi,
     });
+    // Verification can yield while the socket closes, before we can watch it.
+    if (res.destroyed) return;
     if (verified.error) return refuse(403, 'SignatureDoesNotMatch', verified.error);
     const person = people.get(verified.accessKeyId);
     if (person?.status !== 'active') return refuse(403, 'AccessDenied', 'login is not active');
@@ -205,7 +208,9 @@ export async function createGate(input) {
     // A client that leaves stops the upstream request, which may still be
     // sending its body; the body's charge is released once that has settled.
     const left = new AbortController();
-    res.on('close', () => left.abort());
+    res.once('close', () => {
+      if (!res.writableFinished) left.abort();
+    });
     let account = null;
     try {
       let body;
@@ -277,7 +282,7 @@ export async function createGate(input) {
     if (!verdict.allow) return denied(verdict.reason);
 
     if (op === 'ListObjectsV2' && bucket === config.settingsBucket) {
-      return handleSettingsListing({ res, url, bucket, denied });
+      return handleSettingsListing({ res, url, bucket, denied, signal });
     }
 
     // Only the query changes on the way upstream; the path goes as signed, and
@@ -304,38 +309,43 @@ export async function createGate(input) {
     if (body) out.set('x-amz-content-sha256', verified.payloadHash);
     const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal });
 
-    if (!upstreamRes.ok && upstreamRes.status !== 304) return respondUpstreamError(res, upstreamRes);
+    try {
+      if (res.destroyed) return;
+      if (!upstreamRes.ok && upstreamRes.status !== 304) return await respondUpstreamError(res, upstreamRes);
 
-    const responseHeaders = pickHeaders(upstreamRes);
-    responseHeaders['cache-control'] = cacheControl(op, key, upstreamRes.status, verified.presigned);
-    if (op === 'GetObject' || op === 'HeadObject') {
-      responseHeaders['content-security-policy'] = "sandbox; default-src 'none'";
-    }
-
-    // Object bytes stream straight through. Everything else that has a body
-    // is small XML, and the only thing that can name another bucket.
-    const objectBody = op === 'GetObject' && upstreamRes.ok;
-    if (req.method !== 'HEAD' && upstreamRes.status !== 304 && !objectBody) {
-      const xml = await upstreamRes.text();
-      if (namesOtherBucket(xml, bucket)) {
-        log(`upstream response for ${bucket} named another bucket`);
-        return respondXml(res, 502, 'InternalError', 'the upstream answer was unusable');
+      const responseHeaders = pickHeaders(upstreamRes);
+      responseHeaders['cache-control'] = cacheControl(op, key, upstreamRes.status, verified.presigned);
+      if (op === 'GetObject' || op === 'HeadObject') {
+        responseHeaders['content-security-policy'] = "sandbox; default-src 'none'";
       }
-      responseHeaders['content-length'] = Buffer.byteLength(xml);
+
+      // Object bytes stream straight through. Everything else that has a body
+      // is small XML, and the only thing that can name another bucket.
+      const objectBody = op === 'GetObject' && upstreamRes.ok;
+      if (req.method !== 'HEAD' && upstreamRes.status !== 304 && !objectBody) {
+        const xml = await upstreamRes.text();
+        if (namesOtherBucket(xml, bucket)) {
+          log(`upstream response for ${bucket} named another bucket`);
+          return respondXml(res, 502, 'InternalError', 'the upstream answer was unusable');
+        }
+        responseHeaders['content-length'] = Buffer.byteLength(xml);
+        res.writeHead(upstreamRes.status, responseHeaders);
+        return res.end(xml);
+      }
       res.writeHead(upstreamRes.status, responseHeaders);
-      return res.end(xml);
+      if (!upstreamRes.body) return res.end();
+      // Let pipeline take the body directly so a failed setup cannot orphan a
+      // Node adapter whose reader can still be aborted.
+      await pipeline(upstreamRes.body, res).catch((err) => {
+        log('response stream failed', err);
+        res.destroy();
+      });
+    } finally {
+      await discardBody(upstreamRes);
     }
-    res.writeHead(upstreamRes.status, responseHeaders);
-    if (!upstreamRes.body) return res.end();
-    pipeline(Readable.fromWeb(upstreamRes.body), res, (err) => {
-      if (!err) return;
-      log('response stream failed', err);
-      res.destroy();
-    });
-    return undefined;
   }
 
-  async function handleSettingsListing({ res, url, bucket, denied }) {
+  async function handleSettingsListing({ res, url, bucket, denied, signal }) {
     const prefix = url.searchParams.get('prefix') ?? '';
     if (!settingsPrefixAllowed(prefix)) return denied('access/ belongs to the gate');
     if (settingsListings >= 4) return respondXml(res, 503, 'SlowDown', 'too many listings in flight');
@@ -345,7 +355,7 @@ export async function createGate(input) {
       const requested = Number(url.searchParams.get('max-keys') ?? 1000);
       const maxKeys = Math.min(Math.max(Number.isFinite(requested) ? requested : 1000, 1), 1000);
       const page = await listAroundAccess({
-        upstream, bucket, prefix, delimiter, maxKeys,
+        upstream, bucket, prefix, delimiter, maxKeys, signal,
         after: decodeListingToken(url.searchParams.get('continuation-token')),
       });
       const xml = buildListing({ bucket, prefix, delimiter, ...page });
@@ -356,8 +366,8 @@ export async function createGate(input) {
       });
       return res.end(xml);
     } catch (err) {
-      if (err.name === 'TimeoutError') throw err;
-      if (err.cause instanceof Response) return respondUpstreamError(res, err.cause);
+      if (err.cause instanceof Response) return await respondUpstreamError(res, err.cause);
+      if (signal.aborted || err.name === 'TimeoutError') throw err;
       log('settings listing failed', err);
       return respondXml(res, 502, 'InternalError', 'the upstream answer was unusable');
     } finally {
@@ -416,6 +426,7 @@ function respondXml(res, status, code, message) {
 }
 
 async function respondUpstreamError(res, upstreamRes) {
+  if (res.destroyed) return discardBody(upstreamRes);
   const xml = await upstreamRes.text();
   const code = /<Code>([A-Za-z]{1,64})<\/Code>/.exec(xml)?.[1] ?? 'InternalError';
   return respondXml(res, upstreamRes.status, code, STATUS_CODES[upstreamRes.status] ?? 'Upstream error');

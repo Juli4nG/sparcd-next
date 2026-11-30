@@ -2,6 +2,7 @@
 // through here, signed with the project key. Redirects are returned, not chased.
 
 import { createHash, hkdfSync } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { AwsClient } from 'aws4fetch';
 
 /**
@@ -41,7 +42,9 @@ export function normalizeIfMatch(value) {
     .join(', ');
 }
 
-export function makeUpstream({ endpoint, region = 'us-east-1', accessKeyId, secretAccessKey, dataKey }) {
+export function makeUpstream({
+  endpoint, region = 'us-east-1', accessKeyId, secretAccessKey, dataKey, timeoutMs = 60_000,
+}) {
   if (dataKey === undefined) throw new Error('makeUpstream needs dataKey (a key, or null for none)');
   if (dataKey && new URL(endpoint).protocol !== 'https:') {
     throw new Error('DATA_KEY needs an https UPSTREAM: the key travels with every request');
@@ -85,7 +88,7 @@ export function makeUpstream({ endpoint, region = 'us-east-1', accessKeyId, secr
   // and goes as a stream of views into them: given a buffer, undici copies it
   // once into the Request and again on the way out.
   const send = async (u, { body, ...init } = {}) => {
-    const deadline = AbortSignal.timeout(60_000);
+    const deadline = AbortSignal.timeout(timeoutMs);
     const options = signAll(u, init, deadline);
     const signed = await aws.sign(u, options);
     if (!body) return fetchHeld(signed, deadline, options.signal);
@@ -111,12 +114,15 @@ export function makeUpstream({ endpoint, region = 'us-east-1', accessKeyId, secr
   };
   // Client traffic is never retried: a proxied PUT is the caller's to retry.
   // The gate's own small reads and writes retry a 5xx or 429 as aws4fetch does.
-  const sendMeta = async (u, init = {}) => {
+  const sendMeta = async (u, { signal, ...init } = {}) => {
     for (let i = 0; ; i += 1) {
-      const deadline = AbortSignal.timeout(60_000);
-      const res = await fetchHeld(await aws.sign(u, signAll(u, init, deadline)), deadline);
+      signal?.throwIfAborted();
+      const deadline = AbortSignal.timeout(timeoutMs);
+      const options = signAll(u, { ...init, signal }, deadline);
+      const res = await fetchHeld(await aws.sign(u, options), deadline, options.signal);
       if (i === 10 || (res.status < 500 && res.status !== 429)) return res;
-      await new Promise((resolve) => { setTimeout(resolve, Math.random() * 50 * 2 ** i); });
+      await discardBody(res);
+      await delay(Math.random() * 50 * 2 ** i, undefined, { signal });
     }
   };
 
@@ -127,8 +133,11 @@ export function makeUpstream({ endpoint, region = 'us-east-1', accessKeyId, secr
 
     async getJson(bucket, key) {
       const res = await sendMeta(url(bucket, key));
-      if (res.status === 404) return { status: 404 };
-      if (!res.ok) throw new Error(`GET ${bucket}/${key} → ${res.status}`);
+      if (!res.ok) {
+        await discardBody(res);
+        if (res.status === 404) return { status: 404 };
+        throw new Error(`GET ${bucket}/${key} → ${res.status}`);
+      }
       return { status: res.status, etag: res.headers.get('etag'), value: JSON.parse(await res.text()) };
     },
 
@@ -144,15 +153,22 @@ export function makeUpstream({ endpoint, region = 'us-east-1', accessKeyId, secr
       // content-type after signing, which RGW rejects as unsigned.
       const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
       const res = await sendMeta(url(bucket, key), { method: 'PUT', body: bytes, headers });
-      if (res.status === 412 || res.status === 409) return false;
+      if (res.status === 412 || res.status === 409) {
+        await discardBody(res);
+        return false;
+      }
       if (!res.ok) throw new Error(`PUT ${bucket}/${key} → ${res.status} ${await res.text()}`);
+      await discardBody(res);
       return res.headers.get('etag');
     },
 
     /** True when the bucket was made, false when it already existed and is ours. */
     async createBucket(bucket) {
       const res = await sendMeta(url(bucket), { method: 'PUT' });
-      if (res.ok) return true;
+      if (res.ok) {
+        await discardBody(res);
+        return true;
+      }
       const text = await res.text();
       if (res.status === 409 && text.includes('BucketAlreadyOwnedByYou')) return false;
       throw new Error(`create bucket ${bucket} → ${res.status} ${text}`);
@@ -160,13 +176,13 @@ export function makeUpstream({ endpoint, region = 'us-east-1', accessKeyId, secr
 
     /** One listing page, with the fields a client's SDK reads back. */
     async listPage(bucket, {
-      prefix = '', delimiter = '', token, startAfter, maxKeys = 1000,
+      prefix = '', delimiter = '', token, startAfter, maxKeys = 1000, signal,
     } = {}) {
       const query = { 'list-type': '2', prefix, 'max-keys': String(maxKeys) };
       if (delimiter) query.delimiter = delimiter;
       if (token) query['continuation-token'] = token;
       if (startAfter) query['start-after'] = startAfter;
-      const res = await sendMeta(url(bucket, '', query));
+      const res = await sendMeta(url(bucket, '', query), { signal });
       if (!res.ok) throw new Error(`LIST ${bucket}/${prefix} → ${res.status}`, { cause: res });
       const xml = await res.text();
       const keys = [...xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map((m) => {
@@ -196,14 +212,26 @@ export function makeUpstream({ endpoint, region = 'us-east-1', accessKeyId, secr
     async listAll(bucket, prefix) {
       const all = [];
       let token;
-      do {
-        const page = await this.listPage(bucket, { prefix, token });
-        all.push(...page.keys);
-        token = page.nextToken;
-      } while (token);
+      try {
+        do {
+          const page = await this.listPage(bucket, { prefix, token });
+          all.push(...page.keys);
+          token = page.nextToken;
+        } while (token);
+      } catch (err) {
+        if (err.cause instanceof Response) await discardBody(err.cause);
+        throw err;
+      }
       return all;
     },
   };
+}
+
+export async function discardBody(res) {
+  if (!res.bodyUsed && res.body) {
+    // A concurrent abort may already have errored the body.
+    await res.body.cancel().catch(() => {});
+  }
 }
 
 // undici's Request follows its signal through a weak reference, and a timer

@@ -1,7 +1,9 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { AwsClient } from 'aws4fetch';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -78,6 +80,8 @@ test('gate HTTP requests and responses', async (t) => {
   const puts = [];
   const putHeaders = [];
   let onSlowPut = () => {};
+  let onSlowObject = () => {};
+  let slowObjects = 0;
   const upstream = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'PUT' && url.pathname.endsWith('/slow')) {
@@ -103,6 +107,11 @@ test('gate HTTP requests and responses', async (t) => {
     }
     if (url.pathname.endsWith('/ana.json')) return res.end(JSON.stringify({ status: 'active', wrappedSecret }));
     if (url.pathname.endsWith('/slow')) return;
+    if (url.pathname.endsWith('/slow-object')) {
+      slowObjects += 1;
+      onSlowObject(res);
+      return res.write('partial object');
+    }
     if (url.pathname.endsWith('/slow-error')) {
       res.writeHead(404, { 'content-type': 'application/xml' });
       return res.write('<Error>');
@@ -120,10 +129,11 @@ test('gate HTTP requests and responses', async (t) => {
     upstream.closeAllConnections();
     upstream.close(resolve);
   }));
-  const gate = await createGate({
+  const gateConfig = {
     ...KEY, masterKey, dataKey: 'none', upstream: `http://127.0.0.1:${upstream.address().port}`,
     allowedHosts: 'gate.test', log: () => {},
-  });
+  };
+  const gate = await createGate(gateConfig);
   t.after(() => gate.close());
   const port = await gate.listen(0);
   const bucket = '/sparcd-next-ana';
@@ -365,6 +375,54 @@ test('gate HTTP requests and responses', async (t) => {
       assert.equal(res.status, 504);
       assert.match(res.text, /<Error><Code>GatewayTimeout<\/Code><Message>/);
     }
+  });
+
+  await t.test('a client leaving during verification cannot crash the gate at the upstream deadline', { timeout: 5000 }, async (subtest) => {
+    const upstreamTimeoutMs = 200;
+    const quick = await createGate({ ...gateConfig, upstreamTimeoutMs });
+    subtest.after(() => quick.close());
+    const to = await quick.listen(0);
+    const { promise: verifying, resolve: started } = Promise.withResolvers();
+    const { promise: disconnected, resolve: left } = Promise.withResolvers();
+    const secret = quick.people.secret;
+    subtest.mock.method(quick.people, 'secret', async (code) => {
+      started();
+      await disconnected;
+      return secret(code);
+    });
+    quick.server.prependOnceListener('request', (_req, res) => res.once('close', left));
+    const path = `${bucket}/slow-object`;
+    const signedRequest = await signed(new URL(`http://gate.test${path}`));
+    const head = [`GET ${path} HTTP/1.1`, 'host: gate.test',
+      ...[...signedRequest.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
+    const socket = connect(to, '127.0.0.1', () => socket.write(head));
+    subtest.after(() => socket.destroy());
+    const before = slowObjects;
+    await verifying;
+    socket.destroy();
+    await disconnected;
+    await delay(2 * upstreamTimeoutMs);
+    assert.equal((await call('/-/health', { sign: false, to })).status, 200);
+    assert.equal(slowObjects, before);
+  });
+
+  await t.test('a client leaving mid-object closes the stalled upstream response', { timeout: 5000 }, async (subtest) => {
+    const stopped = new Promise((resolve) => {
+      onSlowObject = (res) => res.once('close', resolve);
+    });
+    subtest.after(() => { onSlowObject = () => {}; });
+    const path = `${bucket}/slow-object`;
+    const { headers } = await signed(new URL(`http://gate.test${path}`));
+    const client = request({
+      hostname: '127.0.0.1', port, path, headers: { host: 'gate.test', ...Object.fromEntries(headers) },
+    });
+    subtest.after(() => client.destroy());
+    client.end();
+    const [response] = await once(client, 'response');
+    const [chunk] = await once(response, 'data');
+    assert.equal(chunk.toString(), 'partial object');
+    response.destroy();
+    await stopped;
   });
 });
 
