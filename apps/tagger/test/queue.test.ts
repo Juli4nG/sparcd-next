@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { shortLine } from '../src/cardLine';
+import type { CardSummary } from '../src/data/card';
+import { hashOf, queueOf, routeOf, type Route } from '../src/queue';
+
+const card = (id: string, end: string, site: { id: string; name?: string; groups?: string }, photos: number, untagged: number): CardSummary => ({
+  deployment: {
+    deploymentID: id, locationID: site.id, locationName: site.name, latitude: '1', longitude: '2',
+    deploymentStart: '2026-11-01T06:00:00-07:00', deploymentEnd: end, deploymentGroups: site.groups ?? '',
+  },
+  photos, tagged: photos - untagged, untagged,
+});
+
+const OWL = { id: 'owl-canyon', name: 'Owl Canyon', groups: 'area:North Slope | habitat:riparian' };
+const CHOLLA = { id: 'cholla-flat', name: 'Cholla Flat' };
+const JUNIPER = { id: 'juniper-draw', name: 'Juniper Draw', groups: 'area:East Range' };
+const ALL = { site: '', range: '' };
+
+// Newest first, as readCards gives them.
+const cards = [
+  card('juniper-draw_2026-11-20', '2026-11-20T07:00:00-07:00', JUNIPER, 5, 5),
+  card('owl-canyon_2026-11-18', '2026-11-18T07:00:00-07:00', OWL, 6, 0),
+  card('cholla-flat_2026-11-18', '2026-11-18T07:00:00-07:00', CHOLLA, 4, 1),
+  card('owl-canyon_2026-11-12', '2026-11-12T06:00:00-07:00', OWL, 3, 3),
+  card('juniper-draw_2026-11-02', '2026-11-02T07:00:00-07:00', JUNIPER, 0, 0),
+  card('aa-cholla_2026-11-18', '2026-11-18T07:00:00-07:00', CHOLLA, 2, 2),
+];
+const ids = (list: CardSummary[]) => list.map((c) => c.deployment.deploymentID);
+
+describe('queueOf', () => {
+  it('takes every upload with photos left to tag, oldest first, ties by ID', () => {
+    expect(ids(queueOf(cards, ALL))).toEqual(['owl-canyon_2026-11-12', 'aa-cholla_2026-11-18', 'cholla-flat_2026-11-18', 'juniper-draw_2026-11-20']);
+  });
+
+  it('keeps to the Site filter, by name, or by ID when a site has no name', () => {
+    expect(ids(queueOf(cards, { site: 'Owl Canyon', range: '' }))).toEqual(['owl-canyon_2026-11-12']);
+    const unnamed = card('wash_2026-11-05', '2026-11-05T07:00:00-07:00', { id: 'wash' }, 2, 2);
+    expect(ids(queueOf([...cards, unnamed], { site: 'wash', range: '' }))).toEqual(['wash_2026-11-05']);
+  });
+
+  it('keeps to the Range filter, and to both together', () => {
+    expect(ids(queueOf(cards, { site: '', range: 'East Range' }))).toEqual(['juniper-draw_2026-11-20']);
+    expect(ids(queueOf(cards, { site: 'Cholla Flat', range: 'East Range' }))).toEqual([]);
+  });
+});
+
+describe('routes', () => {
+  const routes: [string, Route][] = [
+    ['#', { view: 'home', filters: ALL }],
+    ['#tag', { view: 'queue', filters: ALL }],
+    ['#card=owl-canyon_2026-11-18', { view: 'card', card: 'owl-canyon_2026-11-18', filters: ALL }],
+    ['#site=Owl%20Canyon&range=North%20Slope', { view: 'home', filters: { site: 'Owl Canyon', range: 'North Slope' } }],
+    ['#tag&range=North%20Slope', { view: 'queue', filters: { site: '', range: 'North Slope' } }],
+    ['#card=a%2Bb%26c&site=Rock%20%26%20Roll%2B', { view: 'card', card: 'a+b&c', filters: { site: 'Rock & Roll+', range: '' } }],
+  ];
+  it.each(routes)('%s', (hash, route) => {
+    expect(routeOf(hash)).toEqual(route);
+    expect(hashOf(route)).toBe(hash);
+  });
+
+  it('reads no hash as Home', () => {
+    expect(routeOf('')).toEqual({ view: 'home', filters: ALL });
+  });
+});
+
+it('shortLine names the site, or its ID, and the day', () => {
+  const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date('2026-11-18T00:00:00Z'));
+  const d = cards[1].deployment;
+  expect(shortLine(d)).toBe(`Owl Canyon, ${day}`);
+  expect(shortLine({ ...d, locationName: '' })).toBe(`owl-canyon, ${day}`);
+});

@@ -19,3 +19,8 @@ export function cardLine(parts: { range: string; name: string; id: string; date:
 
 export const deploymentLine = (d: Deployment) =>
   cardLine({ range: rangeOf(d.deploymentGroups), name: d.locationName ?? '', id: d.locationID ?? '', date: d.deploymentID.slice(-10) });
+
+const shortDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** "Owl Canyon, Nov 18": short enough for a button. */
+export const shortLine = (d: Deployment) => `${d.locationName || d.locationID}, ${shortDay.format(new Date(`${d.deploymentID.slice(-10)}T00:00:00Z`))}`;

@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-ui';
 import type { About, Session, Species } from '@sparcd/bucket';
-import { loadCard, loadSettings, type Card } from './data/card';
+import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
-import { deploymentLine } from './cardLine';
+import { deploymentLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
-import { SimpleTag } from './tag/Simple';
+import { hashOf, queueOf, routeOf, type Filters } from './queue';
+import { SimpleTag, type QueueStep } from './tag/Simple';
 
-/** '' is the list of photos to tag, '#card=<id>' tags one upload. The hash keeps the place on reload. */
-const cardFromHash = () => {
-  const card = /[#&]card=([^&]+)/.exec(location.hash);
-  return card ? decodeURIComponent(card[1]) : null;
-};
-
+/** The hash keeps the place on reload: Home, the queue, or one upload, each with Home's filters (see routeOf). */
 export function App() {
-  const [cardId, setCardId] = useState(cardFromHash);
+  const [route, setRoute] = useState(() => routeOf(location.hash));
   const [leaving, setLeaving] = useState<{ go: () => void; failed: boolean } | null>(null);
 
   /** Leaving an upload waits for its tags to save; if they can't, the person decides. */
@@ -31,18 +27,34 @@ export function App() {
   leaveRef.current = leave;
 
   useEffect(() => {
-    const onHash = () => void leaveRef.current(() => setCardId(cardFromHash()));
+    const onHash = () => void leaveRef.current(() => setRoute(routeOf(location.hash)));
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  const place = route.view === 'card' ? `card:${route.card}` : route.view;
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [cardId]);
+  }, [place]);
+
+  const back = hashOf({ view: 'home', filters: route.filters });
+  // A filter change on Home replaces the hash, so it adds no history entry and doesn't pass through leave().
+  const onFilters = (filters: Filters) => {
+    history.replaceState(null, '', hashOf({ view: 'home', filters }));
+    setRoute({ view: 'home', filters });
+  };
 
   return (
     <>
       <Shell toolName="Tagger" beforeSignOut={(go) => void leave(go)} settings={<PanelSideSetting />}>
-        {(session) => (cardId ? <CardPage key={cardId} session={session} cardId={cardId} /> : <Home session={session} />)}
+        {(session) =>
+          route.view === 'card' ? (
+            <CardPage key={place} session={session} cardId={route.card} back={back} />
+          ) : route.view === 'queue' ? (
+            <QueuePage key={hashOf(route)} session={session} filters={route.filters} back={back} leave={leave} />
+          ) : (
+            <Home session={session} filters={route.filters} onFilters={onFilters} />
+          )
+        }
       </Shell>
       {leaving && (
         <Leaving
@@ -68,7 +80,38 @@ function PanelSideSetting() {
   return <SettingChoice label="Species panel" value={side} options={SIDES} onChange={setSide} note="On wide screens" />;
 }
 
-function CardPage({ session, cardId }: { session: Session; cardId: string }) {
+/**
+ * Every upload with photos left to tag, one after another. The list is read once on the way in;
+ * a reload reads it again and so opens the oldest upload still not done, which is where the person was.
+ */
+function QueuePage({ session, filters, back, leave }: { session: Session; filters: Filters; back: string; leave: (go: () => void) => void }) {
+  const [queue, setQueue] = useState<CardSummary[] | 'failed' | null>(null);
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    readCards(session.bucket).then(
+      (cards) => setQueue(queueOf(cards, filters)),
+      () => setQueue('failed'),
+    );
+  }, [session, filters.site, filters.range]);
+
+  if (!queue) return <Message>Loading the photos…</Message>;
+  if (queue === 'failed') return <Message warn>We couldn't open these photos. Check your internet connection, then reload the page.</Message>;
+  if (!queue.length)
+    return (
+      <Message>
+        Every photo here is tagged.{' '}
+        <a className="text-accent underline" href={back}>
+          Back to uploads
+        </a>
+      </Message>
+    );
+  const next = queue[at + 1];
+  const step: QueueStep = { at, total: queue.length, next: next ? shortLine(next.deployment) : null, onNext: () => leave(() => setAt(at + 1)) };
+  const id = queue[at].deployment.deploymentID;
+  return <CardPage key={id} session={session} cardId={id} back={back} queue={step} />;
+}
+
+function CardPage({ session, cardId, back, queue }: { session: Session; cardId: string; back: string; queue?: QueueStep }) {
   const [state, setState] = useState<{ card: Card | null; about: About; species: Species[] } | 'failed' | null>(null);
   useEffect(() => {
     Promise.all([loadSettings(session), loadCard(session, cardId)]).then(
@@ -82,15 +125,15 @@ function CardPage({ session, cardId }: { session: Session; cardId: string }) {
   if (!state.card)
     return (
       <Message warn>
-        These photos aren't here. <a className="text-accent underline" href="#">Go back to the start</a>.
+        These photos aren't here. <a className="text-accent underline" href={back}>Go back to the start</a>.
       </Message>
     );
-  return <CardScreen session={session} about={state.about} species={state.species} card={state.card} />;
+  return <CardScreen session={session} about={state.about} species={state.species} card={state.card} back={back} queue={queue} />;
 }
 
-function CardScreen({ session, about, species, card }: { session: Session; about: About; species: Species[]; card: Card }) {
+function CardScreen({ session, about, species, card, back, queue }: { session: Session; about: About; species: Species[]; card: Card; back: string; queue?: QueueStep }) {
   const tagging = useTagging(session, about, card);
-  return <SimpleTag session={session} species={species} card={card} title={deploymentLine(card.deployment)} tagging={tagging} />;
+  return <SimpleTag session={session} species={species} card={card} title={deploymentLine(card.deployment)} tagging={tagging} back={back} queue={queue} />;
 }
 
 function Leaving({ failed, onRetry, onLeave }: { failed: boolean; onRetry: () => void; onLeave: () => void }) {

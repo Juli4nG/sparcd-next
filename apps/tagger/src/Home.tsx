@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PawTrail, focusRing } from '@sparcd/auth-ui';
-import type { Deployment, Session } from '@sparcd/bucket';
+import type { Session } from '@sparcd/bucket';
 import { readCards, type CardSummary } from './data/card';
-import { rangeOf } from './cardLine';
+import { hashOf, matches, queueOf, rangeOfCard, siteOf, type Filters } from './queue';
 
 const ALL = '';
 
@@ -14,22 +14,16 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 const inTab = (c: CardSummary, tab: Tab) => tab === 'all' || (c.untagged > 0) === (tab === 'left');
 
-/** "Juniper Draw" from a card; the site filter's key. */
-const siteOf = (c: CardSummary) => c.deployment.locationName || c.deployment.locationID || '';
-const rangeOfCard = (c: CardSummary) => rangeOf(c.deployment.deploymentGroups);
-
-const tagHref = (d: Deployment) => `#card=${encodeURIComponent(d.deploymentID)}`;
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
 // Date, site, photos, progress, the way in. Below 640px a row folds into two lines.
 const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_4.5rem_9.5rem_5.5rem] sm:gap-x-6';
 
-export function Home({ session }: { session: Session }) {
+/** The filters live in the hash, so they hold through the queue and back. */
+export function Home({ session, filters, onFilters }: { session: Session; filters: Filters; onFilters: (f: Filters) => void }) {
   const [cards, setCards] = useState<CardSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<Tab>('left');
-  const [site, setSite] = useState(ALL);
-  const [range, setRange] = useState(ALL);
 
   useEffect(() => {
     // An upload still being written has its deployment before any of its photos.
@@ -38,19 +32,20 @@ export function Home({ session }: { session: Session }) {
 
   const sites = useMemo(() => [...new Set((cards ?? []).map(siteOf))].filter(Boolean).sort(), [cards]);
   const ranges = useMemo(() => [...new Set((cards ?? []).map(rangeOfCard))].filter(Boolean).sort(), [cards]);
-  const matching = (cards ?? []).filter((c) => (site === ALL || siteOf(c) === site) && (range === ALL || rangeOfCard(c) === range));
+  const matching = (cards ?? []).filter((c) => matches(c, filters));
   const shown = matching.filter((c) => inTab(c, tab));
-  const next = matching.find((c) => c.untagged > 0);
-  const waiting = (cards ?? []).filter((c) => c.untagged > 0);
+  const waiting = queueOf(cards ?? [], filters);
   const left = waiting.reduce((n, c) => n + c.untagged, 0);
 
   const summary = !cards
     ? ''
     : !cards.length
       ? 'No uploads yet.'
-      : left
-        ? `${plural(left, 'photo')} left to tag in ${plural(waiting.length, 'upload')}`
-        : `Every photo in ${plural(cards.length, 'upload')} is tagged.`;
+      : !matching.length
+        ? ''
+        : left
+          ? `${plural(left, 'photo')} left to tag in ${plural(waiting.length, 'upload')}`
+          : `Every photo in ${plural(matching.length, 'upload')} is tagged.`;
 
   return (
     <main className="h-full overflow-y-auto">
@@ -60,12 +55,12 @@ export function Home({ session }: { session: Session }) {
             <h1 className="font-display text-title leading-tight font-[600] text-ink">Uploads</h1>
             <p className="min-h-6 text-body text-inkSoft">{summary}</p>
           </div>
-          {next && (
+          {left > 0 && (
             <a
-              href={tagHref(next.deployment)}
+              href={hashOf({ view: 'queue', filters })}
               className={`shrink-0 h-10 px-4 inline-flex items-center bg-ink text-paper border border-ink text-body font-[600] hover:opacity-90 ${focusRing}`}
             >
-              Continue tagging
+              Tag photos
             </a>
           )}
         </div>
@@ -85,8 +80,8 @@ export function Home({ session }: { session: Session }) {
           </div>
           {(sites.length > 1 || ranges.length > 1) && (
             <div className="flex flex-wrap gap-3">
-              {sites.length > 1 && <Filter label="Site" all="All sites" value={site} options={sites} onChange={setSite} />}
-              {ranges.length > 1 && <Filter label="Range" all="All ranges" value={range} options={ranges} onChange={setRange} />}
+              {sites.length > 1 && <Filter label="Site" all="All sites" value={filters.site} options={sites} onChange={(site) => onFilters({ ...filters, site })} />}
+              {ranges.length > 1 && <Filter label="Range" all="All ranges" value={filters.range} options={ranges} onChange={(range) => onFilters({ ...filters, range })} />}
             </div>
           )}
         </div>
@@ -121,7 +116,7 @@ export function Home({ session }: { session: Session }) {
             <ul className="divide-y divide-rule">
               {shown.map((c) => (
                 <li key={c.deployment.deploymentID} data-testid="card-row">
-                  <Row card={c} />
+                  <Row card={c} href={hashOf({ view: 'card', card: c.deployment.deploymentID, filters })} />
                 </li>
               ))}
             </ul>
@@ -132,13 +127,13 @@ export function Home({ session }: { session: Session }) {
   );
 }
 
-function Row({ card: c }: { card: CardSummary }) {
+function Row({ card: c, href }: { card: CardSummary; href: string }) {
   const d = c.deployment;
   const done = c.untagged === 0;
   const range = rangeOfCard(c);
   return (
     <a
-      href={tagHref(d)}
+      href={href}
       className={`group grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 items-center px-4 py-3 ${COLUMNS} hover:bg-panelHover ${focusRing}`}
     >
       <span className="max-sm:col-start-2 max-sm:row-start-1 font-mono text-detail text-ink tabular-nums">{d.deploymentID.slice(-10)}</span>

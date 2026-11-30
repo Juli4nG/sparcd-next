@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { type Media, type Session, type Species } from '@sparcd/bucket';
+import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { SaveStatus } from '../data/saver';
 import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
-import { dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
+import { bigPrimary, dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
 import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
@@ -37,7 +38,11 @@ const useWide = () =>
     () => matchMedia(WIDE).matches,
   );
 
-type Props = { session: Session; species: Species[]; card: Card; title: string; tagging: Tagging };
+/** In the queue: this upload's place in it, the next upload's short line (null after the last), and the way on. */
+export type QueueStep = { at: number; total: number; next: string | null; onNext: () => void };
+
+/** `back` is the way to Home, with its filters. */
+type Props = { session: Session; species: Species[]; card: Card; title: string; tagging: Tagging; back: string; queue?: QueueStep };
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
@@ -66,7 +71,7 @@ function useMoveOn(): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
-function Screen({ species, card, title, tagging, favorites }: Props & { favorites: Species[] }) {
+function Screen({ species, card, title, tagging, back, queue, favorites }: Props & { favorites: Species[] }) {
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
@@ -256,7 +261,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   return (
     <div ref={screen} className="h-full flex flex-col min-h-0">
       <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
-        <a href="#" aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
+        <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
           <span aria-hidden>←</span>
           <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
         </a>
@@ -267,6 +272,11 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
           <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
           <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
         </div>
+        {queue && (
+          <span className="max-sm:hidden shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap">
+            Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
+          </span>
+        )}
         <Progress done={tagged} total={photos.length} />
         <SaveIndicator status={tagging.status} />
       </div>
@@ -301,14 +311,23 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
               left ? 'min-[900px]:border-r' : 'min-[900px]:border-l'
             }`}
           >
-            {finished && (
-              <div className="flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
-                <p className="text-body font-[600] text-ok">All {photos.length.toLocaleString()} photos tagged.</p>
-                <a href="#" className={quietLink}>
-                  Back to uploads
-                </a>
-              </div>
-            )}
+            {finished &&
+              (queue?.next ? (
+                <div className="flex flex-col items-start gap-3 min-[900px]:pt-3">
+                  <p className="text-body font-[600] text-ok">{shortLine(card.deployment)} is done.</p>
+                  {/* Focus, so Enter goes on; it doesn't go on by itself, since Undo works only within this upload. */}
+                  <button autoFocus onClick={queue.onNext} className={bigPrimary}>
+                    Next: {queue.next} →
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
+                  <p className="text-body font-[600] text-ok">{queue ? 'Every photo here is tagged.' : `All ${photos.length.toLocaleString()} photos tagged.`}</p>
+                  <a href={back} className={quietLink}>
+                    Back to uploads
+                  </a>
+                </div>
+              ))}
             <SpeciesFilter inputRef={filterInput} query={query} onQuery={setQuery} top={searching ? results[0] : undefined} onPick={pickFound} />
 
             <div className="shrink-0 min-h-10 flex items-center">
