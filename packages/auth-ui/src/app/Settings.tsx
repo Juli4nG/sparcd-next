@@ -10,7 +10,8 @@ export function Settings({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!open) return;
-    panel.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    // The first choice, so tabbing forward reaches every one.
+    panel.current?.querySelector<HTMLElement>('button')?.focus();
     const onDocClick = (e: MouseEvent) => {
       if (!container.current?.contains(e.target as Node)) setOpen(false);
     };

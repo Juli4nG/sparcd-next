@@ -417,6 +417,10 @@ test('the species panel sits left of the photo until Settings moves it right, an
     return r.x + r.width <= p.x ? 'left' : r.x >= p.x + p.width ? 'right' : 'overlap';
   };
   expect(await side()).toBe('left');
+  // Moving the panel keeps the photo as it is, zoom included.
+  const layer = page.getByTestId('photo-layer');
+  await page.getByTestId('zoom').dblclick();
+  await expect(layer).toHaveAttribute('style', /scale\(2\.5\)/);
 
   const settings = page.getByRole('button', { name: 'Settings' });
   await settings.click();
@@ -425,6 +429,7 @@ test('the species panel sits left of the photo until Settings moves it right, an
   await right.click();
   await expect(right).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(side).toBe('right');
+  await expect(layer).toHaveAttribute('style', /scale\(2\.5\)/);
 
   await page.reload();
   await expect(photo).toHaveAttribute('data-shown', 'true');

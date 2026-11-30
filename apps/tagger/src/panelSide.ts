@@ -28,8 +28,18 @@ const set = (next: PanelSide) => {
 };
 
 const subscribe = (l: () => void) => {
+  // A choice made in another tab, or storage cleared there.
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== KEY && e.key !== null) return;
+    side = undefined;
+    l();
+  };
   listeners.add(l);
-  return () => void listeners.delete(l);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    listeners.delete(l);
+    window.removeEventListener('storage', onStorage);
+  };
 };
 
 export function usePanelSide(): [PanelSide, (side: PanelSide) => void] {

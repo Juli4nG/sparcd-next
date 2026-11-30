@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { type Media, type Session, type Species } from '@sparcd/bucket';
 import type { Card } from '../data/card';
 import type { SaveStatus } from '../data/saver';
@@ -24,6 +24,18 @@ const MAX_COUNT = 999;
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
 const MOVE_ON = 'sparcd-tagger-move-on';
+const WIDE = '(min-width: 900px)';
+
+/** True at widths where the species panel sits beside the photo rather than under it. */
+const useWide = () =>
+  useSyncExternalStore(
+    (l) => {
+      const m = matchMedia(WIDE);
+      m.addEventListener('change', l);
+      return () => m.removeEventListener('change', l);
+    },
+    () => matchMedia(WIDE).matches,
+  );
 
 type Props = { session: Session; species: Species[]; card: Card; title: string; tagging: Tagging };
 
@@ -74,6 +86,8 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   const [brighten, setBrighten] = useState(0);
   const [moveOn, setMoveOn] = useMoveOn();
   const left = usePanelSide()[0] === 'left';
+  const wide = useWide();
+  const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const undoFocus = useRef<number[]>([]);
@@ -198,7 +212,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
   const blankLetter = species.find((s) => s.observationType === 'blank' && letterOf(s, letters));
 
   const photoPane = current && (
-    <section className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
+    <section key="photo" className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
       <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
         <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} brighten={brighten} onShown={() => setLoaded(current.mediaID)} />
         <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
@@ -277,12 +291,14 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
             left ? 'min-[900px]:grid-cols-[clamp(340px,28vw,400px)_minmax(0,1fr)]' : 'min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]'
           }`}
         >
-          {/* The DOM follows the chosen side so Tab goes left to right; at phone width the panel stays under the photo. */}
-          {!left && photoPane}
+          {/* The DOM follows what's on screen so Tab goes left to right, then top to bottom under 900px.
+              The keys keep the photo, and its zoom, when the panel changes sides. */}
+          {!railFirst && photoPane}
           <aside
+            key="rail"
             aria-label="Species"
             className={`min-w-0 flex flex-col gap-3 px-4 pt-3 pb-6 sm:px-5 border-t border-rule min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:pt-0 ${
-              left ? 'max-[899px]:order-last min-[900px]:border-r' : 'min-[900px]:border-l'
+              left ? 'min-[900px]:border-r' : 'min-[900px]:border-l'
             }`}
           >
             {finished && (
@@ -368,7 +384,7 @@ function Screen({ species, card, title, tagging, favorites }: Props & { favorite
               </>
             )}
           </aside>
-          {left && photoPane}
+          {railFirst && photoPane}
         </div>
       ) : (
         <p className="p-8 text-body text-inkSoft">This upload has no photos.</p>
