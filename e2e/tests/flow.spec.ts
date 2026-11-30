@@ -19,6 +19,8 @@ let page: Page;
 let folder: Folder;
 let withVideos: Folder;
 let bigVideo: Folder;
+let cholla: Folder;
+let juniper: Folder;
 let cardHref: string;
 let videoCardHref: string;
 
@@ -28,11 +30,14 @@ test.beforeAll(async ({ browser }) => {
   folder = await makeFolder(page, SITE.id, PHOTOS, 10);
   withVideos = await makeFolder(page, SITE.id, 2, 20);
   addVideos(withVideos);
+  // Older than the rest, so the queue takes them first.
+  cholla = await makeFolder(page, 'cholla-flat', 2, 40);
+  juniper = await makeFolder(page, 'juniper-draw', 2, 35);
 });
 
 test.afterAll(async () => {
   await page?.close();
-  for (const f of [folder, withVideos, bigVideo]) if (f) rmSync(dirname(f.dir), { recursive: true, force: true });
+  for (const f of [folder, withVideos, bigVideo, cholla, juniper]) if (f) rmSync(dirname(f.dir), { recursive: true, force: true });
 });
 
 const signIn = async () => {
@@ -52,11 +57,11 @@ async function chooseFolder(chosen = folder, found = `${PHOTOS} photos found`) {
 }
 
 /** Site and date as the folder name gives them, then Finish. */
-async function answerQuestions(chosen = folder) {
+async function answerQuestions(chosen = folder, siteName = SITE.name) {
   await expect(page.getByRole('heading', { name: 'Where was the camera?' })).toBeVisible();
   await expect(page.getByTestId('folder')).toContainText(chosen.name);
   const site = page.getByRole('list', { name: 'Sites' }).getByRole('button').first();
-  await expect(site).toContainText(SITE.name);
+  await expect(site).toContainText(siteName);
   await expect(site).toHaveClass(/bg-mark/);
   await site.click();
 
@@ -82,6 +87,17 @@ async function photoShown(n: number) {
 }
 
 const saved = () => expect(page.locator('[data-save-status]')).toHaveText('Saved ✓');
+/** "Nov 9", the day in an upload's short line. */
+const day = (f: Folder) => f.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** Blank on every photo of the upload on screen, in order, one key each. */
+async function blankAll(count: number) {
+  for (let n = 1; n <= count; n++) {
+    await photoShown(n);
+    await page.keyboard.press('0');
+    await expect(page.getByTestId('progress')).toContainText(`${n} / ${count} tagged`);
+  }
+}
 
 test('signs in on the Uploader', async () => {
   await page.goto('/upload/');
@@ -113,7 +129,7 @@ test('uploads a folder: site and date from its name, speed and time left, then d
   await page.unrouteAll({ behavior: 'wait' });
 });
 
-test('history shows its loading line, then lists the upload', async () => {
+test('the Uploader start page shows its loading line, then the upload, which opens in the Tagger', async () => {
   // deployments.csv waits until the loading line has been seen.
   let release!: () => void;
   const released = new Promise<void>((r) => (release = r));
@@ -122,19 +138,20 @@ test('history shows its loading line, then lists the upload', async () => {
     await route.fallback();
   });
   await page.goto('/upload/');
-  const uploads = page.getByTestId('uploads');
-  await expect(uploads.locator('summary')).toContainText('Loading…');
+  await expect(page.getByText('Loading…')).toBeVisible();
   release();
 
-  await expect(uploads.locator('summary')).toHaveText(/Your uploads \(1\)/);
-  await expect(uploads.locator('summary')).not.toContainText('Loading…');
-  await uploads.locator('summary').click();
-  const row = uploads.getByRole('row').nth(1);
-  await expect(row.getByRole('link')).toContainText(SITE.name);
-  await expect(row.getByRole('link')).toHaveAttribute('href', cardHref);
-  await expect(row.getByRole('cell').nth(1)).toHaveText(String(PHOTOS));
-  await expect(row.getByRole('cell').nth(2)).toHaveText('0');
+  const rows = page.getByTestId('upload-row');
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByText('Loading…')).toHaveCount(0);
+  await expect(page.getByTestId('summary')).toHaveText(`1 upload · ${PHOTOS} photos, 0 tagged`);
+  const link = rows.getByRole('link');
+  await expect(link).toContainText(SITE.name);
+  await expect(link).toHaveAttribute('href', cardHref);
   await page.unrouteAll({ behavior: 'wait' });
+  await link.click();
+  await expect(page).toHaveURL(cardHref);
+  await photoShown(1);
 });
 
 test('uploading the same folder again says the photos were already uploaded', async () => {
@@ -405,6 +422,62 @@ test('finishing an upload says so, and Home keeps it under Tagged', async () => 
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Done');
   await expect(rows.getByRole('link')).toHaveAttribute('href', videoCardHref.slice('/tag/'.length));
+});
+
+test('uploads from two more sites, for the queue', async () => {
+  for (const [f, name] of [[cholla, 'Cholla Flat'], [juniper, 'Juniper Draw']] as const) {
+    await chooseFolder(f, '2 photos found');
+    await answerQuestions(f, name);
+    await expect(page.getByTestId('saved')).toHaveText('All 2 photos are uploaded', { timeout: 30_000 });
+  }
+});
+
+test('Tag photos opens the oldest upload with photos left to tag', async () => {
+  await page.goto('/tag/');
+  await expect(page.getByText(`${PHOTOS - 4 + 2 + 2} photos left to tag in 3 uploads`)).toBeVisible();
+  await page.getByRole('link', { name: 'Tag photos' }).click();
+  await expect(page).toHaveURL('/tag/#tag');
+  await expect(page.getByRole('heading', { name: /^Cholla Flat – cholla-flat/ })).toBeVisible();
+  await expect(page.getByText('Upload 1 of 3')).toBeVisible();
+});
+
+test('finishing an upload in the queue offers the next, with focus, and Enter opens it', async () => {
+  await blankAll(2);
+  const rail = page.getByRole('complementary', { name: 'Species' });
+  await expect(rail.getByText(`Cholla Flat, ${day(cholla)} is done.`)).toBeVisible();
+  const next = rail.getByRole('button', { name: `Next: Juniper Draw, ${day(juniper)} →` });
+  await expect(next).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: /Juniper Draw – juniper-draw/ })).toBeVisible();
+  await expect(page.getByText('Upload 2 of 3')).toBeVisible();
+  await expect(page).toHaveURL('/tag/#tag');
+  await photoShown(1);
+});
+
+test('a Site filter narrows the queue, its last upload says so, and Back to uploads keeps the filter', async () => {
+  await page.getByRole('link', { name: 'Back to uploads' }).click();
+  await expect(page.getByRole('heading', { name: 'Uploads', exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Site' }).selectOption('Juniper Draw');
+  await expect(page).toHaveURL('/tag/#site=Juniper%20Draw');
+  await expect(page.getByText('2 photos left to tag in 1 upload')).toBeVisible();
+  const row = page.getByTestId('card-row');
+  await expect(row).toHaveCount(1);
+  await expect(row.getByRole('link')).toHaveAttribute('href', /^#card=juniper-draw_[\d-]+&site=Juniper%20Draw$/);
+
+  await page.getByRole('link', { name: 'Tag photos' }).click();
+  await expect(page).toHaveURL('/tag/#tag&site=Juniper%20Draw');
+  await expect(page.getByRole('heading', { name: /Juniper Draw – juniper-draw/ })).toBeVisible();
+  await expect(page.getByText('Upload 1 of 1')).toBeVisible();
+  await blankAll(2);
+  const rail = page.getByRole('complementary', { name: 'Species' });
+  await expect(rail.getByText('Every photo here is tagged.')).toBeVisible();
+  await expect(rail.getByRole('button', { name: /^Next/ })).toHaveCount(0);
+  await saved();
+
+  await rail.getByRole('link', { name: 'Back to uploads' }).click();
+  await expect(page).toHaveURL('/tag/#site=Juniper%20Draw');
+  await expect(page.getByRole('combobox', { name: 'Site' })).toHaveValue('Juniper Draw');
+  await expect(page.getByText('Every photo in 1 upload is tagged.')).toBeVisible();
 });
 
 test('the species panel sits left of the photo until Settings moves it right, and the choice stays after a reload', async () => {
