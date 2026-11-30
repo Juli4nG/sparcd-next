@@ -1,5 +1,3 @@
-import type { Deployment } from '@sparcd/bucket';
-
 const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** "28 September 2026" from "2026-09-28". */
@@ -16,6 +14,3 @@ export const rangeOf = (groups: string | undefined) =>
 export function cardLine(parts: { range: string; name: string; id: string; count?: string; date: string }): string {
   return [parts.range, parts.name, parts.id, parts.count, longDate(parts.date)].filter(Boolean).join(' – ');
 }
-
-export const deploymentLine = (d: Deployment) =>
-  cardLine({ range: rangeOf(d.deploymentGroups), name: d.locationName ?? '', id: d.locationID ?? '', date: d.deploymentID.slice(-10) });
