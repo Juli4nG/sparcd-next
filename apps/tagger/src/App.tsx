@@ -16,7 +16,11 @@ export function App() {
 
   /** Leaving an upload waits for its tags to save; if they can't, the person decides. */
   const leave = async (go: () => void) => {
-    if (!unsavedEdits()) return go();
+    if (!unsavedEdits()) {
+      // A Not saved prompt from an earlier try, whose edits have saved since, goes too.
+      setLeaving(null);
+      return go();
+    }
     setLeaving({ go, failed: false });
     if (await saveEverything()) {
       setLeaving(null);

@@ -39,6 +39,18 @@ describe('Saver', () => {
     expect(save.mock.calls.map((c) => c[0])).toEqual([['a'], ['b']]);
   });
 
+  it('stops retrying once disposed, so a late retry cannot undo a newer save', async () => {
+    let fail!: (e: Error) => void;
+    const save = vi.fn((_ids: string[]) => new Promise<void>((_, reject) => (fail = reject)));
+    const { saver } = setup(save);
+    saver.mark(['a']);
+    void saver.flush();
+    saver.dispose();
+    fail(new Error('offline'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a failed batch by itself and reports when it gets through', async () => {
     const save = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
     const { saver, statuses } = setup(save);

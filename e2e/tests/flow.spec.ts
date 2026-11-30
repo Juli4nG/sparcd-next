@@ -457,6 +457,8 @@ test('finishing an upload in the queue offers the next, with focus, and Enter op
 test('a Site filter narrows the queue, its last upload says so, and Back to uploads keeps the filter', async () => {
   await page.getByRole('link', { name: 'Back to uploads' }).click();
   await expect(page.getByRole('heading', { name: 'Uploads', exact: true })).toBeVisible();
+  // Home reads the stored package, so Cholla Flat's tags made it before Next moved on.
+  await expect(page.getByText(`${PHOTOS - 4 + 2} photos left to tag in 2 uploads`)).toBeVisible();
   await page.getByRole('combobox', { name: 'Site' }).selectOption('Juniper Draw');
   await expect(page).toHaveURL('/tag/#site=Juniper%20Draw');
   await expect(page.getByText('2 photos left to tag in 1 upload')).toBeVisible();

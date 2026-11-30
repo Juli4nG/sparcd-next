@@ -14,6 +14,7 @@ export class Saver {
   private inFlight: Promise<void> | null = null;
   private again = false;
   private failures = 0;
+  private disposed = false;
   status: SaveStatus = 'idle';
 
   constructor(
@@ -69,7 +70,14 @@ export class Saver {
     return true;
   }
 
+  /** Undoes `dispose`: React's development mode unmounts and mounts a screen once more with the same saver. */
+  attach(): void {
+    this.disposed = false;
+  }
+
+  /** No more timed saves. A failed batch stays in the browser draft, which the upload's next opening saves; a retry from here could land after that and undo a newer edit. */
   dispose(): void {
+    this.disposed = true;
     clearTimeout(this.timer);
   }
 
@@ -89,6 +97,7 @@ export class Saver {
 
   private schedule(ms: number): void {
     clearTimeout(this.timer);
+    if (this.disposed) return;
     this.timer = setTimeout(() => void this.flush(), ms);
   }
 

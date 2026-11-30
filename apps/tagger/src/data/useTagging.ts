@@ -99,6 +99,7 @@ export function useTagging(session: Session, about: About, card: Card) {
   }, [commit]);
 
   useEffect(() => {
+    saver.attach();
     open.add(saver);
     const unsaved = Object.keys(draft.current);
     if (unsaved.length) saver.mark(unsaved);
