@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   Bucket,
+  S3Error,
   createShare,
   parseTable,
   readPackage,
@@ -17,7 +18,7 @@ import {
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import { saveTags } from '../src/data/card';
 import { readHelpers } from '../src/data/helpers';
-import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, sharedSummaries } from '../src/data/share';
+import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, rememberLink, shareEnded, sharedSummaries } from '../src/data/share';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
 
 const lab: Lab = { title: 'Example Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
@@ -157,11 +158,12 @@ describe('tags back to the owner', () => {
 
     const own = await readPackage(ben.bucket);
     expect(own.observations.map((o) => o.mediaID)).toEqual([a.mediaID, b.mediaID]);
-    expect(sharedSummaries(own)).toMatchObject([{ deployment: { deploymentID: card.deployment.deploymentID }, tagged: 2 }]);
+    // Opened in another browser: who shared it comes from the photos' bucket, and there is no link or total.
+    expect(sharedSummaries(own, 'ben')).toEqual([{ deployment: expect.objectContaining({ deploymentID: card.deployment.deploymentID }), tagged: 2, by: 'ana' }]);
     // Photos copied from this same share stay in it when the link is opened again.
     expect((await loadShareCard(ben, url, endpoint)).photos.map((m) => m.mediaID)).toEqual([a.mediaID, b.mediaID]);
 
-    const helpers = await readHelpers(ana.bucket, [a, b], id);
+    const helpers = await readHelpers(ana.bucket, [a, b], [{ name: 'Mule Deer', scientificName: deer.scientificName, speciesIconURL: '', keyBinding: null, observationType: 'animal' }], [], id);
     expect(helpers.get(id)).toEqual([
       { code: 'ben', tags: new Map([[a.mediaID, [{ ...deer, by: 'ben' }]], [b.mediaID, [{ ...NOTHING, by: 'ben' }]]]) },
     ]);
@@ -180,6 +182,74 @@ describe('tags back to the owner', () => {
     await saveTags(dan, { personName: 'Dan', lab }, card, [a.mediaID], () => [NOTHING], at);
     await vi.waitFor(() => expect(refused).toHaveBeenCalled());
     expect((await readPackage(dan.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
+  });
+});
+
+it('Home shows a shared upload opened in this browser with who shared it and how many photos the link held', async () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });
+  const gil = helper('gil');
+  const url = await createShare(ana.bucket, id, about);
+  const card = await loadShareCard(gil, url, endpoint);
+  rememberLink(card.share.id, url, 'Ana', 'gil', card.photos.length);
+  // Someone else signed in on this browser later and the link held one photo for them; Gil's total stays as it was.
+  rememberLink(card.share.id, url, 'Ana', 'hal', 1);
+  await saveTags(gil, { personName: 'Gil', lab }, card, [a.mediaID], () => [NOTHING], at);
+  expect(sharedSummaries(await readPackage(gil.bucket), 'gil')).toEqual([
+    { deployment: expect.objectContaining({ deploymentID: card.deployment.deploymentID }), tagged: 1, by: 'Ana', link: url, photos: 2 },
+  ]);
+  vi.stubGlobal('localStorage', undefined);
+});
+
+describe('a share that ends', () => {
+  /** A new helper's card, with the drop box answering `refusal` to the first `times` tags files, after a first save. */
+  async function refusedWith(code: string, refusal: Error, times = Infinity) {
+    const person = helper(code);
+    const card = await loadShareCard(person, await createShare(ana.bucket, id, about), endpoint);
+    const put = Bucket.prototype.putText;
+    const drops = vi.fn();
+    vi.spyOn(Bucket.prototype, 'putText').mockImplementation(function (this: Bucket, key: string, text: string) {
+      if (!key.includes('/tags/')) return put.call(this, key, text);
+      drops();
+      return drops.mock.calls.length > times ? put.call(this, key, text) : Promise.reject(refusal);
+    });
+    await saveTags(person, { personName: person.name, lab }, card, [a.mediaID], () => [NOTHING], at);
+    await vi.waitFor(() => expect(drops).toHaveBeenCalled());
+    return { person, card, drops };
+  }
+
+  const refusal = () => new S3Error(403, 'S3 403: no live share with that id');
+
+  it("counts as ended once the drop box still refuses the helper's tags past the gate's 30 s cache, and the helper's own save stays", async () => {
+    const { person, card, drops } = await refusedWith('eve', refusal());
+    expect(shareEnded(card.share)).toBe(false);
+    expect((await readPackage(person.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
+    await vi.waitFor(() => expect(drops).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(shareEnded(card.share)).toBe(true));
+  });
+
+  it('keeps sending after a refusal, as for a share the gate has yet to see, and a later save reaches the owner', async () => {
+    const { person, card, drops } = await refusedWith('gus', refusal(), 1);
+    await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
+    await vi.waitFor(async () => {
+      const helpers = (await readHelpers(ana.bucket, [a, b], [], [], id)).get(id)!;
+      expect(helpers.find((h) => h.code === 'gus')?.tags.size).toBe(2);
+    });
+    expect(drops).toHaveBeenCalledTimes(2);
+    expect(shareEnded(card.share)).toBe(false);
+  });
+
+  it('stays live through a failed connection', async () => {
+    const { card } = await refusedWith('fay', new TypeError('Failed to fetch'));
+    expect(shareEnded(card.share)).toBe(false);
+  });
+
+  it('ends when its time is up', () => {
+    const share = { id: 'z'.repeat(26), ends: Date.parse('2026-11-26T09:00:00Z') };
+    expect(shareEnded(share, share.ends - 1)).toBe(false);
+    expect(shareEnded(share, share.ends)).toBe(true);
   });
 });
 

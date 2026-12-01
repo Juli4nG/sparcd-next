@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { serializeTable, signIn, tagRows, type Media, type Observation, type Session, type Tag } from '@sparcd/bucket';
+import { serializeTable, signIn, tagRows, type Media, type Observation, type Session, type Species, type Tag } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
-import { readHelpers } from '../src/data/helpers';
+import { helperNote, readHelpers } from '../src/data/helpers';
+import { NOTHING } from '../src/data/tags';
 
 const s3 = fakeS3();
 let ana: Session;
@@ -25,6 +26,10 @@ const tag = (scientificName: string, by: string) => ({ key: scientificName, obse
 /** Several tags on one photo in one file, numbered in this order. */
 const many = (share: string, m: Media, code: string, tags: Tag[]) => tagRows({ ...m, deploymentID: `${share}-1` }, tags, code);
 const animals = (n: number, from = 0): Tag[] => Array.from({ length: n }, (_, i) => ({ observationType: 'animal', scientificName: `Species ${from + i}` }));
+/** The lab's list: every animal these files name, but for one a helper made up. */
+const LAB: Species[] = ['Canis latrans', 'Lynx rufus', 'Odocoileus hemionus', 'Ursus americanus', 'Taxidea taxus', 'Nasua narica', ...animals(41).map((t) => t.scientificName!)].map(
+  (scientificName) => ({ name: scientificName, scientificName, speciesIconURL: '', keyBinding: null, observationType: 'animal' }),
+);
 
 beforeAll(async () => {
   vi.stubGlobal('fetch', (input: RequestInfo, init?: RequestInit) => s3.fetch(new Request(input, init)));
@@ -80,7 +85,7 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 it("reads every share's drop box, ended ones too, crediting the file name and keeping only the upload's photos", async () => {
-  const helpers = await readHelpers(ana.bucket, [a, b], id);
+  const helpers = await readHelpers(ana.bucket, [a, b], LAB, [], id);
   expect([...helpers.keys()]).toEqual([id]);
   expect(helpers.get(id)).toEqual([
     // The later share wins for a photo both cover; event IDs belong to the share's copy and are dropped.
@@ -91,13 +96,13 @@ it("reads every share's drop box, ended ones too, crediting the file name and ke
 });
 
 it('groups by upload when reading for Home', async () => {
-  const helpers = await readHelpers(ana.bucket, [a, b, elsewhere]);
+  const helpers = await readHelpers(ana.bucket, [a, b, elsewhere], LAB, []);
   expect([...helpers.keys()].sort()).toEqual([id, elsewhere.deploymentID]);
   expect(helpers.get(elsewhere.deploymentID)).toEqual([{ code: 'ben', tags: new Map([[elsewhere.mediaID, [tag('Nasua narica', 'ben')]]]) }]);
 });
 
 it("keeps each photo's tags as the owner could have made them", async () => {
-  const helpers = (await readHelpers(ana.bucket, [c, d], pine)).get(pine)!;
+  const helpers = (await readHelpers(ana.bucket, [c, d], LAB, [], pine)).get(pine)!;
   // The first of a repeated species, no empty animal, no Nothing beside a species, and at most 10.
   expect(helpers.find((h) => h.code === 'ben')!.tags).toEqual(
     new Map([
@@ -108,7 +113,7 @@ it("keeps each photo's tags as the owner could have made them", async () => {
 });
 
 it('skips a file with more than 20 rows per photo of the upload', async () => {
-  const helpers = (await readHelpers(ana.bucket, [c, d], pine)).get(pine)!;
+  const helpers = (await readHelpers(ana.bucket, [c, d], LAB, [], pine)).get(pine)!;
   expect(helpers.map((h) => h.code)).toEqual(['ben', 'dan']);
   expect(helpers[1].tags.get(c.mediaID)).toHaveLength(10);
 });
@@ -124,7 +129,64 @@ it('downloads at most 4 tags files at a time', async () => {
     open--;
     return getText(key);
   });
-  await readHelpers(ana.bucket, [a, b, c, d, elsewhere]);
+  await readHelpers(ana.bucket, [a, b, c, d, elsewhere], LAB, []);
   vi.restoreAllMocks();
   expect(most).toBe(4);
+});
+
+it("skips a helper's animal that isn't on the lab's list, and keeps Human and Unknown", async () => {
+  await put(
+    NEW,
+    'gus.csv',
+    serializeTable('observations', [
+      ...rows(NEW, a, 'gus', 'Not A Real Species'),
+      ...many(NEW, b, 'gus', [{ observationType: 'human', scientificName: 'Homo sapiens', count: 1 }, { observationType: 'unknown', count: 1 }]),
+    ]),
+  );
+  const gus = (await readHelpers(ana.bucket, [a, b], LAB, [], id)).get(id)!.find((h) => h.code === 'gus')!;
+  expect(gus.tags).toEqual(
+    new Map([
+      [
+        b.mediaID,
+        [
+          { key: 'Homo sapiens', observationType: 'human', scientificName: 'Homo sapiens', count: 1, by: 'gus' },
+          { key: 'unknown', observationType: 'unknown', scientificName: '', count: 1, by: 'gus' },
+        ],
+      ],
+    ]),
+  );
+});
+
+it("keeps an animal the lab renamed or dropped when the owner has tagged it, matching names without case or outer spaces", async () => {
+  await put(
+    NEW,
+    'hal.csv',
+    serializeTable('observations', [
+      ...many(NEW, a, 'hal', [
+        { observationType: 'animal', scientificName: ' odocoileus HEMIONUS ', count: 1 },
+        { observationType: 'animal', scientificName: 'puma concolor', count: 1 },
+      ]),
+      ...many(NEW, b, 'hal', [
+        { observationType: 'animal', scientificName: 'Taxidea taxus', count: 1 },
+        { observationType: 'animal', scientificName: 'Not A Real Species', count: 1 },
+      ]),
+    ]),
+  );
+  // The lab has since renamed Puma concolor and dropped Taxidea taxus; the owner tagged both before.
+  const lab = [...LAB.filter((s) => s.scientificName !== 'Taxidea taxus'), { ...LAB[0], name: 'Cougar', scientificName: 'Puma concolor couguar' }];
+  const own = tagRows(elsewhere, [{ observationType: 'animal', scientificName: 'Puma concolor', count: 1 }, { observationType: 'animal', scientificName: 'Taxidea taxus', count: 1 }], 'ana');
+  const hal = (await readHelpers(ana.bucket, [a, b], lab, own, id)).get(id)!.find((h) => h.code === 'hal')!;
+  expect(hal.tags).toEqual(
+    new Map([
+      [a.mediaID, [tag('Odocoileus hemionus', 'hal'), tag('Puma concolor', 'hal')]],
+      [b.mediaID, [tag('Taxidea taxus', 'hal')]],
+    ]),
+  );
+});
+
+it("helperNote says how many of a helper's photos the owner hasn't tagged yet, and why the counts differ", () => {
+  const ben = { code: 'ben', tags: new Map([a, b, c].map((m) => [m.mediaID, [NOTHING]])) };
+  expect(helperNote(ben, () => true)).toBe('ben tagged 3, all waiting for you');
+  expect(helperNote(ben, (id) => id !== a.mediaID)).toBe("ben tagged 3: 2 waiting for you, 1 you'd tagged already");
+  expect(helperNote(ben, () => false)).toBe("ben tagged 3, all of them you'd tagged already");
 });

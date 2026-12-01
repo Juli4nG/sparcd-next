@@ -3,8 +3,16 @@ import { tagState, type PhotoTag } from '../data/tags';
 
 export const isVideo = (m: Media): boolean => m.fileMediatype.startsWith('video/');
 
-/** "photo" or "video", for words about one item; counts of the whole upload still say photos. */
+/** "photo" or "video", for words about one item. */
 export const kindOf = (m: Media): 'photo' | 'video' => (isVideo(m) ? 'video' : 'photo');
+
+/** What `all` items with `videos` videos among them are called, as the Uploader says it. */
+export type Kinds = 'photo' | 'video' | 'both';
+export const kindsOf = (videos: number, all: number): Kinds => (!videos ? 'photo' : videos === all ? 'video' : 'both');
+const WORDS = { photo: ['photo', 'photos'], video: ['video', 'videos'], both: ['photo or video', 'photos and videos'] };
+
+/** "1 photo", "14 videos", or "32 photos and videos". */
+export const itemCount = (n: number, kinds: Kinds): string => `${n.toLocaleString()} ${WORDS[kinds][n === 1 ? 0 : 1]}`;
 
 /**
  * Where tagging photo `from` moves to: the next untagged photo, wrapping round, but only when the photo

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shortLine } from '../src/cardLine';
+import { sharedLine, shortLine } from '../src/cardLine';
 import type { CardSummary } from '../src/data/card';
 import { hashOf, queueOf, routeOf, type Route } from '../src/queue';
 
@@ -8,7 +8,7 @@ const card = (id: string, end: string, site: { id: string; name?: string; groups
     deploymentID: id, locationID: site.id, locationName: site.name, latitude: '1', longitude: '2',
     deploymentStart: '2026-11-01T06:00:00-07:00', deploymentEnd: end, deploymentGroups: site.groups ?? '',
   },
-  photos, tagged: photos - untagged, untagged,
+  photos, videos: 0, tagged: photos - untagged, untagged,
 });
 
 const OWL = { id: 'owl-canyon', name: 'Owl Canyon', groups: 'area:North Slope | habitat:riparian' };
@@ -31,12 +31,13 @@ const cards = [
 const ids = (list: CardSummary[]) => list.map((c) => c.deployment.deploymentID);
 
 describe('queueOf', () => {
-  it('takes every upload with photos left to tag, oldest first, ties by ID', () => {
-    expect(ids(queueOf(cards, ALL))).toEqual(['owl-canyon_2026-11-12', 'aa-cholla_2026-11-18', 'cholla-flat_2026-11-18', 'juniper-draw_2026-11-20']);
+  it("takes every upload with photos left to tag, in Home's order", () => {
+    expect(ids(queueOf(cards, ALL))).toEqual(['juniper-draw_2026-11-20', 'cholla-flat_2026-11-18', 'owl-canyon_2026-11-12', 'aa-cholla_2026-11-18']);
   });
 
   it('keeps to the Site filter, by name, or by ID when a site has no name', () => {
     expect(ids(queueOf(cards, { site: 'Owl Canyon', range: '' }))).toEqual(['owl-canyon_2026-11-12']);
+    expect(ids(queueOf(cards, { site: 'Cholla Flat', range: '' }))).toEqual(['cholla-flat_2026-11-18', 'aa-cholla_2026-11-18']);
     const unnamed = card('wash_2026-11-05', '2026-11-05T07:00:00-07:00', { id: 'wash' }, 2, 2);
     expect(ids(queueOf([...cards, unnamed], { site: 'wash', range: '' }))).toEqual(['wash_2026-11-05']);
   });
@@ -75,4 +76,14 @@ it('shortLine names the site, or its ID, and the day', () => {
   const d = cards[1].deployment;
   expect(shortLine(d)).toBe(`Owl Canyon, ${day}`);
   expect(shortLine({ ...d, locationName: '' })).toBe(`owl-canyon, ${day}`);
+});
+
+it('sharedLine names who shared the upload, its area and its days, and no site', () => {
+  const d = { ...cards[0].deployment, deploymentStart: '2026-04-01T06:00:00-07:00', deploymentEnd: '2026-04-03T18:00:00-07:00' };
+  const days = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).formatRange(
+    new Date('2026-04-01T00:00:00Z'),
+    new Date('2026-04-03T00:00:00Z'),
+  );
+  expect(sharedLine(d, 'Ana')).toBe(`Ana's photos – East Range – ${days}`);
+  expect(sharedLine({ ...d, deploymentGroups: '' }, 'Ana')).toBe(`Ana's photos – ${days}`);
 });

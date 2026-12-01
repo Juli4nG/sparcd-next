@@ -60,3 +60,37 @@ describe('siteFavorites', () => {
     expect(names(result)).toEqual(['Coyote', 'Bobcat', 'Deer', 'Fox', 'Unknown']);
   });
 });
+
+describe('siteFavorites, on a later visit', () => {
+  const site = new Set(['juniper_1']);
+  const keys = (list: Species[]) => list.map((s) => s.scientificName || s.observationType);
+  const kept = ['Canis latrans', 'Lynx rufus', 'Odocoileus hemionus', 'Vulpes vulpes'];
+
+  it('keeps each species on its key, however the counts change', () => {
+    const rows = [...times(5, 'juniper_1', 'animal', 'Vulpes vulpes'), ...times(3, 'juniper_1', 'animal', 'Odocoileus hemionus')];
+    expect(names(siteFavorites(all, rows, site, 4, kept))).toEqual(['Coyote', 'Bobcat', 'Deer', 'Fox']);
+  });
+
+  it('gives a newly tagged species a free key and moves no other', () => {
+    const rows = times(1, 'juniper_1', 'unknown', '');
+    expect(names(siteFavorites(all, rows, site, 4, ['Canis latrans', 'gone from the list', 'Odocoileus hemionus']))).toEqual(['Coyote', 'Unknown', 'Deer', 'Bobcat']);
+  });
+
+  it('gives it the key of the species used least, the highest such key, and moves no other', () => {
+    const rows = [...times(2, 'juniper_1', 'animal', 'Canis latrans'), ...times(1, 'juniper_1', 'animal', 'Lynx rufus'), ...times(3, 'juniper_1', 'unknown', '')];
+    expect(names(siteFavorites(all, rows, site, 4, kept))).toEqual(['Coyote', 'Bobcat', 'Deer', 'Unknown']);
+  });
+
+  it('takes no key from a species used as often', () => {
+    const rows = [...times(2, 'juniper_1', 'animal', 'Canis latrans'), ...times(2, 'juniper_1', 'animal', 'Lynx rufus'), ...times(2, 'juniper_1', 'unknown', '')];
+    expect(names(siteFavorites(all, rows, site, 2, kept))).toEqual(['Coyote', 'Bobcat']);
+  });
+
+  it('gives the same keys back on the next visit', () => {
+    const rows = times(4, 'juniper_1', 'animal', 'Vulpes vulpes');
+    const first = siteFavorites(all, rows, site, 3);
+    expect(names(first)).toEqual(['Fox', 'Coyote', 'Bobcat']);
+    const more = [...rows, ...times(9, 'juniper_1', 'animal', 'Lynx rufus')];
+    expect(names(siteFavorites(all, more, site, 3, keys(first)))).toEqual(['Fox', 'Coyote', 'Bobcat']);
+  });
+});

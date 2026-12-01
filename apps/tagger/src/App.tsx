@@ -3,9 +3,9 @@ import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-u
 import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
 import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
-import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink } from './data/share';
+import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
-import { deploymentLine, shortLine } from './cardLine';
+import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
 import { hashOf, queueOf, routeOf, type Filters } from './queue';
@@ -52,7 +52,12 @@ export function App() {
 
   return (
     <>
-      <Shell toolName="Tagger" beforeSignOut={(go) => void leave(go)} settings={<PanelSideSetting />}>
+      <Shell
+        toolName="Tagger"
+        beforeSignOut={(go) => void leave(go)}
+        settings={<PanelSideSetting />}
+        signInNote={route.view === 'share' ? 'Sign in to open the upload shared with you.' : undefined}
+      >
         {(session) =>
           route.view === 'card' ? (
             <CardPage key={place} session={session} cardId={route.card} back={back} />
@@ -90,8 +95,8 @@ function PanelSideSetting() {
 }
 
 /**
- * Every upload with photos left to tag, one after another. The list is read once on the way in;
- * a reload reads it again and so opens the oldest upload still not done, which is where the person was.
+ * Every upload with photos left to tag, one after another, in Home's order. The list is read once on the way in;
+ * a reload reads it again and so opens the first upload still not done, which is where the person was.
  */
 function QueuePage({ session, filters, back, leave }: { session: Session; filters: Filters; back: string; leave: (go: () => void) => void }) {
   const [queue, setQueue] = useState<CardSummary[] | 'failed' | null>(null);
@@ -129,7 +134,7 @@ function CardPage({ session, cardId, back, queue }: { session: Session; cardId: 
         setState({ ...settings, card });
         // Others' tags come after the photos; the screen works without them.
         if (card?.own)
-          readHelpers(session.bucket, card.photos, cardId).then(
+          readHelpers(session.bucket, card.photos, settings.species, card.site.observations, cardId).then(
             (found) => setHelpers(found.get(cardId) ?? []),
             () => {},
           );
@@ -157,7 +162,7 @@ function SharePage({ session, url, back }: { session: Session; url: string; back
       .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint)]))
       .then(
         ([settings, card]) => {
-          rememberLink(card.share.id, url, card.share.by);
+          rememberLink(card.share.id, url, card.share.by, session.code, card.photos.length);
           setState({ ...settings, card });
         },
         (err) => setState(err instanceof LinkGone ? { refused: BROKEN_LINK } : err instanceof NothingToTag ? { refused: err.message } : 'failed'),
@@ -193,14 +198,25 @@ function CardScreen({ session, about, species, card, back, queue, helpers }: {
       session={session}
       species={species}
       card={card}
-      title={deploymentLine(card.deployment)}
+      title={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment)}
+      phoneTitle={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment, false)}
       tagging={tagging}
       back={back}
       queue={queue}
       helpers={helpers}
       actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
-      note={card.share && `Shared by ${card.share.by}. The link works until ${endDate.format(card.share.ends)}.`}
+      note={card.share && <ShareNote share={card.share} />}
     />
+  );
+}
+
+/** Who shared the upload, and whether the helper's tags still reach them. */
+function ShareNote({ share }: { share: NonNullable<Card['share']> }) {
+  if (!useShareEnded(share)) return <>Shared by {share.by}. The link works until {endDate.format(share.ends)}.</>;
+  return (
+    <span className="text-warn">
+      Shared by {share.by}. This share has ended: your tags are still saved for you, but they no longer reach {share.by}.
+    </span>
   );
 }
 

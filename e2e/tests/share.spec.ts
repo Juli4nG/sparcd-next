@@ -72,7 +72,8 @@ test('Ana uploads three photos and makes a share link for them', async () => {
 
   await ana.getByRole('button', { name: 'Share' }).click();
   const dialog = ana.getByRole('dialog', { name: 'Share for tagging' });
-  await expect(dialog).toContainText('Anyone with this link can tag these photos for 7 days, signed in as themselves.');
+  await expect(dialog).toContainText('Anyone with this link can see these photos for 7 days, without signing in.');
+  await expect(dialog).toContainText("Only photos you've tagged Human are left out.");
   await expect(dialog.getByRole('textbox', { name: 'Share link' })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Create link' }).click();
   await expect(dialog).toContainText('New link. Works until');
@@ -98,6 +99,7 @@ test("Ana's own link is refused", async () => {
 
 test('Ben opens the link, signs in, and it still opens the shared photos, where he tags two', async () => {
   await ben.goto(link);
+  await expect(ben.getByText('Sign in to open the upload shared with you.')).toBeVisible();
   await signIn(ben, 'helper');
   await expect(ben.getByText(/^Shared by Ana\. The link works until /)).toBeVisible();
   await expect(ben.getByRole('button', { name: 'Share' })).toHaveCount(0);
@@ -118,8 +120,8 @@ test("Ben's Home lists the upload under Shared with you, apart from his own", as
   await expect(ben.getByRole('link', { name: 'Tag photos' })).toHaveCount(0);
   const shared = ben.getByTestId('shared-row');
   await expect(shared).toHaveCount(1);
-  await expect(shared).toContainText('North Slope');
-  await expect(shared).toContainText('Shared by Ana · You tagged 2 photos');
+  await expect(shared).toContainText("Ana's photos – North Slope");
+  await expect(shared).toContainText('You tagged 2 of 3 photos');
   await shared.getByRole('link', { name: 'Tag →' }).click();
   await expect(ben.getByText(/^Shared by Ana\./)).toBeVisible();
   await expect(ben.getByTestId('progress')).toContainText('2 / 3 tagged');
@@ -131,7 +133,7 @@ test("Ana sees Ben's tags on Home, and the photos still count as untagged", asyn
   // Ben's last tags file goes up just after his last save; Home reads it on load.
   await expect(async () => {
     await ana.reload();
-    await expect(row.getByTestId('helpers')).toHaveText(`${helper()} tagged 2`, { timeout: 2000 });
+    await expect(row.getByTestId('helpers')).toHaveText(`${helper()} tagged 2, all waiting for you`, { timeout: 2000 });
   }).toPass();
   await expect(row).toContainText('3 left');
 });

@@ -1,15 +1,30 @@
-import { parseTable, readShares, type Bucket, type Media, type Observation } from '@sparcd/bucket';
+import { parseTable, readShares, type Bucket, type Media, type Observation, type Species } from '@sparcd/bucket';
 import { tagsFromRows, type PhotoTag } from './tags';
 
 /** One helper's tags on the owner's photos, by mediaID, ready to adopt: each carries the helper's code as `by`. */
 export type Helper = { code: string; tags: Map<string, PhotoTag[]> };
 
-// A helper writes these files, so only tags the owner could have made are kept.
+// A helper writes these files, so only tags the owner could have made are kept: an animal must be
+// on the lab's list, or one the owner has tagged already, which keeps work on a species the lab
+// renamed or dropped since. Names match ignoring case and outer spaces, and take the owner's spelling.
 const TYPES = new Set(['animal', 'human', 'unknown', 'blank']);
+const fold = (name: string) => name.trim().toLowerCase();
+// By now an animal carries the owner's name for it, or none when the owner doesn't know it.
 const usable = (o: Observation) =>
-  TYPES.has(o.observationType) &&
-  (o.observationType === 'blank' || /^[1-9]\d{0,2}$/.test(o.count ?? '')) &&
-  !(o.observationType === 'animal' && !o.scientificName);
+  TYPES.has(o.observationType) && (o.observationType === 'blank' || /^[1-9]\d{0,2}$/.test(o.count ?? '')) && !(o.observationType === 'animal' && !o.scientificName);
+/**
+ * What one helper did on an upload, for Home: the owner's own tags win, so only
+ * photos the owner hasn't tagged are waiting, and the line says why the numbers differ.
+ */
+export function helperNote({ code, tags }: Helper, untagged: (mediaID: string) => boolean): string {
+  const n = tags.size;
+  const waiting = [...tags.keys()].filter(untagged).length;
+  const done = `${code} tagged ${n.toLocaleString()}`;
+  if (waiting === n) return `${done}, all waiting for you`;
+  if (!waiting) return `${done}, all of them you'd tagged already`;
+  return `${done}: ${waiting.toLocaleString()} waiting for you, ${(n - waiting).toLocaleString()} you'd tagged already`;
+}
+
 const MAX_TAGS = 10;
 const MAX_ROWS_PER_PHOTO = 20;
 const DOWNLOADS = 4;
@@ -43,14 +58,25 @@ async function limited<T, R>(items: T[], limit: number, job: (item: T) => Promis
 }
 
 /**
- * Tags helpers sent back for the owner's shares, by the owner's deploymentID.
+ * Tags helpers sent back for the owner's shares, by the owner's deploymentID, keeping animals on the
+ * lab's `species` list or among the owner's own `observations`.
  * Every share counts, ended ones too, so finished work stays. A tag is credited
  * to the code in its file's name, never the file's own classifiedBy; rows for a
  * photo not in that upload are skipped, and so is a file that doesn't parse or
  * holds more than 20 rows per photo of the upload.
  * When an upload was shared more than once, the later share wins for a photo both cover.
  */
-export async function readHelpers(bucket: Bucket, media: Media[], deploymentID?: string): Promise<Map<string, Helper[]>> {
+export async function readHelpers(
+  bucket: Bucket,
+  media: Media[],
+  species: Species[],
+  observations: Observation[],
+  deploymentID?: string,
+): Promise<Map<string, Helper[]>> {
+  const animals = new Map<string, string>();
+  for (const o of observations) if (o.observationType === 'animal' && o.scientificName?.trim()) animals.set(fold(o.scientificName), o.scientificName.trim());
+  // The lab's spelling wins over an older one in the owner's rows.
+  for (const s of species) if (s.observationType === 'animal') animals.set(fold(s.scientificName), s.scientificName);
   const uploadOf = new Map(media.map((m) => [m.mediaID, m.deploymentID]));
   const photosIn = new Map<string, number>();
   for (const m of media) photosIn.set(m.deploymentID, (photosIn.get(m.deploymentID) ?? 0) + 1);
@@ -69,7 +95,10 @@ export async function readHelpers(bucket: Bucket, media: Media[], deploymentID?:
     if (lines(text) > MAX_ROWS_PER_PHOTO * photos + 1) return { code, rows: [] };
     let rows: Observation[];
     try {
-      rows = parseTable('observations', text).map((o) => ({ ...o, scientificName: (o.scientificName ?? '').trim() }));
+      rows = parseTable('observations', text).map((o) => ({
+        ...o,
+        scientificName: o.observationType === 'animal' ? (animals.get(fold(o.scientificName ?? '')) ?? '') : (o.scientificName ?? '').trim(),
+      }));
     } catch {
       return { code, rows: [] };
     }

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
-import { deploymentLine } from './cardLine';
-import { cardSummaries, readRows, type CardSummary } from './data/card';
-import { readHelpers, type Helper } from './data/helpers';
+import { sharedLine } from './cardLine';
+import { cardSummaries, loadSettings, readRows, type CardSummary } from './data/card';
+import { helperNote, readHelpers, type Helper } from './data/helpers';
+import { tagState, tagsFromRows } from './data/tags';
 import { linkEnded, sharedSummaries, type SharedSummary } from './data/share';
 import { hashOf, matches, queueOf, rangeOfCard, siteOf, type Filters } from './queue';
+import { itemCount, kindsOf } from './tag/view';
 
 const ALL = '';
 
@@ -18,15 +20,17 @@ const TABS: { id: Tab; label: string }[] = [
 const inTab = (c: CardSummary, tab: Tab) => tab === 'all' || (c.untagged > 0) === (tab === 'left');
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const sum = (list: CardSummary[], n: 'photos' | 'videos') => list.reduce((t, c) => t + c[n], 0);
+const EVERY = { photo: 'photo', video: 'video', both: 'photo and video' };
 
 // Date, site, photos, progress, the way in. Below 640px a row folds into two lines.
-const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_4.5rem_9.5rem_5.5rem] sm:gap-x-6';
+const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_6rem_9.5rem_5.5rem] sm:gap-x-6';
 
 /** The filters live in the hash, so they hold through the queue and back. */
 export function Home({ session, filters, onFilters }: { session: Session; filters: Filters; onFilters: (f: Filters) => void }) {
   const [cards, setCards] = useState<CardSummary[] | null>(null);
   const [shared, setShared] = useState<SharedSummary[]>([]);
-  const [helpers, setHelpers] = useState(new Map<string, Helper[]>());
+  const [helpers, setHelpers] = useState(new Map<string, string>());
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<Tab>('left');
 
@@ -35,8 +39,13 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
       (rows) => {
         // An upload still being written has its deployment before any of its photos.
         setCards(cardSummaries(rows).filter((c) => c.photos > 0));
-        setShared(sharedSummaries(rows));
-        readHelpers(session.bucket, rows.media).then(setHelpers, () => {});
+        setShared(sharedSummaries(rows, session.code));
+        const tags = tagsFromRows(rows.observations);
+        const untagged = (id: string) => tagState(tags.get(id)) === 'untagged';
+        const notes = (found: Map<string, Helper[]>) => new Map([...found].map(([id, list]) => [id, list.map((h) => helperNote(h, untagged)).join(' · ')]));
+        loadSettings(session)
+          .then(({ species }) => readHelpers(session.bucket, rows.media, species, rows.observations))
+          .then((found) => setHelpers(notes(found)), () => {});
       },
       () => setFailed(true),
     );
@@ -48,16 +57,19 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   const shown = matching.filter((c) => inTab(c, tab));
   const waiting = queueOf(cards ?? [], filters);
   const left = waiting.reduce((n, c) => n + c.untagged, 0);
+  const kinds = (list: CardSummary[]) => kindsOf(sum(list, 'videos'), sum(list, 'photos'));
 
   const summary = !cards
     ? ''
     : !cards.length
-      ? 'No uploads yet.'
+      ? shared.length
+        ? 'Photos others shared with you are below.'
+        : 'No uploads yet.'
       : !matching.length
         ? ''
         : left
-          ? `${plural(left, 'photo')} left to tag in ${plural(waiting.length, 'upload')}`
-          : `Every photo in ${plural(matching.length, 'upload')} is tagged.`;
+          ? `${itemCount(left, kinds(waiting))} left to tag in ${plural(waiting.length, 'upload')}`
+          : `Every ${EVERY[kinds(matching)]} in ${plural(matching.length, 'upload')} is tagged.`;
 
   return (
     <main className="h-full overflow-y-auto">
@@ -77,26 +89,28 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div role="group" aria-label="Show" className="flex border border-rule divide-x divide-rule">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                aria-pressed={tab === t.id}
-                className={`h-10 px-3 sm:px-4 text-body whitespace-nowrap ${tab === t.id ? 'bg-ink text-paper' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
-              >
-                {t.label} <span className="tabular-nums">({matching.filter((c) => inTab(c, t.id)).length.toLocaleString()})</span>
-              </button>
-            ))}
-          </div>
-          {(sites.length > 1 || ranges.length > 1) && (
-            <div className="flex flex-wrap gap-3">
-              {sites.length > 1 && <Filter label="Site" all="All sites" value={filters.site} options={sites} onChange={(site) => onFilters({ ...filters, site })} />}
-              {ranges.length > 1 && <Filter label="Range" all="All ranges" value={filters.range} options={ranges} onChange={(range) => onFilters({ ...filters, range })} />}
+        {!!cards?.length && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div role="group" aria-label="Show" className="flex border border-rule divide-x divide-rule">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  aria-pressed={tab === t.id}
+                  className={`h-10 px-3 sm:px-4 text-body whitespace-nowrap ${tab === t.id ? 'bg-ink text-paper' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
+                >
+                  {t.label} <span className="tabular-nums">({matching.filter((c) => inTab(c, t.id)).length.toLocaleString()})</span>
+                </button>
+              ))}
             </div>
-          )}
-        </div>
+            {(sites.length > 1 || ranges.length > 1) && (
+              <div className="flex flex-wrap gap-3">
+                {sites.length > 1 && <Filter label="Site" all="All sites" value={filters.site} options={sites} onChange={(site) => onFilters({ ...filters, site })} />}
+                {ranges.length > 1 && <Filter label="Range" all="All ranges" value={filters.range} options={ranges} onChange={(range) => onFilters({ ...filters, range })} />}
+              </div>
+            )}
+          </div>
+        )}
 
         {failed ? (
           <p role="alert" className="text-body text-warn">
@@ -108,7 +122,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
             <p className="text-body text-inkSoft">Loading…</p>
           </div>
         ) : !cards.length ? (
-          <p className="text-body text-inkSoft">Nothing to tag yet. Upload some photos first.</p>
+          !shared.length && <p className="text-body text-inkSoft">Nothing to tag yet. Upload some photos first.</p>
         ) : !shown.length ? (
           <p className={`text-body ${tab === 'left' && !waiting.length ? 'text-ok' : 'text-inkSoft'}`}>
             {!matching.length
@@ -122,7 +136,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
             <div aria-hidden className={`max-sm:hidden grid ${COLUMNS} px-4 py-2 border-b border-rule text-kicker uppercase font-[600] tracking-[0.16em] text-inkSoft`}>
               <span>Date</span>
               <span>Site</span>
-              <span className="text-right">Photos</span>
+              <span className="text-right">{sum(cards, 'videos') ? 'Photos and videos' : 'Photos'}</span>
               <span>Progress</span>
             </div>
             <ul className="divide-y divide-rule">
@@ -144,9 +158,9 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
               {shared.map((s) => (
                 <li key={s.deployment.deploymentID} data-testid="shared-row" className="flex flex-wrap items-center gap-x-6 gap-y-1 px-4 py-3">
                   <span className="flex-1 min-w-0">
-                    <span className="block truncate text-body font-[600] text-ink">{deploymentLine(s.deployment)}</span>
+                    <span className="block truncate text-body font-[600] text-ink">{sharedLine(s.deployment, s.by)}</span>
                     <span className="block text-small text-inkSoft">
-                      {s.by && `Shared by ${s.by} · `}You tagged {plural(s.tagged, 'photo')}
+                      You tagged {s.photos ? `${s.tagged.toLocaleString()} of ${plural(s.photos, 'photo')}` : plural(s.tagged, 'photo')}
                     </span>
                   </span>
                   {s.link && !linkEnded(s.link) ? (
@@ -157,7 +171,9 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
                       Tag →
                     </a>
                   ) : (
-                    <span className="text-small text-warn">{s.link ? 'The link has ended' : 'Open the link you were given to tag more'}</span>
+                    <span className="text-small text-warn">
+                      {s.link ? 'The link has ended' : `To tag more on this computer, open the link ${s.by ? `${s.by} shared with you` : 'you were given'}.`}
+                    </span>
                   )}
                 </li>
               ))}
@@ -169,7 +185,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   );
 }
 
-function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: Helper[]; href: string }) {
+function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: string; href: string }) {
   const d = c.deployment;
   const done = c.untagged === 0;
   const range = rangeOfCard(c);
@@ -188,13 +204,13 @@ function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: Helper[]
         </span>
         {helpers && (
           <span data-testid="helpers" className="max-sm:col-span-2 max-sm:row-start-3 block truncate text-small font-[600] text-ink">
-            {helpers.map((h) => `${h.code} tagged ${h.tags.size.toLocaleString()}`).join(' · ')}
+            {helpers}
           </span>
         )}
       </span>
       <span className="max-sm:hidden text-right text-detail text-ink tabular-nums">
         {c.photos.toLocaleString()}
-        <span className="sr-only"> photos</span>
+        <span className="sr-only"> {c.videos ? 'photos and videos' : 'photos'}</span>
       </span>
       <span className="max-sm:col-start-2 max-sm:row-start-2 flex flex-col gap-1 max-sm:items-end">
         <span className={`text-detail tabular-nums whitespace-nowrap ${done ? 'text-ok' : 'text-ink'}`}>

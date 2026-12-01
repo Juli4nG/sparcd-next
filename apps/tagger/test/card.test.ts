@@ -118,6 +118,12 @@ describe('readCards', () => {
 });
 
 describe('cardSummaries', () => {
+  it('counts the videos among the photos', () => {
+    const video = { ...media[0], mediaID: 'v'.repeat(64), fileMediatype: 'video/mp4' };
+    const rows = { deployments: [A], media: [media[0], video], observations: [] };
+    expect(cardSummaries(rows).map((c) => [c.photos, c.videos])).toEqual([[2, 1]]);
+  });
+
   it('lists own cards newest first, leaves out shares and photos of unknown cards, and counts a card with no photos as zero', () => {
     const rows = { deployments: [A, S, B], media: [media[0], media[5], media[6]], observations: [] };
     expect(cardSummaries(rows).map((c) => [c.deployment.deploymentID, c.photos, c.tagged, c.untagged])).toEqual([

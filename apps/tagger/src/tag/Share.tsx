@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createShare, type About, type Deployment, type Session } from '@sparcd/bucket';
 import { Dialog, DialogHeader, bigPrimary, focusRing } from '@sparcd/auth-ui';
-import { shortLine } from '../cardLine';
+import { rangeOf, shortLine } from '../cardLine';
 import { liveLinks } from '../data/share';
 
 type Link = { id: string; link: string; ends: number };
@@ -29,6 +29,7 @@ function ShareDialog({ session, about, deployment, onClose }: { session: Session
   const [making, setMaking] = useState<'idle' | 'busy' | 'failed'>('idle');
   const [made, setMade] = useState<string>();
   const id = deployment.deploymentID;
+  const range = rangeOf(deployment.deploymentGroups);
   useEffect(() => {
     liveLinks(session.bucket, id).then(setLinks, () => setLinks('failed'));
   }, [session, id]);
@@ -51,8 +52,13 @@ function ShareDialog({ session, about, deployment, onClose }: { session: Session
       <DialogHeader title={`Share ${shortLine(deployment)}`} onClose={onClose} />
       <div className="flex flex-col gap-4 p-5">
         <p className="text-body text-ink">
-          Anyone with this link can tag these photos for 7 days, signed in as themselves. Photos with people in them are left out, and the site's position
-          is rounded.
+          Anyone with this link can see these photos for 7 days, without signing in. To tag them, a helper signs in with their own login.
+        </p>
+        <p className="text-body font-[600] text-ink">
+          Only photos you've tagged Human are left out. Before you create a link, tag every photo with people in it as Human.
+        </p>
+        <p className="text-detail text-inkSoft">
+          {range ? `Helpers see the area, ${range}, but not the site's name, and the site's position is rounded.` : "Helpers don't see the site's name, and its position is rounded."}
         </p>
         <p className="text-detail text-inkSoft">Their tags show up here for you to use or leave. Yours always come first.</p>
         <div className="flex flex-wrap items-center gap-3">

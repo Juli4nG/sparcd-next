@@ -21,8 +21,15 @@ export function cardLine(parts: { range: string; name: string; id: string; date:
 /** The day the card came out of the camera. A shared upload's ID doesn't carry it, so its last photo's day stands in. */
 const dayOf = (d: Deployment) => (isShared(d) ? d.deploymentEnd.slice(0, 10) : d.deploymentID.slice(-10));
 
-export const deploymentLine = (d: Deployment) =>
-  cardLine({ range: rangeOf(d.deploymentGroups), name: d.locationName ?? '', id: d.locationID ?? '', date: dayOf(d) });
+/** The card's line; without the range on a phone, where the site name matters more. */
+export const deploymentLine = (d: Deployment, withRange = true) =>
+  cardLine({ range: withRange ? rangeOf(d.deploymentGroups) : '', name: d.locationName ?? '', id: d.locationID ?? '', date: dayOf(d) });
+
+const utc = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+
+/** An upload shared with the person: "Ana's photos – North Slope – April 1 – 3, 2026", from its first and last photo. Its site isn't shared. */
+export const sharedLine = (d: Deployment, by: string) =>
+  [by && `${by}'s photos`, rangeOf(d.deploymentGroups), day.formatRange(utc(d.deploymentStart), utc(d.deploymentEnd))].filter(Boolean).join(' – ');
 
 const shortDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 

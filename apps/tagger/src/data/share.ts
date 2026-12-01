@@ -1,4 +1,6 @@
+import { useSyncExternalStore } from 'react';
 import {
+  S3Error,
   instant,
   isMediaId,
   isPersonCode,
@@ -189,22 +191,64 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
 export const dropKey = (shareId: string, code: string): string => `shared/${shareId}/tags/${code}.csv`;
 
 let outbox: Promise<void> = Promise.resolve();
+// The gate caches the owner's share list for 30 s, so it can refuse a share made just now.
+const GATE_CACHE = 30_000;
+/** When each share's drop box began refusing the helper's tags, and when it last did, until one gets through. */
+const refusals = new Map<string, { first: number; last: number }>();
+const listeners = new Set<() => void>();
 
 /**
  * Sends the helper's rows for a share's photos to the owner, one file at a
  * time in save order. A failure is dropped: every save sends the whole file again.
  */
 export function sendTags(bucket: Bucket, code: string, share: { bucket: string; id: string }, rows: Observation[]): Promise<void> {
-  outbox = outbox.then(() => bucket.other(share.bucket).putText(dropKey(share.id, code), serializeTable('observations', rows))).catch(() => {});
+  outbox = outbox.then(async () => {
+    try {
+      await bucket.other(share.bucket).putText(dropKey(share.id, code), serializeTable('observations', rows));
+      if (refusals.delete(share.id)) listeners.forEach((l) => l());
+    } catch (err) {
+      if (!(err instanceof S3Error && err.status === 403)) return;
+      const now = Date.now();
+      refusals.set(share.id, { first: refusals.get(share.id)?.first ?? now, last: now });
+      listeners.forEach((l) => l());
+    }
+  });
   return outbox;
+}
+
+/**
+ * True once the share's time is up, or its drop box still refuses the helper's tags past the gate's
+ * cache, as when the owner ended it early. A paused owner looks the same until a later save gets through.
+ */
+export const shareEnded = (share: { id: string; ends: number }, now = Date.now()): boolean => {
+  const r = refusals.get(share.id);
+  return !(share.ends > now) || (!!r && r.last - r.first > GATE_CACHE);
+};
+
+export function useShareEnded(share: { id: string; ends: number }): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      listeners.add(changed);
+      // setTimeout takes at most about 24 days; a share lasts 7.
+      const timer = setTimeout(changed, Math.min(share.ends - Date.now(), 2 ** 31 - 1));
+      return () => {
+        listeners.delete(changed);
+        clearTimeout(timer);
+      };
+    },
+    () => shareEnded(share),
+  );
 }
 
 const LINKS_KEY = 'sparcd-next.tagger.shareLinks';
 
 export const shareIdOf = (d: Deployment) => /share:([a-z2-7]+)/.exec(d.deploymentGroups ?? '')?.[1] ?? '';
 
-/** Share links opened in this browser and who shared each, by share id, so a shared upload can be reopened from Home. */
-function savedLinks(): Record<string, { url: string; by: string }> {
+/**
+ * Share links opened in this browser and who shared each, by share id, so a shared upload can be
+ * reopened from Home; with how many photos it held for each person who opened it here, by their code.
+ */
+function savedLinks(): Record<string, { url: string; by: string; photos?: Record<string, number> }> {
   try {
     return JSON.parse(localStorage.getItem(LINKS_KEY) ?? '{}');
   } catch {
@@ -212,18 +256,23 @@ function savedLinks(): Record<string, { url: string; by: string }> {
   }
 }
 
-export function rememberLink(shareId: string, url: string, by: string): void {
+export function rememberLink(shareId: string, url: string, by: string, code: string, photos: number): void {
   try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...savedLinks(), [shareId]: { url, by } }));
+    const links = savedLinks();
+    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...links, [shareId]: { url, by, photos: { ...links[shareId]?.photos, [code]: photos } } }));
   } catch {
     // Only a convenience: the upload still opens from the link itself.
   }
 }
 
-export type SharedSummary = { deployment: Deployment; tagged: number; link?: string; by?: string };
+/** `by` is who shared it, as the link named them, else their person code; `photos` is how many the link held, when it was opened in this browser. */
+export type SharedSummary = { deployment: Deployment; tagged: number; by: string; link?: string; photos?: number };
 
-/** Uploads copied in from shares, newest first, with how many of their photos the person has tagged. */
-export function sharedSummaries(rows: PackageRows): SharedSummary[] {
+// A photo copied in from a share points into its owner's bucket.
+const ownerOf = (m: Media | undefined) => /\/sparcd-next-([a-z0-9]+)\/Media\//.exec(m?.filePath ?? '')?.[1] ?? '';
+
+/** Uploads copied in from shares, newest first, with how many of their photos the person with this `code` has tagged. */
+export function sharedSummaries(rows: PackageRows, code: string): SharedSummary[] {
   const links = savedLinks();
   const tags = tagsFromRows(rows.observations);
   return rows.deployments
@@ -231,11 +280,13 @@ export function sharedSummaries(rows: PackageRows): SharedSummary[] {
     .sort((a, b) => instant(b.deploymentEnd) - instant(a.deploymentEnd))
     .map((deployment) => {
       const saved = links[shareIdOf(deployment)];
+      const media = rows.media.filter((m) => m.deploymentID === deployment.deploymentID);
       return {
         deployment,
-        tagged: rows.media.filter((m) => m.deploymentID === deployment.deploymentID && tagState(tags.get(m.mediaID)) !== 'untagged').length,
+        tagged: media.filter((m) => tagState(tags.get(m.mediaID)) !== 'untagged').length,
+        by: saved?.by ?? ownerOf(media[0]),
         link: saved?.url,
-        by: saved?.by,
+        photos: saved?.photos?.[code],
       };
     });
 }

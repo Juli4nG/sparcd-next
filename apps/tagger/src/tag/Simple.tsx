@@ -4,7 +4,7 @@ import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
 import type { SaveStatus } from '../data/saver';
-import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesTag, tagState, type PhotoTag } from '../data/tags';
+import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesKey, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
@@ -14,7 +14,7 @@ import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SunIcon } from './icons';
 import { letterKeys, letterOf } from './keys';
-import { BRIGHTEN, isVideo, kindOf, nextAfterTagging, nextBrighten, type GridFilter } from './view';
+import { BRIGHTEN, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, type GridFilter } from './view';
 import { siteFavorites } from './favorites';
 import './simple.css';
 
@@ -27,6 +27,7 @@ const MAX_COUNT = 999;
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
 const MOVE_ON = 'sparcd-tagger-move-on';
+const FAVORITE_KEYS = 'sparcd-tagger-number-keys';
 const WIDE = '(min-width: 900px)';
 
 /** True at widths where the species panel sits beside the photo rather than under it. */
@@ -52,6 +53,8 @@ type Props = {
   species: Species[];
   card: Card;
   title: string;
+  /** The title at phone width, shorter so the site name fits. */
+  phoneTitle: string;
   tagging: Tagging;
   back: string;
   queue?: QueueStep;
@@ -62,11 +65,30 @@ type Props = {
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const { species, card } = props;
+  const { species, card, session } = props;
   // A shared card, or one with no site, has no history of the person's own to rank by.
-  const bySite = card.own && !!card.deployment.locationID;
-  const favorites = useMemo(() => siteFavorites(species, card.site.observations, bySite ? card.site.cards : new Set(), FAVORITES), [species, card, bySite]);
+  const site = card.own ? card.deployment.locationID : '';
+  const keysAt = `${FAVORITE_KEYS}.${session.code}.${site}`;
+  const favorites = useMemo(
+    () => siteFavorites(species, card.site.observations, site ? card.site.cards : new Set(), FAVORITES, site ? keptKeys(keysAt) : []),
+    [species, card, site, keysAt],
+  );
+  useEffect(() => {
+    if (!site) return;
+    try {
+      localStorage.setItem(keysAt, JSON.stringify(favorites.map(speciesKey)));
+    } catch {}
+  }, [site, keysAt, favorites]);
   return <Screen {...props} favorites={favorites} />;
+}
+
+/** What the number keys held last time at this site, on this computer. */
+function keptKeys(at: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(at) ?? '[]');
+  } catch {
+    return [];
+  }
 }
 
 /** "Next photo after tagging", remembered on this computer. */
@@ -87,7 +109,7 @@ function useMoveOn(): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
-function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPERS, actions, note, favorites }: Props & { favorites: Species[] }) {
+function Screen({ species, card, title, phoneTitle, tagging, back, queue, helpers = NO_HELPERS, actions, note, favorites }: Props & { favorites: Species[] }) {
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
@@ -100,8 +122,8 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
   const [count, setCount] = useState(1);
   const [loaded, setLoaded] = useState<string>();
   const [settled, setSettled] = useState<string>();
-  const [receipt, setReceiptState] = useState<{ text: string; n: number } | null>(null);
-  const setReceipt = (text: string) => setReceiptState((r) => ({ text, n: (r?.n ?? 0) + 1 }));
+  const [receipt, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number } | null>(null);
+  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done') => setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1 }));
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
   const [brighten, setBrighten] = useState(0);
@@ -167,7 +189,13 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
     setLoaded(undefined);
   };
 
-  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => (shown ? record(ids, fn, note) : null);
+  /** A press before the photo shows tags nothing, and says so: a fast run of keys would otherwise vanish. */
+  const tooEarly = () => setReceipt(`Not tagged: ${word} ${no(focus)} hadn't shown yet.`, 'early');
+  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => {
+    if (shown) return record(ids, fn, note);
+    tooEarly();
+    return null;
+  };
   /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
   const record = (ids: string[], fn: (list: PhotoTag[], id: string) => PhotoTag[], note: string) => {
     const before = latest.current;
@@ -201,7 +229,7 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
     tagging.undo();
     const back = undoFocus.current.pop();
     if (back !== undefined) moveTo(back);
-    setReceipt('Undone');
+    setReceipt('Undone', 'undone');
   };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -243,7 +271,10 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
   /** A species picked from the filter's matches; the filter empties so the buttons come back. */
   const pickFound = (s: Species) => {
     // Before the photo has shown nothing is tagged, so the query stays for another try.
-    if (!shown) return false;
+    if (!shown) {
+      tooEarly();
+      return false;
+    }
     pickSpecies(s);
     setQuery('');
     return true;
@@ -271,8 +302,8 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
         </span>
         <span role="status" className="flex-1 min-w-0 text-body text-ink" data-testid="receipt">
           {receipt && (
-            <span key={receipt.n} className="fn-rise block truncate">
-              {receipt.text !== 'Undone' && (
+            <span key={receipt.n} className={`fn-rise block truncate ${receipt.kind === 'early' ? 'text-warn' : ''}`}>
+              {receipt.kind === 'done' && (
                 <span className="text-ok" aria-hidden>
                   ✓{' '}
                 </span>
@@ -300,7 +331,8 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
           <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
         </a>
         <h1 title={title} className="flex-1 min-w-0 font-display text-lead font-[600] text-ink sm:truncate max-sm:text-body max-sm:leading-tight max-sm:line-clamp-2">
-          {title}
+          <span className="max-sm:hidden">{title}</span>
+          <span className="sm:hidden">{phoneTitle}</span>
         </h1>
         <div role="group" aria-label="View" className="shrink-0 flex border border-rule divide-x divide-rule">
           <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
@@ -371,7 +403,9 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
-                  <p className="text-body font-[600] text-ok">{queue ? 'Every photo here is tagged.' : `All ${photos.length.toLocaleString()} photos tagged.`}</p>
+                  <p className="text-body font-[600] text-ok">
+                    {queue ? 'Every photo here is tagged.' : `All ${itemCount(photos.length, kindsOf(photos.filter(isVideo).length, photos.length))} tagged.`}
+                  </p>
                   <a href={back} className={quietLink}>
                     Back to uploads
                   </a>
@@ -741,16 +775,40 @@ function Strip({ card, photos, tags, focus, onPick }: {
   );
 }
 
+/**
+ * − and + a step at a time, or a whole number from 1 to 999 typed in. A typed number counts once,
+ * on Enter or leaving the box, so typing 25 is one change; Escape puts the old number back.
+ */
 function Stepper({ value, onChange, label, inChip }: { value: number; onChange: (n: number) => void; label: string; inChip?: boolean }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  // Escape blurs too, and the blur must not count what was typed.
+  const escaped = useRef(false);
   const step = `${inChip ? 'w-7' : 'w-9 h-9'} grid place-items-center text-body text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
   return (
     <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-ruleSoft' : 'items-center border border-rule bg-panel'}`}>
       <button onClick={() => onChange(value - 1)} disabled={value <= 1} aria-label="One fewer" className={step}>
         −
       </button>
-      <output aria-live="polite" className={`${inChip ? 'min-w-[1.5rem]' : 'w-9'} grid place-items-center text-body font-[600] tabular-nums text-ink`}>
-        {value}
-      </output>
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={3}
+        value={typed ?? String(value)}
+        aria-label={label}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setTyped(e.target.value.replace(/\D/g, ''))}
+        onBlur={() => {
+          const n = Number(typed);
+          if (!escaped.current && n >= 1 && n !== value) onChange(n);
+          escaped.current = false;
+          setTyped(null);
+        }}
+        onKeyDown={(e) => {
+          escaped.current = e.key === 'Escape';
+          if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+        }}
+        className={`${inChip ? 'w-9' : 'w-10 h-9'} bg-transparent text-center text-body font-[600] tabular-nums text-ink ${focusRing}`}
+      />
       <button onClick={() => onChange(value + 1)} disabled={value >= MAX_COUNT} aria-label="One more" className={step}>
         +
       </button>
