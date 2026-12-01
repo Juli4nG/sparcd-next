@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Shell } from '@sparcd/auth-ui';
+import { useEffect, useRef, useState } from 'react';
+import { Dialog, DialogHeader, Shell, bigPrimary, bigSecondary } from '@sparcd/auth-ui';
 import { Home } from './Home';
 import { SendFlow } from './SendFlow';
 
@@ -7,17 +7,58 @@ import { SendFlow } from './SendFlow';
 export function App() {
   const [sending, setSending] = useState(false);
   const [hash, setHash] = useState(location.hash);
+  /** Where Back or a link asked to go while photos were uploading. */
+  const [leaving, setLeaving] = useState<string>();
+  const guard = useRef({ sending, allow: false });
+  guard.current.sending = sending;
   useEffect(() => {
-    const onHash = () => setHash(location.hash);
+    const onHash = () => {
+      // Back, a phone's back gesture or a link would end the upload screen and stop the upload, so ask first.
+      if (guard.current.sending && !guard.current.allow && location.hash !== '#send') {
+        setLeaving(location.hash);
+        history.pushState(null, '', '#send');
+        return;
+      }
+      guard.current.allow = false;
+      setHash(location.hash);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [hash]);
+  const stay = () => setLeaving(undefined);
+  const leave = () => {
+    guard.current.allow = true;
+    location.hash = leaving ?? '';
+    setLeaving(undefined);
+  };
   return (
     <Shell toolName="Uploader" busy={sending}>
-      {(session) => (hash === '#send' ? <SendFlow session={session} onSending={setSending} /> : <Home session={session} />)}
+      {(session, signOut) => (
+        <>
+          {hash === '#send' ? <SendFlow session={session} onSending={setSending} onSignIn={signOut} /> : <Home session={session} />}
+          {leaving !== undefined && (
+            <Dialog label="Stop uploading?" onClose={stay}>
+              <DialogHeader title="Stop uploading?" onClose={stay} />
+              <div className="flex flex-col gap-5 px-5 py-5">
+                <p className="text-body text-ink">
+                  Your photos are still uploading. If you leave, the upload stops. To finish it later, upload the same folder again; photos already uploaded are not uploaded twice.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  <button onClick={stay} className={`${bigPrimary} px-6`}>
+                    Keep uploading
+                  </button>
+                  <button onClick={leave} className={bigSecondary}>
+                    Leave
+                  </button>
+                </div>
+              </div>
+            </Dialog>
+          )}
+        </>
+      )}
     </Shell>
   );
 }

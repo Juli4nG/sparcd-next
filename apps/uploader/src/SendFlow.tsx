@@ -26,7 +26,7 @@ const deferred = (): Deferred => {
   return { promise, resolve };
 };
 
-export function SendFlow({ session, onSending }: { session: Session; onSending: (on: boolean) => void }) {
+export function SendFlow({ session, onSending, onSignIn }: { session: Session; onSending: (on: boolean) => void; onSignIn: () => void }) {
   const [settings, setSettings] = useState<{ lab: Lab; sites: Site[]; own: Site[] } | 'failed'>();
   const [step, setStep] = useState<Step>('card');
   const [guessDate, setGuessDate] = useState<string>();
@@ -48,13 +48,14 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
       () => setSettings('failed'),
     );
   }, [session]);
-  const busy = started && !upload.outcome;
+  // Once signed out nothing more can upload, so leaving or logging out loses nothing.
+  const busy = started && !upload.outcome && !upload.error?.signIn;
   useEffect(() => {
     onSending(busy);
   }, [busy, onSending]);
   useEffect(() => () => onSending(false), [onSending]);
-  useWakeLock(busy && !upload.error?.signIn);
-  useLeaveWarning(busy && !upload.error?.signIn);
+  useWakeLock(busy);
+  useLeaveWarning(busy);
 
   if (!settings) return <Message>Loading…</Message>;
   if (settings === 'failed') return <Message warn>We couldn't load the list of sites. Check your internet connection, then reload the page.</Message>;
@@ -144,7 +145,7 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
   if (upload.outcome) return <Done outcome={upload.outcome} line={line} card={card} />;
   return (
     <Screen question="Uploading your photos" folder={folder}>
-      <BigProgress upload={upload} card={card} line={line} />
+      <BigProgress upload={upload} card={card} line={line} onSignIn={onSignIn} />
     </Screen>
   );
 }
@@ -435,7 +436,7 @@ type Problem = { message: string; signIn?: boolean };
 
 function explain(err: unknown): Problem {
   const cause = err instanceof PhotoError ? err.cause : err;
-  if (cause instanceof S3Error && cause.status === 403) return { message: 'You were signed out. Sign in again, then choose the same folder. Photos already uploaded are not uploaded twice.', signIn: true };
+  if (cause instanceof S3Error && cause.status === 403) return { message: 'You were signed out. Sign in again, then upload the same folder. Photos already uploaded are not uploaded twice.', signIn: true };
   if (cause instanceof Error && cause.name === 'NotFoundError') return { message: 'The photos couldn’t be read. Check the folder is still there. Uploading will try again by itself.' };
   return { message: 'Uploading paused for a moment. It will carry on by itself.' };
 }
@@ -597,7 +598,7 @@ function UploadBar({ upload, card }: { upload: Upload; card: CardFile[] }) {
   );
 }
 
-function BigProgress({ upload, card, line }: { upload: Upload; card: CardFile[]; line: string }) {
+function BigProgress({ upload, card, line, onSignIn }: { upload: Upload; card: CardFile[]; line: string; onSignIn: () => void }) {
   const c = counts(upload, card);
   const { speed, left } = usePace(upload.progress, card);
   const { error, online } = upload;
@@ -617,9 +618,9 @@ function BigProgress({ upload, card, line }: { upload: Upload; card: CardFile[];
           <p role="alert" className="text-lead text-warn">
             {error.message}
           </p>
-          <a href="#" className={bigPrimary}>
-            Back to the start
-          </a>
+          <button onClick={onSignIn} className={`${bigPrimary} px-8`}>
+            Sign in again
+          </button>
         </div>
       ) : !online ? (
         <p role="status" className="text-lead text-warn">
