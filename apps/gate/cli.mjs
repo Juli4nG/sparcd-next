@@ -23,6 +23,89 @@ const SETTINGS_FILES = {
   'species.json': 'application/json',
 };
 
+/** The lab's site list exactly as given. People read `sites.csv`, rounded when lab.json asks. */
+const EXACT_SITES = 'access/sites.csv';
+/**
+ * coordinateUncertainty in meters by sitePositionDecimals: half a rounding
+ * step in latitude and longitude at the equator, rounded up, so 1 decimal is
+ * 8000 m as in a share.
+ */
+const UNCERTAINTY_M = [80000, 8000, 800, 80, 8, 1];
+
+/** RFC 4180 rows, with a leading BOM dropped since spreadsheets add one. */
+function csvRows(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  const endRow = () => {
+    row.push(field);
+    if (row.length > 1 || row[0] !== '') rows.push(row);
+    row = [];
+    field = '';
+  };
+  for (let i = text.startsWith('\uFEFF') ? 1 : 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') field += text[(i += 1)];
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') {
+      row.push(field);
+      field = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i += 1;
+      endRow();
+    } else field += c;
+  }
+  if (quoted) throw new Error('sites.csv has an unclosed quote');
+  if (field !== '' || row.length) endRow();
+  return rows;
+}
+
+const csvCell = (v) => (/[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+
+/** Sites keyed by header name, after checking every position is a number in range. */
+function checkSites(text) {
+  const [header = [], ...body] = csvRows(text);
+  const sites = body.map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ''])));
+  sites.forEach((site, i) => {
+    for (const [column, limit] of [['latitude', 90], ['longitude', 180]]) {
+      const value = (site[column] ?? '').trim();
+      if (!/^-?\d+(\.\d+)?$/.test(value) || Math.abs(Number(value)) > limit) {
+        throw new Error(`sites.csv line ${i + 2}: ${column} "${value}" is not a number from -${limit} to ${limit}`);
+      }
+    }
+  });
+  return { header, sites };
+}
+
+function checkLab(lab) {
+  const d = lab.sitePositionDecimals;
+  if (d !== undefined && !(Number.isInteger(d) && d >= 0 && d < UNCERTAINTY_M.length)) {
+    throw new Error(`lab.json: sitePositionDecimals is a whole number from 0 to ${UNCERTAINTY_M.length - 1}`);
+  }
+  if (lab.volunteerSites !== undefined && typeof lab.volunteerSites !== 'boolean') {
+    throw new Error('lab.json: volunteerSites is true or false');
+  }
+  return lab;
+}
+
+/** The list people read: positions rounded, with how far off they may be. */
+function roundedSites({ header, sites }, decimals) {
+  const columns = header.filter((c) => c !== 'coordinateUncertainty');
+  columns.splice(columns.indexOf('longitude') + 1, 0, 'coordinateUncertainty');
+  const rows = sites.map((site) => ({
+    ...site,
+    latitude: Number(site.latitude).toFixed(decimals),
+    longitude: Number(site.longitude).toFixed(decimals),
+    coordinateUncertainty: String(UNCERTAINTY_M[decimals]),
+  }));
+  return [columns, ...rows.map((r) => columns.map((c) => r[c]))]
+    .map((cells) => `${cells.map(csvCell).join(',')}\n`).join('');
+}
+
 // Jetstream2 answers 429 to bursts; wait and try again rather than stop.
 async function patient(call) {
   for (let attempt = 1; ; attempt += 1) {
@@ -88,6 +171,17 @@ export function openAdmin(env = process.env) {
   }
 
   const wrapped = async (password) => wrapSecret(await loadMasterKey(config.masterKey), password);
+
+  /** A settings file's bytes, or null when there is none. */
+  async function readSetting(key) {
+    const res = await patient(() => upstream.send(upstream.url(guarded(settings), key)));
+    if (res.status === 404) {
+      await res.arrayBuffer();
+      return null;
+    }
+    if (!res.ok) throw new Error(`GET ${settings}/${key} → ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
 
   return {
     init: () => upstream.createBucket(guarded(settings)),
@@ -178,14 +272,33 @@ export function openAdmin(env = process.env) {
       }
     },
 
+    /**
+     * Checks every file before writing any. The exact site list goes to
+     * access/ and `sites.csv` is published from it, so a new lab.json
+     * re-publishes with its sitePositionDecimals and the two never disagree.
+     */
     async putSettings(files) {
+      const given = new Map();
       for (const file of files) {
         const name = basename(file);
-        const type = SETTINGS_FILES[name];
-        if (!type) throw new Error(`${name}: only ${Object.keys(SETTINGS_FILES).join(', ')}`);
+        if (!SETTINGS_FILES[name]) throw new Error(`${name}: only ${Object.keys(SETTINGS_FILES).join(', ')}`);
         const bytes = await readFile(file);
         if (name.endsWith('.json')) JSON.parse(bytes.toString('utf8'));
-        await upstream.put(guarded(settings), name, bytes, { contentType: type });
+        given.set(name, bytes);
+      }
+      const lab = given.has('lab.json') ? checkLab(JSON.parse(given.get('lab.json').toString('utf8'))) : undefined;
+      // A lab whose sites were put before access/sites.csv existed has them exact in sites.csv.
+      const exact = given.get('sites.csv')
+        ?? (lab && (await readSetting(EXACT_SITES) ?? await readSetting('sites.csv')));
+      const sites = exact && checkSites(exact.toString('utf8'));
+      if (sites) {
+        const csv = SETTINGS_FILES['sites.csv'];
+        const decimals = (lab ?? (await upstream.getJson(settings, 'lab.json')).value)?.sitePositionDecimals;
+        await upstream.put(guarded(settings), EXACT_SITES, exact, { contentType: csv });
+        await upstream.put(settings, 'sites.csv', decimals === undefined ? exact : roundedSites(sites, decimals), { contentType: csv });
+      }
+      for (const [name, bytes] of given) {
+        if (name !== 'sites.csv') await upstream.put(guarded(settings), name, bytes, { contentType: SETTINGS_FILES[name] });
       }
     },
   };

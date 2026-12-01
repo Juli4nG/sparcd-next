@@ -35,10 +35,10 @@ package files.
 ### The settings bucket
 
 ```
-lab.json        { "title", "timeZone", "shareLicenses" }
-sites.csv       the site list
+lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites" }
+sites.csv       the site list people read
 species.json    the species list
-access/         gate only: people and their wrapped passwords. No person can read it.
+access/         gate only: people, their wrapped passwords and the exact site list. No person can read it.
 ```
 
 `lab.json`:
@@ -54,10 +54,15 @@ access/         gate only: people and their wrapped passwords. No person can rea
 }
 ```
 
-`timeZone` is an IANA zone. It applies to camera times that carry no offset of
-their own.
+- `timeZone` is an IANA zone. It applies to camera times that carry no offset
+  of their own.
+- `sitePositionDecimals` is optional, a whole number from 0 to 5. It rounds
+  the site positions people read (below). Absent means they read the exact
+  positions.
+- `volunteerSites` is optional and defaults to `true`. `false` hides "Add a
+  new site" in the Uploader.
 
-`sites.csv` (header row, UTF-8):
+The lab's site list (header row, UTF-8):
 
 ```
 locationID,locationName,latitude,longitude,deploymentGroups
@@ -66,8 +71,33 @@ juniper-draw,Juniper Draw,31.84213,-110.61942,area:East Range
 
 - `locationID` matches `^[a-z0-9]+(-[a-z0-9]+)*$`. It's part of every
   deploymentID, so it never changes once used.
+- `latitude` and `longitude` are decimal degrees, from -90 to 90 and -180 to
+  180. The CLI refuses a list with any other position.
 - `deploymentGroups` uses the Camtrap form: `key:value` pairs joined by ` | `.
   It may be empty.
+
+The CLI keeps the list exactly as given at `access/sites.csv` and publishes
+`sites.csv` from it (see GATE.md). Without `sitePositionDecimals` the two are
+the same. With it, `sites.csv` has `latitude` and `longitude` rounded to that
+many decimals and a `coordinateUncertainty` column after `longitude`, in
+meters: half a rounding step each way at the equator, rounded up, as for a
+share.
+
+| `sitePositionDecimals` | 0 | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `coordinateUncertainty` | 80000 | 8000 | 800 | 80 | 8 | 1 |
+
+A volunteer can also add a site of their own in the Uploader:
+
+- Its `locationID` is their person code, a hyphen and a slug of the name they
+  give, such as `ana-creek-bend` for Ana's "Creek Bend". The code keeps it
+  apart from other people's sites, and the Uploader refuses an ID that is
+  already a lab site or one of theirs.
+- Its position is what they typed, in decimal degrees.
+- It's stored only in their own package, in the `deployments.csv` rows of
+  uploads made there. Nothing is written to the settings bucket.
+- The Uploader lists it again from those rows: a `locationID` that starts with
+  the person code and isn't in `sites.csv`.
 
 `species.json` keeps today's shape, one global list:
 
@@ -189,8 +219,11 @@ deploymentID,locationID,locationName,latitude,longitude,coordinateUncertainty,de
 
 The Uploader fills:
 
-- `deploymentID`, plus `locationID`, `locationName`, `latitude`, `longitude` and
-  `deploymentGroups` from `sites.csv`.
+- `deploymentID`, plus `locationID`, `locationName`, `latitude`, `longitude`,
+  `coordinateUncertainty` and `deploymentGroups` from the site: a `sites.csv`
+  row or the volunteer's own site. A lab site keeps the position the
+  volunteer reads, rounded when the lab rounds; the lab finds the exact one by
+  `locationID` in `access/sites.csv`.
 - `deploymentStart` and `deploymentEnd`.
 - `cameraModel`, as `<Make>-<Model>` from the first photo whose EXIF has both.
 

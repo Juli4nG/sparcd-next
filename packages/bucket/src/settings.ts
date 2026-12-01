@@ -7,6 +7,8 @@ export type Site = {
   locationName: string;
   latitude: number;
   longitude: number;
+  /** Meters, when the lab rounds the positions people see (FORMAT.md). */
+  coordinateUncertainty?: string;
   deploymentGroups: string;
 };
 
@@ -20,7 +22,13 @@ export type Species = {
 
 export type License = { name?: string; path?: string; title?: string; scope: 'data' | 'media' };
 
-export type Lab = { title: string; timeZone: string; shareLicenses: License[] };
+export type Lab = {
+  title: string;
+  timeZone: string;
+  shareLicenses: License[];
+  sitePositionDecimals?: number;
+  volunteerSites?: boolean;
+};
 
 export const parseSites = (csv: string): Site[] =>
   parseCsv(csv).map((r) => ({
@@ -28,6 +36,7 @@ export const parseSites = (csv: string): Site[] =>
     locationName: r.locationName.trim(),
     latitude: Number(r.latitude),
     longitude: Number(r.longitude),
+    coordinateUncertainty: (r.coordinateUncertainty ?? '').trim(),
     deploymentGroups: (r.deploymentGroups ?? '').trim(),
   }));
 

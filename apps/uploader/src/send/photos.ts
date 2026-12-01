@@ -91,6 +91,7 @@ export function deploymentRow(site: Site, deploymentID: string, rows: Media[], c
     locationName: site.locationName,
     latitude: String(site.latitude),
     longitude: String(site.longitude),
+    coordinateUncertainty: site.coordinateUncertainty,
     deploymentStart,
     deploymentEnd,
     cameraModel,

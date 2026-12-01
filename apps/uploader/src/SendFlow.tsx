@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { S3Error, deploymentId, parseLab, parseSites, type Lab, type Session, type Site } from '@sparcd/bucket';
+import { S3Error, deploymentId, parseLab, parseSites, readTable, type Lab, type Session, type Site } from '@sparcd/bucket';
 import { Message, PawTrail, TAG_URL, useOnline, bigPrimary, bigSecondary, focusRing, quietLink } from '@sparcd/auth-ui';
 import { cardLine, rangeOf } from './cardLine';
 import { scanDrop, scanFileList, type CardFile } from './send/scan';
 import { PhotoError, sendCard, type Details, type Outcome, type Progress } from './send/send';
 import { daysAgo, folderOf, guessFromFolder } from './send/folder';
 import { newPaceMemo, paceTick, type PaceMemo } from './send/pace';
+import { newSiteId, ownSites, readSiteForm, splitPosition, type SiteForm } from './send/sites';
 import { files, tally, uploadedLine, wasWere } from './send/words';
 import type { ReadResult } from './workers/photo.worker';
 
-type Step = 'card' | 'site' | 'date' | 'notes' | 'send';
+type Step = 'card' | 'site' | 'newSite' | 'date' | 'notes' | 'send';
 
 const longDay = (iso: string) =>
   new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
@@ -26,7 +27,7 @@ const deferred = (): Deferred => {
 };
 
 export function SendFlow({ session, onSending }: { session: Session; onSending: (on: boolean) => void }) {
-  const [settings, setSettings] = useState<{ lab: Lab; sites: Site[] } | 'failed'>();
+  const [settings, setSettings] = useState<{ lab: Lab; sites: Site[]; own: Site[] } | 'failed'>();
   const [step, setStep] = useState<Step>('card');
   const [guessDate, setGuessDate] = useState<string>();
   const [site, setSite] = useState<Site>();
@@ -39,8 +40,11 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
   const upload = useUpload(session, lab, card, started, details.promise);
 
   useEffect(() => {
-    Promise.all([session.settings.getText('lab.json'), session.settings.getText('sites.csv')]).then(
-      ([lab, sites]) => setSettings({ lab: parseLab(lab!), sites: parseSites(sites!) }),
+    Promise.all([session.settings.getText('lab.json'), session.settings.getText('sites.csv'), readTable(session.bucket, 'deployments')]).then(
+      ([lab, csv, deployments]) => {
+        const sites = parseSites(csv!);
+        setSettings({ lab: parseLab(lab!), sites, own: ownSites(deployments, session.code, sites) });
+      },
       () => setSettings('failed'),
     );
   }, [session]);
@@ -65,7 +69,7 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
           card={card}
           onCard={setCard}
           onNext={() => {
-            const guess = guessFromFolder(folderOf(card), settings.sites);
+            const guess = guessFromFolder(folderOf(card), [...settings.sites, ...settings.own]);
             if (guess.site) setSite(guess.site);
             setGuessDate(guess.date);
             if (guess.date) setDate(guess.date);
@@ -78,7 +82,27 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
   if (step === 'site')
     return (
       <Screen question="Where was the camera?" folder={folder} bar={bar}>
-        <SitePicker sites={settings.sites} chosen={site} onPick={(s) => (setSite(s), setStep('date'))} />
+        <SitePicker
+          sites={settings.sites}
+          own={settings.own}
+          chosen={site}
+          onPick={(s) => (setSite(s), setStep('date'))}
+          onAdd={settings.lab.volunteerSites === false ? undefined : () => setStep('newSite')}
+        />
+      </Screen>
+    );
+  if (step === 'newSite')
+    return (
+      <Screen onBack={() => setStep('site')} question="Add a new site" folder={folder} bar={bar}>
+        <NewSiteForm
+          code={session.code}
+          taken={[...settings.sites, ...settings.own]}
+          onAdd={(s) => {
+            setSettings({ ...settings, own: [...settings.own, s] });
+            setSite(s);
+            setStep('date');
+          }}
+        />
       </Screen>
     );
   if (step === 'date')
@@ -153,12 +177,14 @@ function Screen({ question, back, onBack, folder, bar, children }: { question: s
   );
 }
 
-function SitePicker({ sites, chosen, onPick }: { sites: Site[]; chosen?: Site; onPick: (s: Site) => void }) {
+function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own: Site[]; chosen?: Site; onPick: (s: Site) => void; onAdd?: () => void }) {
   const [query, setQuery] = useState('');
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = sites
+  const mine = new Set(own.map((s) => s.locationID));
+  const rank = (s: Site) => (s.locationID === chosen?.locationID ? 0 : mine.has(s.locationID) ? 2 : 1);
+  const shown = [...sites, ...own]
     .filter((s) => words.every((w) => `${s.locationName} ${s.locationID}`.toLowerCase().includes(w)))
-    .sort((a, b) => Number(b.locationID === chosen?.locationID) - Number(a.locationID === chosen?.locationID) || a.locationName.localeCompare(b.locationName));
+    .sort((a, b) => rank(a) - rank(b) || a.locationName.localeCompare(b.locationName));
   return (
     <div className="flex flex-col gap-4">
       <input
@@ -172,7 +198,7 @@ function SitePicker({ sites, chosen, onPick }: { sites: Site[]; chosen?: Site; o
         className="w-full h-12 px-4 border-2 border-ink bg-panel text-lead text-ink placeholder:text-inkMute focus:outline focus:outline-[3px] focus:outline-offset-2 focus:outline-accent"
       />
       <ul aria-label="Sites" className="h-[min(52dvh,440px)] overflow-y-auto border border-rule bg-panel">
-        {!shown.length && <li className="px-4 py-4 text-body text-inkSoft">No site has that name. Try a shorter word.</li>}
+        {!shown.length && <li className="px-4 py-4 text-body text-inkSoft">No site has that name. Try a shorter word{onAdd ? ', or add a new site' : ''}.</li>}
         {shown.map((s) => (
           <li key={s.locationID} className="border-b border-ruleSoft last:border-b-0">
             <button
@@ -183,7 +209,11 @@ function SitePicker({ sites, chosen, onPick }: { sites: Site[]; chosen?: Site; o
             >
               <span className="flex-1 min-w-0">
                 {s.locationName}
-                {rangeOf(s.deploymentGroups) && <span className="block text-detail text-inkSoft">{rangeOf(s.deploymentGroups)}</span>}
+                {mine.has(s.locationID) ? (
+                  <span className="block text-detail text-inkSoft">Your site</span>
+                ) : (
+                  rangeOf(s.deploymentGroups) && <span className="block text-detail text-inkSoft">{rangeOf(s.deploymentGroups)}</span>
+                )}
               </span>
               <span className="shrink-0 font-mono text-detail text-inkSoft">{s.locationID}</span>
               <span aria-hidden className="text-inkMute text-heading">
@@ -193,7 +223,69 @@ function SitePicker({ sites, chosen, onPick }: { sites: Site[]; chosen?: Site; o
           </li>
         ))}
       </ul>
+      {onAdd && (
+        <div>
+          <button onClick={onAdd} className={bigSecondary}>
+            Add a new site
+          </button>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** A site of the volunteer's own, kept only in their uploads' deployments.csv rows. */
+function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAdd: (s: Site) => void }) {
+  const [form, setForm] = useState<SiteForm>({ name: '', latitude: '', longitude: '' });
+  const [tried, setTried] = useState(false);
+  const { site, problems } = readSiteForm(form, code, taken);
+  const field = (key: keyof SiteForm, label: string, autoFocus = false) => (
+    <div className="flex flex-col gap-2">
+      <label className="flex flex-col gap-2 text-body text-inkSoft">
+        {label}
+        <input
+          value={form[key]}
+          onChange={(e) => setForm({ ...form, [key]: e.target.value, ...(key !== 'name' && splitPosition(e.target.value)) })}
+          autoFocus={autoFocus}
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={tried && !!problems[key]}
+          aria-describedby={`${key}-problem`}
+          className={`w-full h-12 px-4 border-2 border-ink bg-panel text-lead text-ink ${key === 'name' ? '' : 'font-mono'} ${focusRing}`}
+        />
+      </label>
+      <span id={`${key}-problem`} className="text-body text-warn">
+        {tried && problems[key]}
+      </span>
+    </div>
+  );
+  return (
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        setTried(true);
+        if (site) onAdd(site);
+      }}
+      className="flex flex-col gap-5 max-w-[560px]"
+    >
+      {field('name', 'Site name', true)}
+      <p className="-mt-2 text-detail text-inkSoft">
+        Site ID: <span className="font-mono text-detail text-ink">{newSiteId(code, form.name) || '–'}</span>
+      </p>
+      <div className="grid grid-cols-2 gap-4">
+        {field('latitude', 'Latitude')}
+        {field('longitude', 'Longitude')}
+      </div>
+      <p className="-mt-2 text-small text-inkSoft">
+        In decimal degrees, as a phone map shows them, for example <span className="font-mono text-small text-ink">31.84213, -110.61942</span>.
+      </p>
+      <div>
+        <button type="submit" className={`${bigPrimary} px-8`}>
+          Add this site
+        </button>
+      </div>
+    </form>
   );
 }
 

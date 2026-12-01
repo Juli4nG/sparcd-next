@@ -21,6 +21,7 @@ let withVideos: Folder;
 let bigVideo: Folder;
 let cholla: Folder;
 let juniper: Folder;
+let creek: Folder;
 let cardHref: string;
 let videoCardHref: string;
 
@@ -33,11 +34,13 @@ test.beforeAll(async ({ browser }) => {
   // Older than the rest, so the queue takes them first.
   cholla = await makeFolder(page, 'cholla-flat', 2, 40);
   juniper = await makeFolder(page, 'juniper-draw', 2, 35);
+  // Named for the site the volunteer adds, so the second upload finds it from the folder name.
+  creek = await makeFolder(page, `${person().code}-creek-bend`, 2, 15);
 });
 
 test.afterAll(async () => {
   await page?.close();
-  for (const f of [folder, withVideos, bigVideo, cholla, juniper]) if (f) rmSync(dirname(f.dir), { recursive: true, force: true });
+  for (const f of [folder, withVideos, bigVideo, cholla, juniper, creek]) if (f) rmSync(dirname(f.dir), { recursive: true, force: true });
 });
 
 const signIn = async () => {
@@ -584,6 +587,48 @@ test('a 100 MB video uploads while the page keeps answering', async () => {
   await page.context().route(SPECIES_PICTURES, (route) => route.abort());
   // Uploading the video as bytes held the main thread for about 5 s here, and minutes at 200 MB.
   expect(await page.evaluate(() => (window as unknown as { longest: number }).longest)).toBeLessThan(1000);
+});
+
+test('adds a site of its own with typed coordinates, uploads there, and the picker offers it next time', async () => {
+  const { code, password } = person();
+  const id = `${code}-creek-bend`;
+  await chooseFolder(creek, '2 photos found');
+  await expect(page.getByRole('heading', { name: 'Where was the camera?' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Sites' }).getByRole('button', { name: /Creek Bend/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add a new site' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Add a new site' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Site name' }).fill('Creek Bend');
+  await expect(page.getByText(`Site ID: ${id}`)).toBeVisible();
+  const latitude = page.getByRole('textbox', { name: 'Latitude' });
+  await latitude.fill('91');
+  await page.getByRole('textbox', { name: 'Longitude' }).fill('-110.61942');
+  await page.getByRole('button', { name: 'Add this site' }).click();
+  await expect(latitude).toHaveAccessibleDescription('A number from -90 to 90, like 31.84213.');
+  await latitude.fill('31.84213');
+  await page.getByRole('button', { name: 'Add this site' }).click();
+
+  await expect(page.getByRole('heading', { name: 'When were these photos collected?' })).toBeVisible();
+  await page.getByRole('button', { name: /^From the folder name/ }).click();
+  await page.getByRole('button', { name: 'Finish' }).click();
+  await expect(page.getByTestId('saved')).toHaveText('All 2 photos are uploaded', { timeout: 30_000 });
+  await expect(page.getByText(`Creek Bend – ${id}`)).toBeVisible();
+
+  const aws = new AwsClient({ accessKeyId: code, secretAccessKey: password, service: 's3', region: 'us-east-1' });
+  const res = await aws.fetch(`http://localhost:8080/sparcd-next-${code}/deployments.csv`, { headers: { 'x-amz-content-sha256': EMPTY_SHA } });
+  expect(res.status).toBe(200);
+  const rows = (await res.text()).split('\n').filter((r) => r.startsWith(`${id}_`));
+  expect(rows).toHaveLength(1);
+  // The position exactly as typed, and no uncertainty: it isn't rounded.
+  expect(rows[0]).toMatch(new RegExp(`^${id}_\\d{4}-\\d{2}-\\d{2},${id},Creek Bend,31\\.84213,-110\\.61942,,`));
+
+  // Next time the folder name finds it, marked as the volunteer's own.
+  await chooseFolder(creek, '2 photos found');
+  const mine = page.getByRole('list', { name: 'Sites' }).getByRole('button', { name: /Creek Bend/ });
+  await expect(mine).toContainText('Your site');
+  await expect(mine).toContainText(id);
+  await answerQuestions(creek, 'Creek Bend');
+  await expect(page.getByText('2 photos were already uploaded before.')).toBeVisible({ timeout: 30_000 });
 });
 
 test('signs out, in every open tab', async () => {

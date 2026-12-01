@@ -163,6 +163,8 @@ customer keys (SSE-C, AES-256), which Jetstream2's Ceph RGW supports over TLS.
     `{ schemaVersion: 1, code, name, status: "active"|"paused", wrappedSecret, createdAt, updatedAt }`.
   - `wrappedSecret` is AES-256-GCM under `ACCESS_MASTER_KEY`.
   - Only the gate reads or writes `access/`.
+- **Sites:** `access/sites.csv` is the lab's site list exactly as given. The
+  CLI writes it and publishes `sites.csv` from it (FORMAT.md).
 - **Bucket:** a person's bucket is `sparcd-next-<code>`, created by the CLI with
   the project key.
 
@@ -175,9 +177,19 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 | `password <code>` | sets a new password and prints it once |
 | `pause <code>` / `resume <code>` | stops or restores access. The bucket is untouched |
 | `list` | code, name, status |
-| `settings put <file>…` | uploads `lab.json`, `sites.csv` or `species.json` to the settings bucket root |
+| `settings put <file>…` | uploads `lab.json`, `sites.csv` or `species.json` to the settings bucket |
 | `encrypt-stored` | encrypts objects stored before `DATA_KEY` was set; safe to repeat |
 
+- `settings put` checks every file before writing any. JSON must parse,
+  `lab.json`'s `sitePositionDecimals` is a whole number from 0 to 5 and its
+  `volunteerSites` is `true` or `false`, and every site position is a number
+  in range.
+- It stores `sites.csv` exactly as given at `access/sites.csv`, then
+  publishes `sites.csv`: the same bytes, or rounded when `lab.json` (the one
+  in the same command, else the stored one) has `sitePositionDecimals`.
+- Putting `lab.json` re-publishes `sites.csv` from `access/sites.csv` under
+  the new setting, so the two never disagree. A lab whose `sites.csv` predates
+  `access/sites.csv` has it exact, so that copy is taken as the exact list.
 - The CLI refuses any bucket name outside `sparcd-next-`, using the same
   namespace guard.
 - It never deletes a bucket or an object.

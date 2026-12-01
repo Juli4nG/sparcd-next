@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AwsClient } from 'aws4fetch';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
@@ -752,4 +755,81 @@ describe('passwords', () => {
 test('If-Match loses its quotes on the way to RGW, and * survives', () => {
   assert.equal(normalizeIfMatch('"abc"'), 'abc');
   assert.equal(normalizeIfMatch('*'), '*');
+});
+
+describe('settings put', () => {
+  const EXACT = 'locationID,locationName,latitude,longitude,deploymentGroups\r\n'
+    + 'juniper-draw,"Juniper Draw, upper",31.84213,-110.61942,area:East Range\r\n'
+    + 'cholla-flat,Cholla Flat,31.75,-110.6,\r\n';
+
+  /** The CLI against an in-memory settings bucket; `files` are written to a folder and put in that order. */
+  async function setup(t, stored = {}) {
+    const store = new Map(Object.entries(stored));
+    const puts = [];
+    t.mock.method(globalThis, 'fetch', async (req) => {
+      const key = decodeURIComponent(new URL(req.url).pathname).replace('/sparcd-next-settings/', '');
+      if (req.method === 'PUT') {
+        const body = Buffer.from(await req.arrayBuffer()).toString('utf8');
+        store.set(key, body);
+        puts.push(key);
+        return new Response('', { headers: { etag: '"e"' } });
+      }
+      return store.has(key) ? new Response(store.get(key), { headers: { etag: '"e"' } }) : new Response('', { status: 404 });
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'gate-settings-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const admin = openAdmin({ UPSTREAM: 'https://objects.example.org', S3_ACCESS_KEY_ID: 'k', S3_SECRET_ACCESS_KEY: 's', DATA_KEY: 'none' });
+    const put = (files) => admin.putSettings(Object.entries(files).map(([name, text]) => {
+      writeFileSync(join(dir, name), text);
+      return join(dir, name);
+    }));
+    return { store, puts, put };
+  }
+
+  test('without sitePositionDecimals people read the sites as given', async (t) => {
+    const { store, put } = await setup(t);
+    await put({ 'lab.json': '{"title":"t"}', 'sites.csv': EXACT });
+    assert.equal(store.get('sites.csv'), EXACT);
+    assert.equal(store.get('access/sites.csv'), EXACT);
+  });
+
+  test('with sitePositionDecimals the exact list stays in access/ and people read it rounded', async (t) => {
+    const { store, put } = await setup(t, { 'lab.json': '{"title":"t","sitePositionDecimals":2}' });
+    await put({ 'sites.csv': EXACT });
+    assert.equal(store.get('access/sites.csv'), EXACT);
+    assert.equal(store.get('sites.csv'), 'locationID,locationName,latitude,longitude,coordinateUncertainty,deploymentGroups\n'
+      + 'juniper-draw,"Juniper Draw, upper",31.84,-110.62,800,area:East Range\n'
+      + 'cholla-flat,Cholla Flat,31.75,-110.60,800,\n');
+
+    await put({ 'lab.json': '{"title":"t","sitePositionDecimals":1}', 'sites.csv': EXACT });
+    assert.match(store.get('sites.csv'), /^juniper-draw,"Juniper Draw, upper",31\.8,-110\.6,8000,/m);
+  });
+
+  test('a new lab.json re-publishes the sites from access/', async (t) => {
+    const { store, put } = await setup(t, { 'access/sites.csv': EXACT, 'sites.csv': 'stale' });
+    await put({ 'lab.json': '{"title":"t","sitePositionDecimals":0}' });
+    assert.match(store.get('sites.csv'), /^juniper-draw,"Juniper Draw, upper",32,-111,80000,/m);
+    await put({ 'lab.json': '{"title":"t"}' });
+    assert.equal(store.get('sites.csv'), EXACT);
+    assert.equal(store.get('lab.json'), '{"title":"t"}');
+  });
+
+  test('a lab whose sites predate access/sites.csv keeps them exact there when it starts rounding', async (t) => {
+    const { store, put } = await setup(t, { 'sites.csv': EXACT });
+    await put({ 'lab.json': '{"title":"t","sitePositionDecimals":3}' });
+    assert.equal(store.get('access/sites.csv'), EXACT);
+    assert.match(store.get('sites.csv'), /^juniper-draw,"Juniper Draw, upper",31\.842,-110\.619,80,/m);
+  });
+
+  test('bad positions or settings are refused before anything is written', async (t) => {
+    const { puts, put } = await setup(t, { 'lab.json': '{"title":"t","sitePositionDecimals":1}' });
+    const bad = (from, to) => EXACT.replace(from, to);
+    await assert.rejects(put({ 'species.json': '[]', 'sites.csv': bad('31.75', '95') }), /line 3: latitude "95"/);
+    await assert.rejects(put({ 'sites.csv': bad('-110.61942', 'west') }), /line 2: longitude "west"/);
+    await assert.rejects(put({ 'sites.csv': bad('31.75', '') }), /latitude ""/);
+    await assert.rejects(put({ 'lab.json': '{"sitePositionDecimals":6}', 'sites.csv': EXACT }), /sitePositionDecimals/);
+    await assert.rejects(put({ 'lab.json': '{"sitePositionDecimals":1.5}' }), /sitePositionDecimals/);
+    await assert.rejects(put({ 'lab.json': '{"volunteerSites":"no"}' }), /volunteerSites/);
+    assert.deepEqual(puts, []);
+  });
 });
