@@ -3,7 +3,8 @@ import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { sharedLine } from './cardLine';
 import { cardSummaries, loadSettings, readRows, type CardSummary } from './data/card';
-import { readHelpers, type Helper } from './data/helpers';
+import { helperNote, readHelpers, type Helper } from './data/helpers';
+import { tagState, tagsFromRows } from './data/tags';
 import { linkEnded, sharedSummaries, type SharedSummary } from './data/share';
 import { hashOf, matches, queueOf, rangeOfCard, siteOf, type Filters } from './queue';
 import { itemCount, kindsOf } from './tag/view';
@@ -29,7 +30,7 @@ const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_6rem_9.5rem_5.5rem] sm:gap-x
 export function Home({ session, filters, onFilters }: { session: Session; filters: Filters; onFilters: (f: Filters) => void }) {
   const [cards, setCards] = useState<CardSummary[] | null>(null);
   const [shared, setShared] = useState<SharedSummary[]>([]);
-  const [helpers, setHelpers] = useState(new Map<string, Helper[]>());
+  const [helpers, setHelpers] = useState(new Map<string, string>());
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<Tab>('left');
 
@@ -39,9 +40,12 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
         // An upload still being written has its deployment before any of its photos.
         setCards(cardSummaries(rows).filter((c) => c.photos > 0));
         setShared(sharedSummaries(rows));
+        const tags = tagsFromRows(rows.observations);
+        const untagged = (id: string) => tagState(tags.get(id)) === 'untagged';
+        const notes = (found: Map<string, Helper[]>) => new Map([...found].map(([id, list]) => [id, list.map((h) => helperNote(h, untagged)).join(' · ')]));
         loadSettings(session)
           .then(({ species }) => readHelpers(session.bucket, rows.media, species))
-          .then(setHelpers, () => {});
+          .then((found) => setHelpers(notes(found)), () => {});
       },
       () => setFailed(true),
     );
@@ -181,7 +185,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   );
 }
 
-function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: Helper[]; href: string }) {
+function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: string; href: string }) {
   const d = c.deployment;
   const done = c.untagged === 0;
   const range = rangeOfCard(c);
@@ -200,7 +204,7 @@ function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: Helper[]
         </span>
         {helpers && (
           <span data-testid="helpers" className="max-sm:col-span-2 max-sm:row-start-3 block truncate text-small font-[600] text-ink">
-            {helpers.map((h) => `${h.code} tagged ${h.tags.size.toLocaleString()}`).join(' · ')}
+            {helpers}
           </span>
         )}
       </span>

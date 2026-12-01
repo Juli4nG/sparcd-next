@@ -132,7 +132,7 @@ test("Ana sees Ben's tags on Home, and the photos still count as untagged", asyn
   // Ben's last tags file goes up just after his last save; Home reads it on load.
   await expect(async () => {
     await ana.reload();
-    await expect(row.getByTestId('helpers')).toHaveText(`${helper()} tagged 2`, { timeout: 2000 });
+    await expect(row.getByTestId('helpers')).toHaveText(`${helper()} tagged 2, all waiting for you`, { timeout: 2000 });
   }).toPass();
   await expect(row).toContainText('3 left');
 });

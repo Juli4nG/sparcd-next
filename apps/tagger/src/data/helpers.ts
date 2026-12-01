@@ -10,6 +10,19 @@ const usable = (o: Observation, animals: Set<string>) =>
   TYPES.has(o.observationType) &&
   (o.observationType === 'blank' || /^[1-9]\d{0,2}$/.test(o.count ?? '')) &&
   !(o.observationType === 'animal' && !animals.has(o.scientificName ?? ''));
+/**
+ * What one helper did on an upload, for Home: the owner's own tags win, so only
+ * photos the owner hasn't tagged are waiting, and the line says why the numbers differ.
+ */
+export function helperNote({ code, tags }: Helper, untagged: (mediaID: string) => boolean): string {
+  const n = tags.size;
+  const waiting = [...tags.keys()].filter(untagged).length;
+  const done = `${code} tagged ${n.toLocaleString()}`;
+  if (waiting === n) return `${done}, all waiting for you`;
+  if (!waiting) return `${done}, all of them you'd tagged already`;
+  return `${done}: ${waiting.toLocaleString()} waiting for you, ${(n - waiting).toLocaleString()} you'd tagged already`;
+}
+
 const MAX_TAGS = 10;
 const MAX_ROWS_PER_PHOTO = 20;
 const DOWNLOADS = 4;

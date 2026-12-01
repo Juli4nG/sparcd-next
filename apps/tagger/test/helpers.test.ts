@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { serializeTable, signIn, tagRows, type Media, type Observation, type Session, type Species, type Tag } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
-import { readHelpers } from '../src/data/helpers';
+import { helperNote, readHelpers } from '../src/data/helpers';
+import { NOTHING } from '../src/data/tags';
 
 const s3 = fakeS3();
 let ana: Session;
@@ -154,4 +155,11 @@ it("skips a helper's animal that isn't on the lab's list, and keeps Human and Un
       ],
     ]),
   );
+});
+
+it("helperNote says how many of a helper's photos the owner hasn't tagged yet, and why the counts differ", () => {
+  const ben = { code: 'ben', tags: new Map([a, b, c].map((m) => [m.mediaID, [NOTHING]])) };
+  expect(helperNote(ben, () => true)).toBe('ben tagged 3, all waiting for you');
+  expect(helperNote(ben, (id) => id !== a.mediaID)).toBe("ben tagged 3: 2 waiting for you, 1 you'd tagged already");
+  expect(helperNote(ben, () => false)).toBe("ben tagged 3, all of them you'd tagged already");
 });
