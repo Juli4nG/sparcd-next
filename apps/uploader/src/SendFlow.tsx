@@ -63,7 +63,7 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
   if (settings === 'failed') return <Message warn>We couldn't load the list of sites. Check your internet connection, then reload the page.</Message>;
 
   const folder = folderOf(card);
-  const bar = <UploadBar upload={upload} card={card} />;
+  const bar = <UploadBar upload={upload} card={card} onSignIn={onSignIn} />;
 
   if (step === 'card')
     return (
@@ -620,9 +620,20 @@ function Bar({ pct, thick }: { pct: number; thick?: boolean }) {
 }
 
 /** The upload keeps going above the questions. */
-function UploadBar({ upload, card }: { upload: Upload; card: CardFile[] }) {
+function UploadBar({ upload, card, onSignIn }: { upload: Upload; card: CardFile[]; onSignIn: () => void }) {
   const c = counts(upload, card);
   const { speed, left } = usePace(upload.progress, card, !upload.online || !!upload.error);
+  if (upload.error?.signIn)
+    return (
+      <div className="mb-6 flex flex-col items-start gap-4 px-4 py-4 border border-ruleSoft bg-panel" data-testid="upload-bar">
+        <p role="alert" className="text-body text-warn">
+          {upload.error.message}
+        </p>
+        <button onClick={onSignIn} className={bigPrimary}>
+          Sign in again
+        </button>
+      </div>
+    );
   return (
     <div className="min-h-16 mb-6 flex flex-col justify-center gap-2 px-4 py-3 border border-ruleSoft bg-panel" data-testid="upload-bar">
       <Bar pct={c.pct} />
