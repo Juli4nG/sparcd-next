@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   Bucket,
+  S3Error,
   createShare,
   parseTable,
   readPackage,
@@ -17,7 +18,7 @@ import {
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import { saveTags } from '../src/data/card';
 import { readHelpers } from '../src/data/helpers';
-import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, sharedSummaries } from '../src/data/share';
+import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, shareEnded, sharedSummaries } from '../src/data/share';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
 
 const lab: Lab = { title: 'Example Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
@@ -180,6 +181,44 @@ describe('tags back to the owner', () => {
     await saveTags(dan, { personName: 'Dan', lab }, card, [a.mediaID], () => [NOTHING], at);
     await vi.waitFor(() => expect(refused).toHaveBeenCalled());
     expect((await readPackage(dan.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
+  });
+});
+
+describe('a share that ends', () => {
+  /** A new helper's card, with the drop box answering `refusal` to every tags file. */
+  async function refusedWith(code: string, refusal: Error) {
+    const person = helper(code);
+    const card = await loadShareCard(person, await createShare(ana.bucket, id, about), endpoint);
+    const put = Bucket.prototype.putText;
+    const drops = vi.fn();
+    vi.spyOn(Bucket.prototype, 'putText').mockImplementation(function (this: Bucket, key: string, text: string) {
+      if (!key.includes('/tags/')) return put.call(this, key, text);
+      drops();
+      return Promise.reject(refusal);
+    });
+    await saveTags(person, { personName: person.name, lab }, card, [a.mediaID], () => [NOTHING], at);
+    await vi.waitFor(() => expect(drops).toHaveBeenCalled());
+    return { person, card, drops };
+  }
+
+  it("counts as ended once the drop box refuses the helper's tags, and the helper's own save stays", async () => {
+    const { person, card, drops } = await refusedWith('eve', new S3Error(403, 'S3 403: no live share with that id'));
+    await vi.waitFor(() => expect(shareEnded(card.share)).toBe(true));
+    expect((await readPackage(person.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
+    // Nothing more goes to a drop box that refused.
+    await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
+    expect(drops).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays live through a failed connection', async () => {
+    const { card } = await refusedWith('fay', new TypeError('Failed to fetch'));
+    expect(shareEnded(card.share)).toBe(false);
+  });
+
+  it('ends when its time is up', () => {
+    const share = { id: 'z'.repeat(26), ends: Date.parse('2026-11-26T09:00:00Z') };
+    expect(shareEnded(share, share.ends - 1)).toBe(false);
+    expect(shareEnded(share, share.ends)).toBe(true);
   });
 });
 

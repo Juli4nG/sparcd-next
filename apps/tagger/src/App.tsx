@@ -3,7 +3,7 @@ import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-u
 import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
 import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
-import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink } from './data/share';
+import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, shortLine } from './cardLine';
 import { Home } from './Home';
@@ -200,8 +200,18 @@ function CardScreen({ session, about, species, card, back, queue, helpers }: {
       queue={queue}
       helpers={helpers}
       actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
-      note={card.share && `Shared by ${card.share.by}. The link works until ${endDate.format(card.share.ends)}.`}
+      note={card.share && <ShareNote share={card.share} />}
     />
+  );
+}
+
+/** Who shared the upload, and whether the helper's tags still reach them. */
+function ShareNote({ share }: { share: NonNullable<Card['share']> }) {
+  if (!useShareEnded(share)) return <>Shared by {share.by}. The link works until {endDate.format(share.ends)}.</>;
+  return (
+    <span className="text-warn">
+      Shared by {share.by}. This share has ended: your tags are still saved for you, but they no longer reach {share.by}.
+    </span>
   );
 }
 

@@ -1,4 +1,6 @@
+import { useSyncExternalStore } from 'react';
 import {
+  S3Error,
   instant,
   isMediaId,
   isPersonCode,
@@ -189,14 +191,44 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
 export const dropKey = (shareId: string, code: string): string => `shared/${shareId}/tags/${code}.csv`;
 
 let outbox: Promise<void> = Promise.resolve();
+/** Shares whose drop box refused a helper's tags: the gate takes them only while the share is live. */
+const refused = new Set<string>();
+const listeners = new Set<() => void>();
 
 /**
  * Sends the helper's rows for a share's photos to the owner, one file at a
- * time in save order. A failure is dropped: every save sends the whole file again.
+ * time in save order. Any other failure is dropped: every save sends the whole file again.
  */
 export function sendTags(bucket: Bucket, code: string, share: { bucket: string; id: string }, rows: Observation[]): Promise<void> {
-  outbox = outbox.then(() => bucket.other(share.bucket).putText(dropKey(share.id, code), serializeTable('observations', rows))).catch(() => {});
+  outbox = outbox.then(async () => {
+    if (refused.has(share.id)) return;
+    try {
+      await bucket.other(share.bucket).putText(dropKey(share.id, code), serializeTable('observations', rows));
+    } catch (err) {
+      if (!(err instanceof S3Error && err.status === 403)) return;
+      refused.add(share.id);
+      listeners.forEach((l) => l());
+    }
+  });
   return outbox;
+}
+
+/** True once the share's time is up, or its drop box refused the helper's tags because the owner ended it. */
+export const shareEnded = (share: { id: string; ends: number }, now = Date.now()): boolean => refused.has(share.id) || !(share.ends > now);
+
+export function useShareEnded(share: { id: string; ends: number }): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      listeners.add(changed);
+      // setTimeout takes at most about 24 days; a share lasts 7.
+      const timer = setTimeout(changed, Math.min(share.ends - Date.now(), 2 ** 31 - 1));
+      return () => {
+        listeners.delete(changed);
+        clearTimeout(timer);
+      };
+    },
+    () => shareEnded(share),
+  );
 }
 
 const LINKS_KEY = 'sparcd-next.tagger.shareLinks';
