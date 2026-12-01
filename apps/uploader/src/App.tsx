@@ -7,15 +7,15 @@ import { SendFlow } from './SendFlow';
 export function App() {
   const [sending, setSending] = useState(false);
   const [hash, setHash] = useState(location.hash);
-  /** Where Back or a link asked to go while photos were uploading. */
-  const [leaving, setLeaving] = useState<string>();
+  /** Back or a link asked to leave while photos were uploading. */
+  const [leaving, setLeaving] = useState(false);
   const guard = useRef({ sending, allow: false });
   guard.current.sending = sending;
   useEffect(() => {
     const onHash = () => {
       // Back, a phone's back gesture or a link would end the upload screen and stop the upload, so ask first.
       if (guard.current.sending && !guard.current.allow && location.hash !== '#send') {
-        setLeaving(location.hash);
+        setLeaving(true);
         history.pushState(null, '', '#send');
         return;
       }
@@ -28,18 +28,19 @@ export function App() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [hash]);
-  const stay = () => setLeaving(undefined);
+  const stay = () => setLeaving(false);
+  // The place they asked for is the entry just behind the '#send' put back on top.
   const leave = () => {
     guard.current.allow = true;
-    location.hash = leaving ?? '';
-    setLeaving(undefined);
+    history.back();
+    setLeaving(false);
   };
   return (
     <Shell toolName="Uploader" busy={sending}>
       {(session, signOut) => (
         <>
           {hash === '#send' ? <SendFlow session={session} onSending={setSending} onSignIn={signOut} /> : <Home session={session} />}
-          {leaving !== undefined && (
+          {leaving && (
             <Dialog label="Stop uploading?" onClose={stay}>
               <DialogHeader title="Stop uploading?" onClose={stay} />
               <div className="flex flex-col gap-5 px-5 py-5">
