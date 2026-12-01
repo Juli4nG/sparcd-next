@@ -163,13 +163,13 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
 
 /**
  * A step changes the screen under the keyboard, so focus moves to the new
- * heading, unless the step already put it in a field.
+ * heading, unless the step already put it in a field. Back stays on screen
+ * between steps, so focus left on it moves too.
  */
 function useFocusHeading(key: string) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    const at = document.activeElement;
-    if (!at || at === document.body) heading.current?.focus();
+    if (!document.activeElement?.matches('input, textarea, select')) heading.current?.focus();
   }, [key]);
   return heading;
 }
