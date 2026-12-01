@@ -3,7 +3,7 @@ import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-u
 import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
 import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
-import { BROKEN_LINK, LinkGone, loadShareCard, rememberLink } from './data/share';
+import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, shortLine } from './cardLine';
 import { Home } from './Home';
@@ -151,27 +151,25 @@ function CardPage({ session, cardId, back, queue }: { session: Session; cardId: 
 
 /** An upload someone shared, opened from its link. Tags save to the person's own package and go back to the owner. */
 function SharePage({ session, url, back }: { session: Session; url: string; back: string }) {
-  const [state, setState] = useState<{ card: Card; about: About; species: Species[] } | 'gone' | 'own' | 'failed' | null>(null);
+  const [state, setState] = useState<{ card: Card; about: About; species: Species[] } | { refused: string } | 'failed' | null>(null);
   useEffect(() => {
     loadConfig()
       .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint)]))
       .then(
         ([settings, card]) => {
-          // Tagged here, the owner's own photos would move into the share's upload in their package.
-          if (card.share.bucket === session.bucket.name) return setState('own');
-          rememberLink(card.share.id, url);
+          rememberLink(card.share.id, url, card.share.by);
           setState({ ...settings, card });
         },
-        (err) => setState(err instanceof LinkGone ? 'gone' : 'failed'),
+        (err) => setState(err instanceof LinkGone ? { refused: BROKEN_LINK } : err instanceof NothingToTag ? { refused: err.message } : 'failed'),
       );
   }, [session, url]);
 
   if (!state) return <Message>Loading the photos…</Message>;
   if (state === 'failed') return <Message warn>We couldn't open these photos. Check your internet connection, then reload the page.</Message>;
-  if (state === 'gone' || state === 'own')
+  if ('refused' in state)
     return (
       <Message warn>
-        {state === 'gone' ? BROKEN_LINK : 'This link is to your own photos.'}{' '}
+        {state.refused}{' '}
         <a className="text-accent underline" href={back}>
           Go to your uploads
         </a>

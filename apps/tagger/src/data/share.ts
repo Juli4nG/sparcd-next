@@ -8,6 +8,7 @@ import {
   serializeTable,
   type Bucket,
   type Deployment,
+  type Media,
   type Observation,
   type PackageRows,
   type Session,
@@ -17,7 +18,13 @@ import { tagState, tagsFromRows } from './tags';
 
 export class LinkGone extends Error {}
 
+/** A share that opens but leaves this person nothing to tag; the message says why. */
+export class NothingToTag extends Error {}
+
 export const BROKEN_LINK = "This link doesn't work any more. Ask the person who shared it for a new one.";
+
+// What Camtrap DP 1.0 allows in fileMediatype.
+const MEDIATYPE = /^(image|video|audio)\/[\w.+-]+$/;
 
 /** The fragment keeps the signed URL out of server logs. */
 export const shareLink = (datapackageUrl: string): string => `${location.origin}/tag/#share=${encodeURIComponent(datapackageUrl)}`;
@@ -83,6 +90,8 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
   const match = /^\/(sparcd-next-([a-z0-9]+))\/shared\/([a-z2-7]{26})\/datapackage\.json$/.exec(pathOf(url));
   if (!match || !isPersonCode(match[2])) throw new LinkGone();
   const [, bucket, owner, id] = match;
+  // Tagged here, the owner's own photos would move into the share's upload in their package.
+  if (bucket === session.bucket.name) throw new NothingToTag('This link is to your own photos.');
   const folder = `/${bucket}/shared/${id}/`;
   const packagePath = (value: unknown) => {
     const path = pathOf(value);
@@ -105,32 +114,49 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
     }
   };
   const [deployments, media, thumbsData] = await Promise.all([table('deployments'), table('media'), getJson(dp.sparcdThumbs)]);
+  // The ID comes from the link's own folder, so a share can't name one of the person's own uploads.
+  const deploymentID = `${id}-1`;
+  const [deployment] = deployments;
   if (
-    !deployments.length ||
-    deployments.some((d) => !d.deploymentID || !isShared(d) || !Number.isFinite(instant(`${d.deploymentStart.slice(0, 10)}T00:00:00Z`)))
+    deployments.length !== 1 ||
+    deployment.deploymentID !== deploymentID ||
+    !isShared(deployment) ||
+    shareIdOf(deployment) !== id ||
+    !Number.isFinite(instant(`${deployment.deploymentStart.slice(0, 10)}T00:00:00Z`))
   )
     throw new LinkGone();
   if (!thumbsData || typeof thumbsData !== 'object' || Array.isArray(thumbsData)) throw new LinkGone();
   const thumbs = new Map(Object.entries(thumbsData) as [string, string][]);
   for (const value of thumbs.values()) if (!imagePath.test(pathOf(value))) throw new LinkGone();
-  const deploymentIDs = new Set(deployments.map((d) => d.deploymentID));
-  for (const m of media) {
-    if (
-      !deploymentIDs.has(m.deploymentID) ||
-      !isMediaId(m.mediaID) ||
-      !Number.isFinite(instant(m.timestamp)) ||
-      !imagePath.test(pathOf(m.filePath)) ||
-      !thumbs.has(m.mediaID)
-    )
-      throw new LinkGone();
+  // Copied into the person's package as they tag, so each row is rebuilt from the fields it needs.
+  const shared = media
+    .filter((m) => m.deploymentID === deploymentID && isMediaId(m.mediaID) && m.filePublic === 'true' && MEDIATYPE.test(m.fileMediatype))
+    .map(
+      (m): Media => ({
+        mediaID: m.mediaID,
+        deploymentID,
+        timestamp: m.timestamp,
+        filePath: m.filePath,
+        filePublic: 'true',
+        fileMediatype: m.fileMediatype,
+        ...(m.fileName && { fileName: m.fileName }),
+      }),
+    );
+  for (const m of shared) {
+    if (!Number.isFinite(instant(m.timestamp)) || !imagePath.test(pathOf(m.filePath)) || !thumbs.has(m.mediaID)) throw new LinkGone();
   }
 
-  const mine = await readTable(session.bucket, 'observations');
-  const views = new Map(media.map((m) => [m.mediaID, m.filePath]));
+  const [mine, own] = await Promise.all([readTable(session.bucket, 'observations'), readTable(session.bucket, 'media')]);
+  // A photo the person already has in another upload stays as it is there:
+  // tagged here, its rows and filePublic would change.
+  const taken = new Set(own.filter((m) => m.deploymentID !== deploymentID).map((m) => m.mediaID));
+  const photos = shared.filter((m) => !taken.has(m.mediaID));
+  if (shared.length && !photos.length) throw new NothingToTag('These photos are already in your uploads.');
+  const views = new Map(photos.map((m) => [m.mediaID, m.filePath]));
   const title = dp.contributors?.[0]?.title;
   return {
-    deployment: deployments[0],
-    photos: media.sort(byTime),
+    deployment,
+    photos: photos.sort(byTime),
     tags: tagsFromRows(mine.filter((o) => views.has(o.mediaID))),
     own: false,
     // A share has no originals: its view.jpg stands in for zoom.
@@ -158,8 +184,8 @@ const LINKS_KEY = 'sparcd-next.tagger.shareLinks';
 
 export const shareIdOf = (d: Deployment) => /share:([a-z2-7]+)/.exec(d.deploymentGroups ?? '')?.[1] ?? '';
 
-/** Share links opened in this browser, by share id, so a shared upload can be reopened from Home. */
-function savedLinks(): Record<string, string> {
+/** Share links opened in this browser and who shared each, by share id, so a shared upload can be reopened from Home. */
+function savedLinks(): Record<string, { url: string; by: string }> {
   try {
     return JSON.parse(localStorage.getItem(LINKS_KEY) ?? '{}');
   } catch {
@@ -167,15 +193,15 @@ function savedLinks(): Record<string, string> {
   }
 }
 
-export function rememberLink(shareId: string, url: string): void {
+export function rememberLink(shareId: string, url: string, by: string): void {
   try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...savedLinks(), [shareId]: url }));
+    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...savedLinks(), [shareId]: { url, by } }));
   } catch {
     // Only a convenience: the upload still opens from the link itself.
   }
 }
 
-export type SharedSummary = { deployment: Deployment; tagged: number; link?: string };
+export type SharedSummary = { deployment: Deployment; tagged: number; link?: string; by?: string };
 
 /** Uploads copied in from shares, newest first, with how many of their photos the person has tagged. */
 export function sharedSummaries(rows: PackageRows): SharedSummary[] {
@@ -184,9 +210,13 @@ export function sharedSummaries(rows: PackageRows): SharedSummary[] {
   return rows.deployments
     .filter(isShared)
     .sort((a, b) => instant(b.deploymentEnd) - instant(a.deploymentEnd))
-    .map((deployment) => ({
-      deployment,
-      tagged: rows.media.filter((m) => m.deploymentID === deployment.deploymentID && tagState(tags.get(m.mediaID)) !== 'untagged').length,
-      link: links[shareIdOf(deployment)],
-    }));
+    .map((deployment) => {
+      const saved = links[shareIdOf(deployment)];
+      return {
+        deployment,
+        tagged: rows.media.filter((m) => m.deploymentID === deployment.deploymentID && tagState(tags.get(m.mediaID)) !== 'untagged').length,
+        link: saved?.url,
+        by: saved?.by,
+      };
+    });
 }

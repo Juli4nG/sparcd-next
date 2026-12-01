@@ -1,9 +1,23 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Bucket, createShare, parseTable, readPackage, savePackage, signIn, type Deployment, type Lab, type Media, type Session } from '@sparcd/bucket';
+import {
+  Bucket,
+  createShare,
+  parseTable,
+  readPackage,
+  savePackage,
+  serializeTable,
+  signIn,
+  tagRows,
+  type Deployment,
+  type Lab,
+  type Media,
+  type PackageRows,
+  type Session,
+} from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import { saveTags } from '../src/data/card';
 import { readHelpers } from '../src/data/helpers';
-import { LinkGone, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, sharedSummaries } from '../src/data/share';
+import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, sharedSummaries } from '../src/data/share';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
 
 const lab: Lab = { title: 'Example Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
@@ -35,6 +49,13 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllGlobals());
 afterEach(() => vi.restoreAllMocks());
 
+/** Rewrites one table of a share package, as its owner could. */
+async function tamper<T extends 'deployments' | 'media'>(url: string, table: T, change: (rows: PackageRows[T]) => PackageRows[T]) {
+  const key = new URL(url).pathname.replace('/sparcd-next-ana/', '').replace('datapackage.json', `${table}.csv`);
+  await ana.bucket.putText(key, serializeTable(table, change(parseTable(table, (await ana.bucket.getText(key))!))));
+}
+const helper = (code: string): Session => ({ ...ana, name: code, code, bucket: ana.bucket.other(`sparcd-next-${code}`) });
+
 describe('a share link', () => {
   it('opens as the shared upload, with who shared it and when the link ends', async () => {
     const url = await createShare(ana.bucket, id, about);
@@ -51,6 +72,44 @@ describe('a share link', () => {
     const key = new URL(url).pathname.replace('/sparcd-next-ana/', '');
     await ana.bucket.putText(key, (await ana.bucket.getText(key))!.replaceAll('/sparcd-next-ana/shared/', '/sparcd-next-olive/shared/'));
     await expect(loadShareCard(ben, url, endpoint)).rejects.toBeInstanceOf(LinkGone);
+  });
+
+  it("refuses the owner's own link", async () => {
+    const url = await createShare(ana.bucket, id, about);
+    await expect(loadShareCard(ana, url, endpoint)).rejects.toThrow(new NothingToTag('This link is to your own photos.'));
+  });
+
+  it('refuses a package that is not one upload numbered and grouped for this share', async () => {
+    for (const change of [
+      (d: Deployment[]) => [...d, { ...d[0], deploymentID: 'second_2026-11-17' }],
+      (d: Deployment[]) => d.map((x) => ({ ...x, deploymentID: id })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, deploymentID: `${x.deploymentID.slice(0, -2)}-2` })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, deploymentGroups: x.deploymentGroups!.replace(/share:[a-z2-7]+/, `share:${'z'.repeat(26)}`) })),
+      () => [],
+    ]) {
+      const url = await createShare(ana.bucket, id, about);
+      await tamper(url, 'deployments', change);
+      await expect(loadShareCard(ben, url, endpoint)).rejects.toBeInstanceOf(LinkGone);
+    }
+  });
+
+  it('drops media rows the share could not hold, and rebuilds the rest from the fields a package needs', async () => {
+    const url = await createShare(ana.bucket, id, about);
+    const shareId = new URL(url).pathname.split('/')[3];
+    await tamper(url, 'media', (rows) => {
+      const [ra, rb] = rows;
+      return [
+        { ...ra, fileName: 'IMG_0001.JPG', favorite: 'yes', exifData: '{', captureMethod: 'anything', mediaComments: 'hi' },
+        { ...rb, deploymentID: 'ben-site_2026-11-20' },
+        { ...rb, mediaID: rb.mediaID.toUpperCase() },
+        { ...rb, filePublic: 'false' },
+        { ...rb, fileMediatype: 'text/html' },
+      ];
+    });
+    const card = await loadShareCard(ben, url, endpoint);
+    expect(card.photos).toEqual([
+      { mediaID: a.mediaID, deploymentID: `${shareId}-1`, timestamp: a.timestamp, filePath: expect.stringContaining(`/Media/${a.mediaID}/view.jpg?`), filePublic: 'true', fileMediatype: 'image/jpeg', fileName: 'IMG_0001.JPG' },
+    ]);
   });
 
   it('ends when its signature does', () => {
@@ -80,7 +139,8 @@ describe("the owner's links", () => {
 
 describe('tags back to the owner', () => {
   it("a helper's save lands in their own package and, whole, in the owner's drop box", async () => {
-    const card = await loadShareCard(ben, await createShare(ana.bucket, id, about), endpoint);
+    const url = await createShare(ana.bucket, id, about);
+    const card = await loadShareCard(ben, url, endpoint);
     await saveTags(ben, { personName: 'Ben', lab }, card, [a.mediaID], () => [deer], at);
     await saveTags(ben, { personName: 'Ben', lab }, card, [b.mediaID], () => [NOTHING], at);
 
@@ -92,6 +152,8 @@ describe('tags back to the owner', () => {
     const own = await readPackage(ben.bucket);
     expect(own.observations.map((o) => o.mediaID)).toEqual([a.mediaID, b.mediaID]);
     expect(sharedSummaries(own)).toMatchObject([{ deployment: { deploymentID: card.deployment.deploymentID }, tagged: 2 }]);
+    // Photos copied from this same share stay in it when the link is opened again.
+    expect((await loadShareCard(ben, url, endpoint)).photos.map((m) => m.mediaID)).toEqual([a.mediaID, b.mediaID]);
 
     const helpers = await readHelpers(ana.bucket, [a, b], id);
     expect(helpers.get(id)).toEqual([
@@ -100,7 +162,8 @@ describe('tags back to the owner', () => {
   });
 
   it("a drop box that refuses never fails the helper's own save", async () => {
-    const card = await loadShareCard(ben, await createShare(ana.bucket, id, about), endpoint);
+    const dan = helper('dan');
+    const card = await loadShareCard(dan, await createShare(ana.bucket, id, about), endpoint);
     const put = Bucket.prototype.putText;
     const refused = vi.fn();
     vi.spyOn(Bucket.prototype, 'putText').mockImplementation(function (this: Bucket, key: string, text: string) {
@@ -108,8 +171,31 @@ describe('tags back to the owner', () => {
       refused();
       return Promise.reject(new Error('403'));
     });
-    await saveTags(ben, { personName: 'Ben', lab }, card, [a.mediaID], () => [NOTHING], at);
+    await saveTags(dan, { personName: 'Dan', lab }, card, [a.mediaID], () => [NOTHING], at);
     await vi.waitFor(() => expect(refused).toHaveBeenCalled());
-    expect((await readPackage(ben.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
+    expect((await readPackage(dan.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
+  });
+});
+
+describe("the person's own photos", () => {
+  it("leaves out photos already in the person's own uploads, and says so when none are left", async () => {
+    const cat = helper('cat');
+    const own: Media = { ...a, deploymentID: 'cat-site_2026-11-20', filePublic: 'true' };
+    const ownDeployment = { ...deployment, deploymentID: own.deploymentID, deploymentGroups: '' };
+    const coyote = tagRows(own, [{ observationType: 'animal', scientificName: 'Canis latrans', count: 1 }], 'cat');
+    await savePackage(cat.bucket, { deployments: () => [ownDeployment], media: () => [own], observations: () => coyote }, { personName: 'Cat', lab });
+    const card = await loadShareCard(cat, await createShare(ana.bucket, id, about), endpoint);
+    expect(card.photos.map((m) => m.mediaID)).toEqual([b.mediaID]);
+
+    const human: PhotoTag = { key: 'Homo sapiens', observationType: 'human', scientificName: 'Homo sapiens', count: 1 };
+    await saveTags(cat, { personName: 'Cat', lab }, card, [b.mediaID], () => [human], at);
+    const after = await readPackage(cat.bucket);
+    expect(after.media.find((m) => m.mediaID === a.mediaID)).toEqual(expect.objectContaining({ deploymentID: own.deploymentID, filePublic: 'true' }));
+    expect(after.observations.filter((o) => o.mediaID === a.mediaID)).toMatchObject(coyote);
+
+    await savePackage(cat.bucket, { media: (m) => [...m, { ...b, deploymentID: own.deploymentID }] }, { personName: 'Cat', lab });
+    await expect(loadShareCard(cat, await createShare(ana.bucket, id, about), endpoint)).rejects.toThrow(
+      new NothingToTag('These photos are already in your uploads.'),
+    );
   });
 });

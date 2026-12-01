@@ -444,9 +444,17 @@ The fragment keeps the signed URL out of server logs.
 A recipient tags while signed in as themselves:
 
 - Their tags go to their own `observations.csv`.
-- The deployment and media rows they tagged are copied as-is into their own
+- The deployment and media rows they tagged are copied into their own
   `deployments.csv` and `media.csv`, insert-only, so their package still
   validates.
+- The Tagger opens a share only when its package is one deployment,
+  `<share id>-1` with the `share:<share id>` group, the id taken from the
+  link. Media rows are rebuilt from the fields a package needs; a row of
+  another deployment, not `filePublic = true`, or without a 64-hex `mediaID`
+  and a Camtrap DP `fileMediatype` is dropped.
+- A photo already in the recipient's `media.csv` under another deployment is
+  left out, so tagging a share never changes their own rows. When none are
+  left, the Tagger says the photos are already in their uploads.
 - Copies carry the `share:<id>` group. The Tagger lists those cards as shared
   with you.
 - Copies are never the authority.

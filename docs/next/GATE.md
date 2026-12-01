@@ -92,10 +92,20 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - The key is exactly `shared/<share id>/tags/<their own code>.csv`, with a
     share id of 26 lowercase base32 characters.
   - The body is at most 5 MiB, counted in bytes, and its signed content type
-    is `text/csv; charset=utf-8`.
+    is `text/csv; charset=utf-8`. A Content-Length over 5 MiB is refused
+    before the body is read.
+  - There is no query, and the only signed header that would go upstream is
+    the content type: Content-Encoding, Content-Disposition, Cache-Control,
+    Expires, `x-amz-meta-*`, conditions and checksums are refused. Upstream
+    the PUT carries its content type, length and payload hash, plus the
+    bucket's data key.
+  - The owner is a known, active person. Otherwise their `shares.json` isn't
+    read.
   - The owner's `shares.json`, read with the project key and that bucket's
-    data key and cached for 30 s, lists that share id with an `expiresAt` in
-    the future.
+    data key, lists that share id with an `expiresAt` in the future. The gate
+    reads at most 1 MiB of it and caches share id → expiry for 30 s. A file
+    over 1 MiB, or one that isn't `{ "shares": [{ "id", "expiresAt" }] }`
+    with string ids and ISO times, refuses every drop into that bucket.
 
   Each save overwrites that key. GET, HEAD and listing of another person's
   bucket stay refused, the drop box included; its owner reads it through the

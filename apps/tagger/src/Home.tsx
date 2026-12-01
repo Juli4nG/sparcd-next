@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { PawTrail, focusRing, quietLink } from '@sparcd/auth-ui';
+import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { deploymentLine } from './cardLine';
 import { cardSummaries, readRows, type CardSummary } from './data/card';
@@ -145,10 +145,15 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
                 <li key={s.deployment.deploymentID} data-testid="shared-row" className="flex flex-wrap items-center gap-x-6 gap-y-1 px-4 py-3">
                   <span className="flex-1 min-w-0">
                     <span className="block truncate text-body font-[600] text-ink">{deploymentLine(s.deployment)}</span>
-                    <span className="block text-small text-inkSoft">You tagged {plural(s.tagged, 'photo')}</span>
+                    <span className="block text-small text-inkSoft">
+                      {s.by && `Shared by ${s.by} · `}You tagged {plural(s.tagged, 'photo')}
+                    </span>
                   </span>
                   {s.link && !linkEnded(s.link) ? (
-                    <a href={hashOf({ view: 'share', url: s.link, filters })} className={quietLink}>
+                    <a
+                      href={hashOf({ view: 'share', url: s.link, filters })}
+                      className={`inline-flex items-center min-h-10 text-body text-accent whitespace-nowrap hover:underline underline-offset-4 ${focusRing}`}
+                    >
                       Tag →
                     </a>
                   ) : (

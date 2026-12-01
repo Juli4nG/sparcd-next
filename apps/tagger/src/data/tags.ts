@@ -31,7 +31,11 @@ const writer = (o: Observation) => o.observationID.split('-')[1];
 /** Each photo's tags, in the order they were written. */
 export function tagsFromRows(observations: Observation[]): Map<string, PhotoTag[]> {
   const byMedia = new Map<string, Observation[]>();
-  for (const o of observations) byMedia.set(o.mediaID, [...(byMedia.get(o.mediaID) ?? []), o]);
+  for (const o of observations) {
+    const rows = byMedia.get(o.mediaID);
+    if (rows) rows.push(o);
+    else byMedia.set(o.mediaID, [o]);
+  }
   const tags = new Map<string, PhotoTag[]>();
   for (const [id, rows] of byMedia) {
     tags.set(

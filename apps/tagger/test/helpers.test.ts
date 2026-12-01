@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { serializeTable, signIn, tagRows, type Media, type Observation, type Session } from '@sparcd/bucket';
+import { serializeTable, signIn, tagRows, type Media, type Observation, type Session, type Tag } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import { readHelpers } from '../src/data/helpers';
 
@@ -8,16 +8,23 @@ let ana: Session;
 const OLD = 'a'.repeat(26);
 const NEW = 'b'.repeat(26);
 const OTHER = 'c'.repeat(26);
+const TIDY = 'd'.repeat(26);
+const MANY = 'e'.repeat(26);
 const id = 'juniper-draw_2026-11-17';
+const pine = 'pine-flat_2026-11-19';
 const photo = (c: string, deploymentID = id): Media => ({
   mediaID: c.repeat(64), deploymentID, timestamp: '2026-11-02T06:00:00-07:00', filePath: `Media/${c.repeat(64)}/IMG.JPG`, filePublic: 'true', fileMediatype: 'image/jpeg',
 });
 const [a, b, elsewhere] = [photo('a'), photo('b'), photo('e', 'owl-canyon_2026-11-18')];
+const [c, d] = [photo('c', pine), photo('d', pine)];
 /** A helper's rows as the share package numbers its upload. */
 const rows = (share: string, m: Media, code: string, scientificName: string, extra: Partial<Observation> = {}): Observation[] =>
   tagRows({ ...m, deploymentID: `${share}-1` }, [{ observationType: 'animal', scientificName, count: 1 }], code).map((o) => ({ ...o, ...extra }));
 const put = (share: string, name: string, text: string) => ana.bucket.putText(`shared/${share}/tags/${name}`, text);
 const tag = (scientificName: string, by: string) => ({ key: scientificName, observationType: 'animal', scientificName, count: 1, by });
+/** Several tags on one photo in one file, numbered in this order. */
+const many = (share: string, m: Media, code: string, tags: Tag[]) => tagRows({ ...m, deploymentID: `${share}-1` }, tags, code);
+const animals = (n: number, from = 0): Tag[] => Array.from({ length: n }, (_, i) => ({ observationType: 'animal', scientificName: `Species ${from + i}` }));
 
 beforeAll(async () => {
   vi.stubGlobal('fetch', (input: RequestInfo, init?: RequestInit) => s3.fetch(new Request(input, init)));
@@ -28,7 +35,13 @@ beforeAll(async () => {
   await ana.bucket.putText(
     'shares.json',
     JSON.stringify({
-      shares: [recipe(OLD, id, '2026-11-08T09:00:00-07:00'), recipe(NEW, id, '2099-01-01T09:00:00-07:00'), recipe(OTHER, elsewhere.deploymentID, '2099-01-01T09:00:00-07:00')],
+      shares: [
+        recipe(OLD, id, '2026-11-08T09:00:00-07:00'),
+        recipe(NEW, id, '2099-01-01T09:00:00-07:00'),
+        recipe(OTHER, elsewhere.deploymentID, '2099-01-01T09:00:00-07:00'),
+        recipe(TIDY, pine, '2099-01-01T09:00:00-07:00'),
+        recipe(MANY, pine, '2099-01-01T09:00:00-07:00'),
+      ],
     }),
   );
   await put(OLD, 'ben.csv', serializeTable('observations', [...rows(OLD, a, 'ben', 'Canis latrans', { eventID: 'x' }), ...rows(OLD, b, 'ben', 'Lynx rufus')]));
@@ -46,6 +59,23 @@ beforeAll(async () => {
   await put(NEW, 'dan.csv', 'observationID,mediaID\n"unclosed');
   await put(NEW, 'notes.csv.txt', serializeTable('observations', rows(NEW, b, 'eve', 'Lynx rufus')));
   await put(OTHER, 'ben.csv', serializeTable('observations', rows(OTHER, elsewhere, 'ben', 'Nasua narica')));
+  await put(
+    TIDY,
+    'ben.csv',
+    serializeTable('observations', [
+      ...many(TIDY, c, 'ben', [
+        { observationType: 'animal', scientificName: 'Lynx rufus', count: 1 },
+        { observationType: 'animal', scientificName: 'Lynx rufus', count: 3 },
+        { observationType: 'blank' },
+        { observationType: 'animal', scientificName: '' },
+        ...animals(12),
+      ]),
+      ...many(TIDY, d, 'ben', [{ observationType: 'blank' }, { observationType: 'blank' }]),
+    ]),
+  );
+  // Two photos in the upload: 40 rows is the most a file may hold.
+  await put(MANY, 'carl.csv', serializeTable('observations', many(MANY, c, 'carl', animals(41))));
+  await put(MANY, 'dan.csv', serializeTable('observations', many(MANY, c, 'dan', animals(40))));
 });
 afterAll(() => vi.unstubAllGlobals());
 
@@ -64,4 +94,37 @@ it('groups by upload when reading for Home', async () => {
   const helpers = await readHelpers(ana.bucket, [a, b, elsewhere]);
   expect([...helpers.keys()].sort()).toEqual([id, elsewhere.deploymentID]);
   expect(helpers.get(elsewhere.deploymentID)).toEqual([{ code: 'ben', tags: new Map([[elsewhere.mediaID, [tag('Nasua narica', 'ben')]]]) }]);
+});
+
+it("keeps each photo's tags as the owner could have made them", async () => {
+  const helpers = (await readHelpers(ana.bucket, [c, d], pine)).get(pine)!;
+  // The first of a repeated species, no empty animal, no Nothing beside a species, and at most 10.
+  expect(helpers.find((h) => h.code === 'ben')!.tags).toEqual(
+    new Map([
+      [c.mediaID, [tag('Lynx rufus', 'ben'), ...animals(9).map((t) => tag(t.scientificName!, 'ben'))]],
+      [d.mediaID, [{ key: 'blank', observationType: 'blank', scientificName: '', count: 1, by: 'ben' }]],
+    ]),
+  );
+});
+
+it('skips a file with more than 20 rows per photo of the upload', async () => {
+  const helpers = (await readHelpers(ana.bucket, [c, d], pine)).get(pine)!;
+  expect(helpers.map((h) => h.code)).toEqual(['ben', 'dan']);
+  expect(helpers[1].tags.get(c.mediaID)).toHaveLength(10);
+});
+
+it('downloads at most 4 tags files at a time', async () => {
+  const getText = ana.bucket.getText.bind(ana.bucket);
+  let open = 0;
+  let most = 0;
+  vi.spyOn(ana.bucket, 'getText').mockImplementation(async (key) => {
+    if (!key.includes('/tags/')) return getText(key);
+    most = Math.max(most, ++open);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    open--;
+    return getText(key);
+  });
+  await readHelpers(ana.bucket, [a, b, c, d, elsewhere]);
+  vi.restoreAllMocks();
+  expect(most).toBe(4);
 });

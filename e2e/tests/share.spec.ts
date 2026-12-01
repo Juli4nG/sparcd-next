@@ -90,6 +90,12 @@ test('Ana uploads three photos and makes a share link for them', async () => {
   await ana.keyboard.press('Escape');
 });
 
+test("Ana's own link is refused", async () => {
+  await ana.goto(link);
+  await expect(ana.getByText('This link is to your own photos.')).toBeVisible();
+  await expect(ana.getByRole('region', { name: 'Photo' })).toHaveCount(0);
+});
+
 test('Ben opens the link, signs in, and it still opens the shared photos, where he tags two', async () => {
   await ben.goto(link);
   await signIn(ben, 'helper');
@@ -113,7 +119,7 @@ test("Ben's Home lists the upload under Shared with you, apart from his own", as
   const shared = ben.getByTestId('shared-row');
   await expect(shared).toHaveCount(1);
   await expect(shared).toContainText('North Slope');
-  await expect(shared).toContainText('You tagged 2 photos');
+  await expect(shared).toContainText('Shared by Ana · You tagged 2 photos');
   await shared.getByRole('link', { name: 'Tag →' }).click();
   await expect(ben.getByText(/^Shared by Ana\./)).toBeVisible();
   await expect(ben.getByTestId('progress')).toContainText('2 / 3 tagged');

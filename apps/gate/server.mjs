@@ -20,7 +20,7 @@ import {
   classify, decide, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
   BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES,
 } from './rules.mjs';
-import { makeDropbox } from './dropbox.mjs';
+import { dropTooLarge, makeDropbox, TOO_LARGE } from './dropbox.mjs';
 import { buildListing, decodeListingToken, listAroundAccess } from './listing.mjs';
 import { makePeople, loadMasterKey } from './people.mjs';
 import { makeUpstream, normalizeIfMatch, loadDataKey, discardBody } from './upstream.mjs';
@@ -118,7 +118,7 @@ export async function createGate(input) {
     staleMs: config.staleMs,
   });
   await people.refresh();
-  const decideDrop = makeDropbox({ upstream });
+  const decideDrop = makeDropbox({ upstream, people });
 
   // The ceiling on request bodies held in memory at once, charged as bytes
   // arrive rather than against a declared Content-Length, which costs the
@@ -194,6 +194,12 @@ export async function createGate(input) {
     if (!bodyless && Number(req.headers['content-length'] ?? 0) > config.maxBodyBytes) {
       return refuse(413, 'EntityTooLarge', 'request body exceeds MAX_BODY_BYTES');
     }
+    if (dropTooLarge(claimedPerson, {
+      method: req.method,
+      bucket: bucketFromPath(url.pathname),
+      key: keyFromPath(url.pathname),
+      length: Number(req.headers['content-length'] ?? 0),
+    })) return refuse(403, 'AccessDenied', TOO_LARGE);
     // The signature is checked before the body is read, so a login name alone
     // never gets memory held for it.
     const verified = await verifySignature({
@@ -284,6 +290,11 @@ export async function createGate(input) {
     if (verdict.reason === NOT_YOURS) {
       verdict = await decideDrop(person, {
         op, bucket, key,
+        query: url.searchParams,
+        // Unsigned ones never go upstream, and a browser adds some itself,
+        // such as Cache-Control on a no-store fetch.
+        forwards: [...headers.keys()].filter((name) => verified.signedHeaders.has(name)
+          && (FORWARD_HEADERS.has(name) || forwardableAmz(name))),
         bytes: body?.reduce((n, part) => n + part.length, 0) ?? 0,
         contentType: verified.signedHeaders.has('content-type') ? headers.get('content-type') : null,
       });

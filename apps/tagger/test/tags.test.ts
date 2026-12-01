@@ -46,3 +46,8 @@ describe('eventIDs', () => {
     expect(removeTag(read, unknown.key)).toEqual([burst]);
   });
 });
+
+it('groups many rows for one photo in linear time', () => {
+  const tags = Array.from({ length: 100_000 }, (_, i) => ({ observationType: 'animal' as const, scientificName: `Species ${i}` }));
+  expect(tagsFromRows(tagRows(media, tags, 'ana')).get(media.mediaID)).toHaveLength(100_000);
+}, 2000);
