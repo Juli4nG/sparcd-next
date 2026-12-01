@@ -35,6 +35,13 @@ describe('scan', () => {
     expect(found.map((c) => c.path)).toEqual(KEPT.map((n) => `CARD/${n}`));
   });
 
+  it('skips Mac ._ sidecars and other dot-files, chosen or dropped', async () => {
+    const names = ['IMG_5.JPG', '._IMG_5.JPG', '._CLIP.MP4', '.hidden.jpg'];
+    expect(scanFileList(names.map((n) => new File([n], n))).map((c) => c.path)).toEqual(['IMG_5.JPG']);
+    const items = [{ webkitGetAsEntry: () => folder('CARD', names) }] as unknown as DataTransferItemList;
+    expect((await scanDrop(items)).map((c) => c.path)).toEqual(['CARD/IMG_5.JPG']);
+  });
+
   it('names each kind of file by its content type', () => {
     expect(['A.JPG', 'B.jpeg', 'C.MP4', 'D.mov'].map(mediaTypeOf)).toEqual(['image/jpeg', 'image/jpeg', 'video/mp4', 'video/quicktime']);
   });

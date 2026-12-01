@@ -43,6 +43,7 @@ type Start = { config: Config; session: Session | null } | { failed: true };
  * sessionStorage, so it carries between the Uploader and the Tagger.
  * `beforeSignOut` lets an app finish its work first; `busy` blocks signing out.
  * `settings` adds the app's own choices to the header's Settings, after Appearance.
+ * `children` gets the way to sign out, for an app that finds its sign-in has run out.
  */
 export function Shell({
   toolName,
@@ -55,7 +56,7 @@ export function Shell({
   busy?: boolean;
   beforeSignOut?: (go: () => void) => void;
   settings?: ReactNode;
-  children: (session: Session) => ReactNode;
+  children: (session: Session, signOut: () => void) => ReactNode;
 }) {
   const [start, setStart] = useState<Start | null>(null);
   const [theme, setTheme] = useTheme();
@@ -103,7 +104,7 @@ export function Shell({
           </Settings>
         </div>
       </header>
-      <div className="flex-1 min-h-0">{children(session)}</div>
+      <div className="flex-1 min-h-0">{children(session, signOutNow)}</div>
     </div>
   );
 }

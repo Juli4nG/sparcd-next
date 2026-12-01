@@ -9,10 +9,12 @@ const MiB = 2 ** 20;
 /** Bytes of files the pool is working on right now, and the most there ever were. */
 const busy = { now: 0, max: 0, files: 0, maxFiles: 0 };
 const frames: string[] = [];
+/** Files the worker was given to read. */
+const read: string[] = [];
 
 vi.mock('../src/send/pool', () => ({
   createPool: () => ({
-    read: async (file: File) => ({ sha256: sha(file.name), dateTimeOriginal: '2026:11:17 10:00:00' }),
+    read: async (file: File) => (read.push(file.name), { sha256: sha(file.name), dateTimeOriginal: '2026:11:17 10:00:00' }),
     derive: async (file: File, frame?: unknown) => {
       if (file.name === 'BAD.JPG') throw Object.assign(new Error('The source image could not be decoded.'), { name: 'InvalidStateError' });
       if (file.name === 'PACKED.MOV') throw Object.assign(new Error('MP4 movie header is compressed'), { name: 'CameraDataError' });
@@ -77,9 +79,30 @@ const send = (session: Session, deploymentID = 'x_2026-11-17', files = card) =>
     signal: new AbortController().signal,
   });
 
+/** A run whose details come later, as when the volunteer is still answering; `waiting` settles once every photo is up. */
+function sendLater(session: Session, files = card) {
+  let answer!: (deploymentID: string) => void;
+  let uploaded!: () => void;
+  const waiting = new Promise<void>((r) => (uploaded = r));
+  const stop = new AbortController();
+  const run = sendCard({
+    session,
+    lab,
+    details: new Promise((r) => (answer = (deploymentID) => r({ site, deploymentID, comments: '' }))),
+    card: files,
+    reads: new Map(),
+    onProgress: (p) => p.phase === 'waiting' && uploaded(),
+    signal: stop.signal,
+  });
+  return { run, waiting, answer, stop: () => stop.abort() };
+}
+
+const at = (path: string, name = path.split('/').pop()!) => ({ path, file: new File([name], name) });
+
 beforeEach(() => {
   puts.length = 0;
   frames.length = 0;
+  read.length = 0;
   Object.assign(busy, { now: 0, max: 0, files: 0, maxFiles: 0 });
 });
 
@@ -101,11 +124,22 @@ describe('sendCard', () => {
     store.delete('datapackage.json');
     puts.length = 0;
     const again = await send(session);
-    expect(again.alreadySaved).toEqual(['IMG_1.JPG', 'IMG_2.JPG']);
+    expect(again.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-17', site: 'X', names: ['IMG_1.JPG', 'IMG_2.JPG'] }]);
     expect(again.cardHasPhotos).toBe(true);
     expect(puts).toEqual([]);
     expect(store.has('datapackage.json')).toBe(true);
-    expect((await send(session, 'x_2026-11-18')).cardHasPhotos).toBe(false);
+    const elsewhere = await send(session, 'x_2026-11-18');
+    expect(elsewhere.cardHasPhotos).toBe(false);
+    expect(elsewhere.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-17', site: 'X', names: ['IMG_1.JPG', 'IMG_2.JPG'] }]);
+  });
+
+  it('tells a second copy in the same folder apart from a photo uploaded before, and names files by their path in the folder', async () => {
+    const { session } = fakeSession();
+    const same = (path: string) => ({ path, file: new File(['IMG_1.JPG'], 'IMG_1.JPG') });
+    const outcome = await send(session, 'x_2026-11-17', [same('CARD/IMG_1.JPG'), same('CARD/MISC/IMG_1.JPG'), { path: 'CARD/MISC/BAD.JPG', file: new File(['BAD.JPG'], 'BAD.JPG') }]);
+    expect(outcome.alreadySaved).toEqual([]);
+    expect(outcome.copies).toEqual(['MISC/IMG_1.JPG']);
+    expect(outcome.leftOut).toEqual(['MISC/BAD.JPG']);
   });
 
   it('finishes without writing a package when a fresh bucket gets no usable photo', async () => {
@@ -140,6 +174,48 @@ describe('sendCard', () => {
     expect(outcome.leftOut).toEqual(['BAD.JPG']);
     expect(puts.some((k) => k.includes(sha('PACKED.MOV')))).toBe(false);
     expect(store.get('media.csv')).not.toContain('PACKED.MOV');
+  });
+
+  it('leaves out an empty file as unreadable, video or photo, without reading or storing it', async () => {
+    const { store, session } = fakeSession();
+    const empty = (name: string) => ({ path: `DCIM/${name}`, file: new File([], name) });
+    const outcome = await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), empty('EMPTY.MP4'), empty('EMPTY.JPG')]);
+    expect(outcome.leftOut.sort()).toEqual(['EMPTY.JPG', 'EMPTY.MP4']);
+    expect(read).toEqual(['IMG_1.JPG']);
+    const img = `Media/${sha('IMG_1.JPG')}`;
+    expect(puts.sort()).toEqual([`${img}/IMG_1.JPG`, `${img}/thumb.jpg`, `${img}/view.jpg`]);
+    expect(store.get('media.csv')).not.toContain('EMPTY');
+  });
+
+  it('writes nothing to the package once a run is cancelled, even if its details come after', async () => {
+    const { store, session } = fakeSession();
+    const later = sendLater(session);
+    await later.waiting;
+    later.stop();
+    later.answer('x_2026-11-17');
+    await expect(later.run).rejects.toThrow();
+    expect([...store.keys()]).toEqual([]);
+  });
+
+  it('gives a photo and its copies one result: the first copy’s', async () => {
+    const { session } = fakeSession();
+    await send(session, 'x_2026-11-17', [at('CARD/IMG_1.JPG')]);
+    const outcome = await send(session, 'x_2026-11-17', [at('CARD/IMG_1.JPG'), at('CARD/MISC/IMG_1.JPG'), at('CARD/BAD.JPG'), at('CARD/MISC/BAD.JPG'), at('CARD/IMG_2.JPG')]);
+    expect(outcome.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-17', site: 'X', names: ['IMG_1.JPG'] }]);
+    expect(outcome.copies).toEqual(['MISC/IMG_1.JPG']);
+    expect(outcome.leftOut).toEqual(['BAD.JPG', 'MISC/BAD.JPG']);
+  });
+
+  it('keeps rows another tab wrote meanwhile, adds no deployment for them, and says where they are', async () => {
+    const { store, session } = fakeSession();
+    const later = sendLater(session);
+    await later.waiting;
+    await send(session, 'x_2026-11-20');
+    later.answer('x_2026-11-17');
+    const outcome = await later.run;
+    expect(outcome.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-20', site: 'X', names: ['IMG_1.JPG', 'IMG_2.JPG'] }]);
+    expect(outcome.cardHasPhotos).toBe(false);
+    expect(store.get('deployments.csv')).not.toContain('x_2026-11-17');
   });
 
   it('leaves out a file over the size limit without reading it, and counts it as done', async () => {

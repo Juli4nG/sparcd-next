@@ -6,9 +6,14 @@ export type Counts = { files: number; videos: number; tagged: number };
 /** A row copied in from a share is not one of the person's own uploads. */
 const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.deploymentGroups ?? '');
 
-/** The person's own uploads, newest first. */
+/** The date the volunteer gave the upload, the end of its deployment ID: "2026-11-19". */
+const dayOf = (d: Deployment) => d.deploymentID.slice(-10);
+
+/** The person's own uploads, newest first by the date the list shows, then by their last photo. */
 export const ownUploads = (deployments: Deployment[]): Deployment[] =>
-  deployments.filter((d) => !isShared(d)).sort((a, b) => instant(b.deploymentEnd) - instant(a.deploymentEnd));
+  deployments
+    .filter((d) => !isShared(d))
+    .sort((a, b) => (dayOf(a) < dayOf(b) ? 1 : dayOf(a) > dayOf(b) ? -1 : instant(b.deploymentEnd) - instant(a.deploymentEnd)));
 
 /**
  * The upload list as soon as deployments.csv arrives, and each upload's file

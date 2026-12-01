@@ -1,7 +1,8 @@
 export type CardFile = { path: string; file: File };
 
 export const isVideo = (name: string) => /\.(mp4|mov)$/i.test(name);
-const isMedia = (name: string) => /\.jpe?g$/i.test(name) || isVideo(name);
+// Dot-files are never photos: macOS writes a `._` sidecar beside each file it touches on an SD card.
+const isMedia = (name: string) => !name.startsWith('.') && (/\.jpe?g$/i.test(name) || isVideo(name));
 
 /** The content type of an original, as stored and as `fileMediatype`. */
 export const mediaTypeOf = (name: string) =>
