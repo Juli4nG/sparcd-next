@@ -200,8 +200,8 @@ it('Home shows a shared upload opened in this browser with who shared it and how
 });
 
 describe('a share that ends', () => {
-  /** A new helper's card, with the drop box answering `refusal` to every tags file. */
-  async function refusedWith(code: string, refusal: Error) {
+  /** A new helper's card, with the drop box answering `refusal` to the first `times` tags files, after a first save. */
+  async function refusedWith(code: string, refusal: Error, times = Infinity) {
     const person = helper(code);
     const card = await loadShareCard(person, await createShare(ana.bucket, id, about), endpoint);
     const put = Bucket.prototype.putText;
@@ -209,20 +209,34 @@ describe('a share that ends', () => {
     vi.spyOn(Bucket.prototype, 'putText').mockImplementation(function (this: Bucket, key: string, text: string) {
       if (!key.includes('/tags/')) return put.call(this, key, text);
       drops();
-      return Promise.reject(refusal);
+      return drops.mock.calls.length > times ? put.call(this, key, text) : Promise.reject(refusal);
     });
     await saveTags(person, { personName: person.name, lab }, card, [a.mediaID], () => [NOTHING], at);
     await vi.waitFor(() => expect(drops).toHaveBeenCalled());
     return { person, card, drops };
   }
 
-  it("counts as ended once the drop box refuses the helper's tags, and the helper's own save stays", async () => {
-    const { person, card, drops } = await refusedWith('eve', new S3Error(403, 'S3 403: no live share with that id'));
-    await vi.waitFor(() => expect(shareEnded(card.share)).toBe(true));
+  const refusal = () => new S3Error(403, 'S3 403: no live share with that id');
+
+  it("counts as ended once the drop box still refuses the helper's tags past the gate's 30 s cache, and the helper's own save stays", async () => {
+    const { person, card, drops } = await refusedWith('eve', refusal());
+    expect(shareEnded(card.share)).toBe(false);
     expect((await readPackage(person.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
-    // Nothing more goes to a drop box that refused.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
-    expect(drops).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(drops).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(shareEnded(card.share)).toBe(true));
+  });
+
+  it('keeps sending after a refusal, as for a share the gate has yet to see, and a later save reaches the owner', async () => {
+    const { person, card, drops } = await refusedWith('gus', refusal(), 1);
+    await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
+    await vi.waitFor(async () => {
+      const helpers = (await readHelpers(ana.bucket, [a, b], [], [], id)).get(id)!;
+      expect(helpers.find((h) => h.code === 'gus')?.tags.size).toBe(2);
+    });
+    expect(drops).toHaveBeenCalledTimes(2);
+    expect(shareEnded(card.share)).toBe(false);
   });
 
   it('stays live through a failed connection', async () => {

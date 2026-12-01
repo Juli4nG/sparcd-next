@@ -191,30 +191,39 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
 export const dropKey = (shareId: string, code: string): string => `shared/${shareId}/tags/${code}.csv`;
 
 let outbox: Promise<void> = Promise.resolve();
-/** Shares whose drop box refused a helper's tags: the gate takes them only while the share is live. */
-const refused = new Set<string>();
+// The gate caches the owner's share list for 30 s, so it can refuse a share made just now.
+const GATE_CACHE = 30_000;
+/** When each share's drop box began refusing the helper's tags, and when it last did, until one gets through. */
+const refusals = new Map<string, { first: number; last: number }>();
 const listeners = new Set<() => void>();
 
 /**
  * Sends the helper's rows for a share's photos to the owner, one file at a
- * time in save order. Any other failure is dropped: every save sends the whole file again.
+ * time in save order. A failure is dropped: every save sends the whole file again.
  */
 export function sendTags(bucket: Bucket, code: string, share: { bucket: string; id: string }, rows: Observation[]): Promise<void> {
   outbox = outbox.then(async () => {
-    if (refused.has(share.id)) return;
     try {
       await bucket.other(share.bucket).putText(dropKey(share.id, code), serializeTable('observations', rows));
+      if (refusals.delete(share.id)) listeners.forEach((l) => l());
     } catch (err) {
       if (!(err instanceof S3Error && err.status === 403)) return;
-      refused.add(share.id);
+      const now = Date.now();
+      refusals.set(share.id, { first: refusals.get(share.id)?.first ?? now, last: now });
       listeners.forEach((l) => l());
     }
   });
   return outbox;
 }
 
-/** True once the share's time is up, or its drop box refused the helper's tags because the owner ended it. */
-export const shareEnded = (share: { id: string; ends: number }, now = Date.now()): boolean => refused.has(share.id) || !(share.ends > now);
+/**
+ * True once the share's time is up, or its drop box still refuses the helper's tags past the gate's
+ * cache, as when the owner ended it early. A paused owner looks the same until a later save gets through.
+ */
+export const shareEnded = (share: { id: string; ends: number }, now = Date.now()): boolean => {
+  const r = refusals.get(share.id);
+  return !(share.ends > now) || (!!r && r.last - r.first > GATE_CACHE);
+};
 
 export function useShareEnded(share: { id: string; ends: number }): boolean {
   return useSyncExternalStore(
