@@ -9,10 +9,12 @@ const MiB = 2 ** 20;
 /** Bytes of files the pool is working on right now, and the most there ever were. */
 const busy = { now: 0, max: 0, files: 0, maxFiles: 0 };
 const frames: string[] = [];
+/** Files the worker was given to read. */
+const read: string[] = [];
 
 vi.mock('../src/send/pool', () => ({
   createPool: () => ({
-    read: async (file: File) => ({ sha256: sha(file.name), dateTimeOriginal: '2026:11:17 10:00:00' }),
+    read: async (file: File) => (read.push(file.name), { sha256: sha(file.name), dateTimeOriginal: '2026:11:17 10:00:00' }),
     derive: async (file: File, frame?: unknown) => {
       if (file.name === 'BAD.JPG') throw Object.assign(new Error('The source image could not be decoded.'), { name: 'InvalidStateError' });
       if (file.name === 'PACKED.MOV') throw Object.assign(new Error('MP4 movie header is compressed'), { name: 'CameraDataError' });
@@ -100,6 +102,7 @@ const at = (path: string, name = path.split('/').pop()!) => ({ path, file: new F
 beforeEach(() => {
   puts.length = 0;
   frames.length = 0;
+  read.length = 0;
   Object.assign(busy, { now: 0, max: 0, files: 0, maxFiles: 0 });
 });
 
@@ -173,11 +176,14 @@ describe('sendCard', () => {
     expect(store.get('media.csv')).not.toContain('PACKED.MOV');
   });
 
-  it('leaves out an empty file as unreadable, video or photo, without storing it', async () => {
+  it('leaves out an empty file as unreadable, video or photo, without reading or storing it', async () => {
     const { store, session } = fakeSession();
-    const outcome = await send(session, 'x_2026-11-17', [sized('IMG_1.JPG', 10), sized('EMPTY.MP4', 0), sized('EMPTY.JPG', 0)]);
+    const empty = (name: string) => ({ path: `DCIM/${name}`, file: new File([], name) });
+    const outcome = await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), empty('EMPTY.MP4'), empty('EMPTY.JPG')]);
     expect(outcome.leftOut.sort()).toEqual(['EMPTY.JPG', 'EMPTY.MP4']);
-    expect(puts.some((k) => k.includes(sha('EMPTY.MP4')))).toBe(false);
+    expect(read).toEqual(['IMG_1.JPG']);
+    const img = `Media/${sha('IMG_1.JPG')}`;
+    expect(puts.sort()).toEqual([`${img}/IMG_1.JPG`, `${img}/thumb.jpg`, `${img}/view.jpg`]);
     expect(store.get('media.csv')).not.toContain('EMPTY');
   });
 
