@@ -36,7 +36,8 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
   const [notes, setNotes] = useState('');
   const [card, setCard] = useState<CardFile[]>([]);
   const [started, setStarted] = useState(false);
-  const [details] = useState(deferred);
+  /** Each folder's upload waits on its own answers. */
+  const [details, setDetails] = useState(deferred);
   const lab = settings && settings !== 'failed' ? settings.lab : undefined;
   const upload = useUpload(session, lab, card, started, details.promise);
 
@@ -75,6 +76,7 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
             if (guess.site) setSite(guess.site);
             setGuessDate(guess.date);
             if (guess.date) setDate(guess.date);
+            setDetails(deferred());
             setStarted(true);
             setStep('site');
           }}

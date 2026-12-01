@@ -77,6 +77,26 @@ const send = (session: Session, deploymentID = 'x_2026-11-17', files = card) =>
     signal: new AbortController().signal,
   });
 
+/** A run whose details come later, as when the volunteer is still answering; `waiting` settles once every photo is up. */
+function sendLater(session: Session, files = card) {
+  let answer!: (deploymentID: string) => void;
+  let uploaded!: () => void;
+  const waiting = new Promise<void>((r) => (uploaded = r));
+  const stop = new AbortController();
+  const run = sendCard({
+    session,
+    lab,
+    details: new Promise((r) => (answer = (deploymentID) => r({ site, deploymentID, comments: '' }))),
+    card: files,
+    reads: new Map(),
+    onProgress: (p) => p.phase === 'waiting' && uploaded(),
+    signal: stop.signal,
+  });
+  return { run, waiting, answer, stop: () => stop.abort() };
+}
+
+const at = (path: string, name = path.split('/').pop()!) => ({ path, file: new File([name], name) });
+
 beforeEach(() => {
   puts.length = 0;
   frames.length = 0;
@@ -159,6 +179,37 @@ describe('sendCard', () => {
     expect(outcome.leftOut.sort()).toEqual(['EMPTY.JPG', 'EMPTY.MP4']);
     expect(puts.some((k) => k.includes(sha('EMPTY.MP4')))).toBe(false);
     expect(store.get('media.csv')).not.toContain('EMPTY');
+  });
+
+  it('writes nothing to the package once a run is cancelled, even if its details come after', async () => {
+    const { store, session } = fakeSession();
+    const later = sendLater(session);
+    await later.waiting;
+    later.stop();
+    later.answer('x_2026-11-17');
+    await expect(later.run).rejects.toThrow();
+    expect([...store.keys()]).toEqual([]);
+  });
+
+  it('gives a photo and its copies one result: the first copy’s', async () => {
+    const { session } = fakeSession();
+    await send(session, 'x_2026-11-17', [at('CARD/IMG_1.JPG')]);
+    const outcome = await send(session, 'x_2026-11-17', [at('CARD/IMG_1.JPG'), at('CARD/MISC/IMG_1.JPG'), at('CARD/BAD.JPG'), at('CARD/MISC/BAD.JPG'), at('CARD/IMG_2.JPG')]);
+    expect(outcome.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-17', site: 'X', names: ['IMG_1.JPG'] }]);
+    expect(outcome.copies).toEqual(['MISC/IMG_1.JPG']);
+    expect(outcome.leftOut).toEqual(['BAD.JPG', 'MISC/BAD.JPG']);
+  });
+
+  it('keeps rows another tab wrote meanwhile, adds no deployment for them, and says where they are', async () => {
+    const { store, session } = fakeSession();
+    const later = sendLater(session);
+    await later.waiting;
+    await send(session, 'x_2026-11-20');
+    later.answer('x_2026-11-17');
+    const outcome = await later.run;
+    expect(outcome.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-20', site: 'X', names: ['IMG_1.JPG', 'IMG_2.JPG'] }]);
+    expect(outcome.cardHasPhotos).toBe(false);
+    expect(store.get('deployments.csv')).not.toContain('x_2026-11-17');
   });
 
   it('leaves out a file over the size limit without reading it, and counts it as done', async () => {
