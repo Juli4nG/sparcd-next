@@ -90,8 +90,8 @@ function PanelSideSetting() {
 }
 
 /**
- * Every upload with photos left to tag, one after another. The list is read once on the way in;
- * a reload reads it again and so opens the oldest upload still not done, which is where the person was.
+ * Every upload with photos left to tag, one after another, in Home's order. The list is read once on the way in;
+ * a reload reads it again and so opens the first upload still not done, which is where the person was.
  */
 function QueuePage({ session, filters, back, leave }: { session: Session; filters: Filters; back: string; leave: (go: () => void) => void }) {
   const [queue, setQueue] = useState<CardSummary[] | 'failed' | null>(null);

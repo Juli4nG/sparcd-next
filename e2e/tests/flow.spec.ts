@@ -31,9 +31,9 @@ test.beforeAll(async ({ browser }) => {
   folder = await makeFolder(page, SITE.id, PHOTOS, 10);
   withVideos = await makeFolder(page, SITE.id, 2, 20);
   addVideos(withVideos);
-  // Older than the rest, so the queue takes them first.
-  cholla = await makeFolder(page, 'cholla-flat', 2, 40);
-  juniper = await makeFolder(page, 'juniper-draw', 2, 35);
+  // Newer than the rest, so they head Home's list and the queue takes them first.
+  cholla = await makeFolder(page, 'cholla-flat', 2, 3);
+  juniper = await makeFolder(page, 'juniper-draw', 2, 4);
   // Named for the site the volunteer adds, so the second upload finds it from the folder name.
   creek = await makeFolder(page, `${person().code}-creek-bend`, 2, 15);
 });
@@ -435,7 +435,7 @@ test('uploads from two more sites, for the queue', async () => {
   }
 });
 
-test('Tag photos opens the oldest upload with photos left to tag', async () => {
+test("Tag photos opens the upload at the top of Home's list", async () => {
   await page.goto('/tag/');
   await expect(page.getByText(`${PHOTOS - 4 + 2 + 2} photos left to tag in 3 uploads`)).toBeVisible();
   await page.getByRole('link', { name: 'Tag photos' }).click();

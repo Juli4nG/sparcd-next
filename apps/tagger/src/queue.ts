@@ -1,4 +1,3 @@
-import { instant } from '@sparcd/bucket';
 import { rangeOf } from './cardLine';
 import type { CardSummary } from './data/card';
 
@@ -14,14 +13,8 @@ export const rangeOfCard = (c: CardSummary) => rangeOf(c.deployment.deploymentGr
 
 export const matches = (c: CardSummary, f: Filters) => (!f.site || siteOf(c) === f.site) && (!f.range || rangeOfCard(c) === f.range);
 
-/** The uploads with photos left to tag that the filters let through, oldest first: the order the queue opens them in. */
-export const queueOf = (cards: CardSummary[], f: Filters): CardSummary[] =>
-  cards
-    .filter((c) => c.untagged > 0 && matches(c, f))
-    .sort(
-      (a, b) =>
-        instant(a.deployment.deploymentEnd) - instant(b.deployment.deploymentEnd) || a.deployment.deploymentID.localeCompare(b.deployment.deploymentID),
-    );
+/** The uploads with photos left to tag that the filters let through, in Home's order, so the queue starts at the top of Home's list. */
+export const queueOf = (cards: CardSummary[], f: Filters): CardSummary[] => cards.filter((c) => c.untagged > 0 && matches(c, f));
 
 /** '#', '#tag', '#card=<id>' or '#share=<url>', each with '&site=…&range=…' when a filter is set. */
 export function routeOf(hash: string): Route {

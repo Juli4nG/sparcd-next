@@ -31,12 +31,13 @@ const cards = [
 const ids = (list: CardSummary[]) => list.map((c) => c.deployment.deploymentID);
 
 describe('queueOf', () => {
-  it('takes every upload with photos left to tag, oldest first, ties by ID', () => {
-    expect(ids(queueOf(cards, ALL))).toEqual(['owl-canyon_2026-11-12', 'aa-cholla_2026-11-18', 'cholla-flat_2026-11-18', 'juniper-draw_2026-11-20']);
+  it("takes every upload with photos left to tag, in Home's order", () => {
+    expect(ids(queueOf(cards, ALL))).toEqual(['juniper-draw_2026-11-20', 'cholla-flat_2026-11-18', 'owl-canyon_2026-11-12', 'aa-cholla_2026-11-18']);
   });
 
   it('keeps to the Site filter, by name, or by ID when a site has no name', () => {
     expect(ids(queueOf(cards, { site: 'Owl Canyon', range: '' }))).toEqual(['owl-canyon_2026-11-12']);
+    expect(ids(queueOf(cards, { site: 'Cholla Flat', range: '' }))).toEqual(['cholla-flat_2026-11-18', 'aa-cholla_2026-11-18']);
     const unnamed = card('wash_2026-11-05', '2026-11-05T07:00:00-07:00', { id: 'wash' }, 2, 2);
     expect(ids(queueOf([...cards, unnamed], { site: 'wash', range: '' }))).toEqual(['wash_2026-11-05']);
   });
