@@ -84,6 +84,12 @@ async function readAll(job: Job, pool: Pool, files: CardFile[], unread: CardFile
   await Promise.all(
     files.map(async (c) => {
       if (job.reads.has(c.file)) return;
+      // An empty file decodes as nothing at all; a 0-byte video would otherwise go up with a placeholder still.
+      if (!c.file.size) {
+        unread.push(c);
+        job.onProgress({ phase: 'reading', done: ++done, total, startedAt });
+        return;
+      }
       try {
         job.reads.set(c.file, await inFlight(c.file.size, () => pool.read(c.file)));
       } catch (err) {

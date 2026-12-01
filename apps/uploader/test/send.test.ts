@@ -142,6 +142,14 @@ describe('sendCard', () => {
     expect(store.get('media.csv')).not.toContain('PACKED.MOV');
   });
 
+  it('leaves out an empty file as unreadable, video or photo, without storing it', async () => {
+    const { store, session } = fakeSession();
+    const outcome = await send(session, 'x_2026-11-17', [sized('IMG_1.JPG', 10), sized('EMPTY.MP4', 0), sized('EMPTY.JPG', 0)]);
+    expect(outcome.leftOut.sort()).toEqual(['EMPTY.JPG', 'EMPTY.MP4']);
+    expect(puts.some((k) => k.includes(sha('EMPTY.MP4')))).toBe(false);
+    expect(store.get('media.csv')).not.toContain('EMPTY');
+  });
+
   it('leaves out a file over the size limit without reading it, and counts it as done', async () => {
     const { store, session } = fakeSession();
     const done: number[] = [];
