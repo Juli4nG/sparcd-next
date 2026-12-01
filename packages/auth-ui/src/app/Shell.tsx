@@ -43,15 +43,18 @@ type Start = { config: Config; session: Session | null } | { failed: true };
  * sessionStorage, so it carries between the Uploader and the Tagger.
  * `beforeSignOut` lets an app finish its work first; `busy` blocks signing out.
  * `settings` adds the app's own choices to the header's Settings, after Appearance.
+ * `signInNote` tells someone signing in what opens after.
  */
 export function Shell({
   toolName,
   busy,
   beforeSignOut = (go) => go(),
   settings,
+  signInNote,
   children,
 }: {
   toolName: string;
+  signInNote?: string;
   busy?: boolean;
   beforeSignOut?: (go: () => void) => void;
   settings?: ReactNode;
@@ -76,7 +79,7 @@ export function Shell({
   if ('failed' in start)
     return <Message warn>We couldn't reach the server. Check your internet connection, then reload the page.</Message>;
   const { config, session } = start;
-  if (!session) return <GateSignIn config={config} toolName={toolName} onSignedIn={(s) => setStart({ config, session: s })} />;
+  if (!session) return <GateSignIn config={config} toolName={toolName} note={signInNote} onSignedIn={(s) => setStart({ config, session: s })} />;
 
   const signOutNow = () =>
     beforeSignOut(() => {

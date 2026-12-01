@@ -52,7 +52,12 @@ export function App() {
 
   return (
     <>
-      <Shell toolName="Tagger" beforeSignOut={(go) => void leave(go)} settings={<PanelSideSetting />}>
+      <Shell
+        toolName="Tagger"
+        beforeSignOut={(go) => void leave(go)}
+        settings={<PanelSideSetting />}
+        signInNote={route.view === 'share' ? 'Sign in to open the upload shared with you.' : undefined}
+      >
         {(session) =>
           route.view === 'card' ? (
             <CardPage key={place} session={session} cardId={route.card} back={back} />

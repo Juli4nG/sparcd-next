@@ -3,14 +3,16 @@ import { Connection } from '../Connection';
 import { loadPersistedConnection, saveSharedConnection } from '../session';
 import { S3Error, signIn, type Config, type Session } from '@sparcd/bucket';
 
-/** The Field Notebook sign-in, checked against the gate's /-/whoami. */
+/** The Field Notebook sign-in, checked against the gate's /-/whoami. `note` says what opens after it. */
 export function GateSignIn({
   config,
   toolName,
+  note,
   onSignedIn,
 }: {
   config: Config;
   toolName: string;
+  note?: string;
   onSignedIn: (s: Session) => void;
 }) {
   const session = useRef<Session>();
@@ -18,6 +20,7 @@ export function GateSignIn({
     <Connection
       gate
       toolName={toolName}
+      note={note}
       initialConfig={{ accessKey: loadPersistedConnection()?.accessKey }}
       onTestConnection={async (c) => {
         try {

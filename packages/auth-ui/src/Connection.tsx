@@ -30,6 +30,8 @@ export type ConnectionProps = {
   /** Signing in through the SPARC'd gate: the server is this page's own
    *  origin, so the endpoint field and Advanced are not shown. */
   gate?: boolean;
+  /** A line under the title saying what opens after signing in. */
+  note?: string;
 };
 
 const fieldLabel = 'block font-[600] text-kicker tracking-[0.16em] uppercase text-inkSoft mb-1.5';
@@ -52,6 +54,7 @@ export function Connection({
   onSkip,
   embedded,
   gate,
+  note,
 }: ConnectionProps) {
   const rememberHelpId = useId();
   const [endpoint, setEndpoint] = useState(gate ? window.location.origin : (initialConfig?.endpoint ?? ''));
@@ -239,7 +242,7 @@ export function Connection({
           <BrandSwitcher toolName={toolName} />
         </div>
         {gate ? (
-          <div className="mb-6" />
+          note ? <p className="font-body text-body text-ink mb-6">{note}</p> : <div className="mb-6" />
         ) : (
           <p className="font-body text-small text-inkSoft mb-6">
             Connect to an S3-compatible endpoint to begin.

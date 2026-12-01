@@ -99,6 +99,7 @@ test("Ana's own link is refused", async () => {
 
 test('Ben opens the link, signs in, and it still opens the shared photos, where he tags two', async () => {
   await ben.goto(link);
+  await expect(ben.getByText('Sign in to open the upload shared with you.')).toBeVisible();
   await signIn(ben, 'helper');
   await expect(ben.getByText(/^Shared by Ana\. The link works until /)).toBeVisible();
   await expect(ben.getByRole('button', { name: 'Share' })).toHaveCount(0);
