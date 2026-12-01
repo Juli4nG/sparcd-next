@@ -81,10 +81,25 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 | --- | --- |
 | the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject |
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/` |
+| another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
 | anything else | nothing |
 
 - Clients upload each object with one PUT. Bucket listings require
   `list-type=2` and HeadBucket requires an empty query.
+- **Tags back from a share** are the one write into another person's bucket
+  (FORMAT.md, Sharing). An active person may PUT into another person's
+  `sparcd-next-<code>`, never the settings bucket, when all of these hold:
+  - The key is exactly `shared/<share id>/tags/<their own code>.csv`, with a
+    share id of 26 lowercase base32 characters.
+  - The body is at most 5 MiB, counted in bytes, and its signed content type
+    is `text/csv; charset=utf-8`.
+  - The owner's `shares.json`, read with the project key and that bucket's
+    data key and cached for 30 s, lists that share id with an `expiresAt` in
+    the future.
+
+  Each save overwrites that key. GET, HEAD and listing of another person's
+  bucket stay refused, the drop box included; its owner reads it through the
+  own-bucket rules.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.

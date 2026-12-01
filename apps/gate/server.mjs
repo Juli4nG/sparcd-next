@@ -18,8 +18,9 @@ import {
 } from './namespace.mjs';
 import {
   classify, decide, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
-  BUCKET_PREFIX, PERSON_CODE, RESERVED_CODES,
+  BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES,
 } from './rules.mjs';
+import { makeDropbox } from './dropbox.mjs';
 import { buildListing, decodeListingToken, listAroundAccess } from './listing.mjs';
 import { makePeople, loadMasterKey } from './people.mjs';
 import { makeUpstream, normalizeIfMatch, loadDataKey, discardBody } from './upstream.mjs';
@@ -117,6 +118,7 @@ export async function createGate(input) {
     staleMs: config.staleMs,
   });
   await people.refresh();
+  const decideDrop = makeDropbox({ upstream });
 
   // The ceiling on request bodies held in memory at once, charged as bytes
   // arrive rather than against a declared Content-Length, which costs the
@@ -274,11 +276,18 @@ export async function createGate(input) {
     }
 
     const op = classify({ method: req.method, bucket, key, query: url.searchParams, headers });
-    const verdict = decide(person, {
+    let verdict = decide(person, {
       op, bucket, key,
       settingsBucket: config.settingsBucket,
       ifNoneMatch: verified.signedHeaders.has('if-none-match') ? headers.get('if-none-match') : null,
     });
+    if (verdict.reason === NOT_YOURS) {
+      verdict = await decideDrop(person, {
+        op, bucket, key,
+        bytes: body?.reduce((n, part) => n + part.length, 0) ?? 0,
+        contentType: verified.signedHeaders.has('content-type') ? headers.get('content-type') : null,
+      });
+    }
     if (!verdict.allow) return denied(verdict.reason);
 
     if (op === 'ListObjectsV2' && bucket === config.settingsBucket) {

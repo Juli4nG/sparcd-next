@@ -3,9 +3,10 @@
 A small SigV4 access proxy for object storage that has one key for a whole
 project. Each person signs in with their own login and password, and reaches
 only their own bucket `sparcd-next-<code>` plus the readable part of
-`sparcd-next-settings`. The gate checks each request's signature against the
-person's password, checks it against the rules, and signs it again with the
-project key, which never leaves the process.
+`sparcd-next-settings`. The one write elsewhere is a helper's tags file for a
+live share, into the share owner's bucket. The gate checks each request's
+signature against the person's password, checks it against the rules, and
+signs it again with the project key, which never leaves the process.
 
 The contract is [`docs/next/GATE.md`](../../docs/next/GATE.md); the bucket
 layout is [`docs/next/FORMAT.md`](../../docs/next/FORMAT.md).

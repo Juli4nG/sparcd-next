@@ -8,6 +8,9 @@ export const ACCESS_PREFIX = 'access/';
 export const PERSON_CODE = /^[a-z][a-z0-9]{1,19}$/;
 export const RESERVED_CODES = new Set(['settings', 'gate', 'admin']);
 
+/** `decide`'s reason for another person's bucket, where only dropbox.mjs may still allow a request. */
+export const NOT_YOURS = 'not your bucket';
+
 export const DEFAULT_PRESIGN_S = 7200;
 export const LONG_PRESIGN_S = 604800;
 const LONG_PRESIGN_KEY = /^(Media\/[0-9a-f]{64}\/(thumb|view)\.jpg$|shared\/)/;
@@ -78,7 +81,7 @@ export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch })
     return { allow: true };
   }
 
-  return deny('not your bucket');
+  return deny(NOT_YOURS);
 }
 
 function deny(reason) {
