@@ -775,9 +775,14 @@ function Strip({ card, photos, tags, focus, onPick }: {
   );
 }
 
-/** − and + a step at a time, or a number typed in: each whole number from 1 to 999 counts as it's typed. */
+/**
+ * − and + a step at a time, or a whole number from 1 to 999 typed in. A typed number counts once,
+ * on Enter or leaving the box, so typing 25 is one change; Escape puts the old number back.
+ */
 function Stepper({ value, onChange, label, inChip }: { value: number; onChange: (n: number) => void; label: string; inChip?: boolean }) {
   const [typed, setTyped] = useState<string | null>(null);
+  // Escape blurs too, and the blur must not count what was typed.
+  const escaped = useRef(false);
   const step = `${inChip ? 'w-7' : 'w-9 h-9'} grid place-items-center text-body text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
   return (
     <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-ruleSoft' : 'items-center border border-rule bg-panel'}`}>
@@ -791,13 +796,15 @@ function Stepper({ value, onChange, label, inChip }: { value: number; onChange: 
         value={typed ?? String(value)}
         aria-label={label}
         onFocus={(e) => e.currentTarget.select()}
-        onChange={(e) => {
-          const text = e.target.value.replace(/\D/g, '');
-          setTyped(text);
-          if (Number(text) >= 1 && Number(text) !== value) onChange(Number(text));
+        onChange={(e) => setTyped(e.target.value.replace(/\D/g, ''))}
+        onBlur={() => {
+          const n = Number(typed);
+          if (!escaped.current && n >= 1 && n !== value) onChange(n);
+          escaped.current = false;
+          setTyped(null);
         }}
-        onBlur={() => setTyped(null)}
         onKeyDown={(e) => {
+          escaped.current = e.key === 'Escape';
           if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
         }}
         className={`${inChip ? 'w-9' : 'w-10 h-9'} bg-transparent text-center text-body font-[600] tabular-nums text-ink ${focusRing}`}
