@@ -73,9 +73,11 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
           onCard={setCard}
           onNext={() => {
             const guess = guessFromFolder(folderOf(card), [...settings.sites, ...settings.own]);
-            if (guess.site) setSite(guess.site);
+            // A new folder starts from its own guesses, not the last folder's answers.
+            setSite(guess.site);
             setGuessDate(guess.date);
-            if (guess.date) setDate(guess.date);
+            setDate(guess.date ?? daysAgo(0));
+            setNotes('');
             setDetails(deferred());
             setStarted(true);
             setStep('site');

@@ -238,7 +238,8 @@ export async function sendCard(job: Job): Promise<Outcome> {
       notCleaned,
       tooBig: tooBig.map((c) => inFolder(c.path)),
       deploymentID,
-      cardHasPhotos: !!saved?.media.some((m) => m.deploymentID === deploymentID),
+      // This folder's photos, not whatever else that upload already held.
+      cardHasPhotos: photos.some((p) => landed.get(p.mediaID) === deploymentID),
       timings: { readMs: t1 - t0, sendMs: t2 - t1, totalMs: t2 - t0 },
     };
   } finally {
