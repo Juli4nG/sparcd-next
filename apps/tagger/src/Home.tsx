@@ -6,6 +6,7 @@ import { cardSummaries, readRows, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
 import { linkEnded, sharedSummaries, type SharedSummary } from './data/share';
 import { hashOf, matches, queueOf, rangeOfCard, siteOf, type Filters } from './queue';
+import { itemCount, kindsOf } from './tag/view';
 
 const ALL = '';
 
@@ -18,9 +19,11 @@ const TABS: { id: Tab; label: string }[] = [
 const inTab = (c: CardSummary, tab: Tab) => tab === 'all' || (c.untagged > 0) === (tab === 'left');
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const sum = (list: CardSummary[], n: 'photos' | 'videos') => list.reduce((t, c) => t + c[n], 0);
+const EVERY = { photo: 'photo', video: 'video', both: 'photo and video' };
 
 // Date, site, photos, progress, the way in. Below 640px a row folds into two lines.
-const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_4.5rem_9.5rem_5.5rem] sm:gap-x-6';
+const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_6rem_9.5rem_5.5rem] sm:gap-x-6';
 
 /** The filters live in the hash, so they hold through the queue and back. */
 export function Home({ session, filters, onFilters }: { session: Session; filters: Filters; onFilters: (f: Filters) => void }) {
@@ -48,6 +51,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   const shown = matching.filter((c) => inTab(c, tab));
   const waiting = queueOf(cards ?? [], filters);
   const left = waiting.reduce((n, c) => n + c.untagged, 0);
+  const kinds = (list: CardSummary[]) => kindsOf(sum(list, 'videos'), sum(list, 'photos'));
 
   const summary = !cards
     ? ''
@@ -56,8 +60,8 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
       : !matching.length
         ? ''
         : left
-          ? `${plural(left, 'photo')} left to tag in ${plural(waiting.length, 'upload')}`
-          : `Every photo in ${plural(matching.length, 'upload')} is tagged.`;
+          ? `${itemCount(left, kinds(waiting))} left to tag in ${plural(waiting.length, 'upload')}`
+          : `Every ${EVERY[kinds(matching)]} in ${plural(matching.length, 'upload')} is tagged.`;
 
   return (
     <main className="h-full overflow-y-auto">
@@ -122,7 +126,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
             <div aria-hidden className={`max-sm:hidden grid ${COLUMNS} px-4 py-2 border-b border-rule text-kicker uppercase font-[600] tracking-[0.16em] text-inkSoft`}>
               <span>Date</span>
               <span>Site</span>
-              <span className="text-right">Photos</span>
+              <span className="text-right">{sum(cards, 'videos') ? 'Photos and videos' : 'Photos'}</span>
               <span>Progress</span>
             </div>
             <ul className="divide-y divide-rule">
@@ -194,7 +198,7 @@ function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: Helper[]
       </span>
       <span className="max-sm:hidden text-right text-detail text-ink tabular-nums">
         {c.photos.toLocaleString()}
-        <span className="sr-only"> photos</span>
+        <span className="sr-only"> {c.videos ? 'photos and videos' : 'photos'}</span>
       </span>
       <span className="max-sm:col-start-2 max-sm:row-start-2 flex flex-col gap-1 max-sm:items-end">
         <span className={`text-detail tabular-nums whitespace-nowrap ${done ? 'text-ok' : 'text-ink'}`}>

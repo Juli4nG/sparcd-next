@@ -45,7 +45,8 @@ export type Card = {
   share?: { bucket: string; id: string; by: string; ends: number };
 };
 
-export type CardSummary = { deployment: Deployment; photos: number; tagged: number; untagged: number };
+/** `photos` counts photos and videos together; `videos` is how many of them are videos. */
+export type CardSummary = { deployment: Deployment; photos: number; videos: number; tagged: number; untagged: number };
 
 export const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.deploymentGroups ?? '');
 
@@ -63,11 +64,12 @@ export const ownCards = (deployments: Deployment[]): Deployment[] =>
 export function cardSummaries(rows: PackageRows): CardSummary[] {
   const tags = tagsFromRows(rows.observations);
   const byCard = new Map<string, CardSummary>();
-  for (const d of ownCards(rows.deployments)) byCard.set(d.deploymentID, { deployment: d, photos: 0, tagged: 0, untagged: 0 });
+  for (const d of ownCards(rows.deployments)) byCard.set(d.deploymentID, { deployment: d, photos: 0, videos: 0, tagged: 0, untagged: 0 });
   for (const m of rows.media) {
     const card = byCard.get(m.deploymentID);
     if (!card) continue;
     card.photos++;
+    if (m.fileMediatype.startsWith('video/')) card.videos++;
     if (tagState(tags.get(m.mediaID)) === 'untagged') card.untagged++;
     else card.tagged++;
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Media } from '@sparcd/bucket';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
-import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, brightenFilter, clampZoom, contained, filterCounts, filtered, gridColumns, kindOf, nextAfterTagging, nextBrighten, tileLabel, zoomAt } from '../src/tag/view';
+import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, brightenFilter, clampZoom, contained, filterCounts, filtered, gridColumns, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, tileLabel, zoomAt } from '../src/tag/view';
 
 const box = { w: 800, h: 600 };
 const photo = { w: 800, h: 450 }; // a 16:9 photo in a 4:3 box, letterboxed top and bottom
@@ -128,5 +128,17 @@ describe('kind', () => {
   it('names a row by its media type', () => {
     const row = (fileMediatype: string) => ({ fileMediatype }) as Media;
     expect(['image/jpeg', 'video/mp4', 'video/quicktime'].map((t) => kindOf(row(t)))).toEqual(['photo', 'video', 'video']);
+  });
+});
+
+describe('how many', () => {
+  it('says photos, videos, or photos and videos, as the Uploader does', () => {
+    expect(itemCount(30, kindsOf(0, 30))).toBe('30 photos');
+    expect(itemCount(14, kindsOf(14, 14))).toBe('14 videos');
+    expect(itemCount(32, kindsOf(2, 32))).toBe('32 photos and videos');
+    expect(itemCount(1, kindsOf(0, 1))).toBe('1 photo');
+    expect(itemCount(1, kindsOf(1, 1))).toBe('1 video');
+    expect(itemCount(1, kindsOf(2, 32))).toBe('1 photo or video');
+    expect(itemCount(1234, 'photo')).toBe(`${(1234).toLocaleString()} photos`);
   });
 });

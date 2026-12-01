@@ -14,7 +14,7 @@ import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SunIcon } from './icons';
 import { letterKeys, letterOf } from './keys';
-import { BRIGHTEN, isVideo, kindOf, nextAfterTagging, nextBrighten, type GridFilter } from './view';
+import { BRIGHTEN, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, type GridFilter } from './view';
 import { siteFavorites } from './favorites';
 import './simple.css';
 
@@ -400,7 +400,9 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-x-4 min-[900px]:pt-3">
-                  <p className="text-body font-[600] text-ok">{queue ? 'Every photo here is tagged.' : `All ${photos.length.toLocaleString()} photos tagged.`}</p>
+                  <p className="text-body font-[600] text-ok">
+                    {queue ? 'Every photo here is tagged.' : `All ${itemCount(photos.length, kindsOf(photos.filter(isVideo).length, photos.length))} tagged.`}
+                  </p>
                   <a href={back} className={quietLink}>
                     Back to uploads
                   </a>

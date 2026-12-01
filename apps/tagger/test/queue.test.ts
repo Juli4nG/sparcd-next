@@ -8,7 +8,7 @@ const card = (id: string, end: string, site: { id: string; name?: string; groups
     deploymentID: id, locationID: site.id, locationName: site.name, latitude: '1', longitude: '2',
     deploymentStart: '2026-11-01T06:00:00-07:00', deploymentEnd: end, deploymentGroups: site.groups ?? '',
   },
-  photos, tagged: photos - untagged, untagged,
+  photos, videos: 0, tagged: photos - untagged, untagged,
 });
 
 const OWL = { id: 'owl-canyon', name: 'Owl Canyon', groups: 'area:North Slope | habitat:riparian' };
