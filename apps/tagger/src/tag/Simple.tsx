@@ -770,16 +770,33 @@ function Strip({ card, photos, tags, focus, onPick }: {
   );
 }
 
+/** − and + a step at a time, or a number typed in: each whole number from 1 to 999 counts as it's typed. */
 function Stepper({ value, onChange, label, inChip }: { value: number; onChange: (n: number) => void; label: string; inChip?: boolean }) {
+  const [typed, setTyped] = useState<string | null>(null);
   const step = `${inChip ? 'w-7' : 'w-9 h-9'} grid place-items-center text-body text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
   return (
     <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-ruleSoft' : 'items-center border border-rule bg-panel'}`}>
       <button onClick={() => onChange(value - 1)} disabled={value <= 1} aria-label="One fewer" className={step}>
         −
       </button>
-      <output aria-live="polite" className={`${inChip ? 'min-w-[1.5rem]' : 'w-9'} grid place-items-center text-body font-[600] tabular-nums text-ink`}>
-        {value}
-      </output>
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={3}
+        value={typed ?? String(value)}
+        aria-label={label}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          const text = e.target.value.replace(/\D/g, '');
+          setTyped(text);
+          if (Number(text) >= 1 && Number(text) !== value) onChange(Number(text));
+        }}
+        onBlur={() => setTyped(null)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+        }}
+        className={`${inChip ? 'w-9' : 'w-10 h-9'} bg-transparent text-center text-body font-[600] tabular-nums text-ink ${focusRing}`}
+      />
       <button onClick={() => onChange(value + 1)} disabled={value >= MAX_COUNT} aria-label="One more" className={step}>
         +
       </button>
