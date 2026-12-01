@@ -44,7 +44,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
         const untagged = (id: string) => tagState(tags.get(id)) === 'untagged';
         const notes = (found: Map<string, Helper[]>) => new Map([...found].map(([id, list]) => [id, list.map((h) => helperNote(h, untagged)).join(' · ')]));
         loadSettings(session)
-          .then(({ species }) => readHelpers(session.bucket, rows.media, species))
+          .then(({ species }) => readHelpers(session.bucket, rows.media, species, rows.observations))
           .then((found) => setHelpers(notes(found)), () => {});
       },
       () => setFailed(true),

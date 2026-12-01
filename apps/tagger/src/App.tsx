@@ -134,7 +134,7 @@ function CardPage({ session, cardId, back, queue }: { session: Session; cardId: 
         setState({ ...settings, card });
         // Others' tags come after the photos; the screen works without them.
         if (card?.own)
-          readHelpers(session.bucket, card.photos, settings.species, cardId).then(
+          readHelpers(session.bucket, card.photos, settings.species, card.site.observations, cardId).then(
             (found) => setHelpers(found.get(cardId) ?? []),
             () => {},
           );

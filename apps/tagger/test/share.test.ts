@@ -163,7 +163,7 @@ describe('tags back to the owner', () => {
     // Photos copied from this same share stay in it when the link is opened again.
     expect((await loadShareCard(ben, url, endpoint)).photos.map((m) => m.mediaID)).toEqual([a.mediaID, b.mediaID]);
 
-    const helpers = await readHelpers(ana.bucket, [a, b], [{ name: 'Mule Deer', scientificName: deer.scientificName, speciesIconURL: '', keyBinding: null, observationType: 'animal' }], id);
+    const helpers = await readHelpers(ana.bucket, [a, b], [{ name: 'Mule Deer', scientificName: deer.scientificName, speciesIconURL: '', keyBinding: null, observationType: 'animal' }], [], id);
     expect(helpers.get(id)).toEqual([
       { code: 'ben', tags: new Map([[a.mediaID, [{ ...deer, by: 'ben' }]], [b.mediaID, [{ ...NOTHING, by: 'ben' }]]]) },
     ]);
