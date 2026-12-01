@@ -22,6 +22,12 @@ function tidy(tags: PhotoTag[]): PhotoTag[] {
   return (real.length ? real : once).slice(0, MAX_TAGS);
 }
 
+function lines(text: string): number {
+  let n = 0;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+}
+
 /** `job` on every item, at most `limit` at a time, results in the items' order. */
 async function limited<T, R>(items: T[], limit: number, job: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
@@ -57,14 +63,16 @@ export async function readHelpers(bucket: Bucket, media: Media[], deploymentID?:
     }),
   );
   const files = await limited(listed.flat(), DOWNLOADS, async ({ share, key, code }) => {
+    const text = (await bucket.getText(key)) ?? '';
+    const photos = share.deploymentIDs.reduce((n, id) => n + (photosIn.get(id) ?? 0), 0);
+    // Lines are counted before parsing: 5 MiB of tiny rows would otherwise build millions of row objects.
+    if (lines(text) > MAX_ROWS_PER_PHOTO * photos + 1) return { code, rows: [] };
     let rows: Observation[];
     try {
-      rows = parseTable('observations', (await bucket.getText(key)) ?? '');
+      rows = parseTable('observations', text).map((o) => ({ ...o, scientificName: (o.scientificName ?? '').trim() }));
     } catch {
       return { code, rows: [] };
     }
-    const photos = share.deploymentIDs.reduce((n, id) => n + (photosIn.get(id) ?? 0), 0);
-    if (rows.length > MAX_ROWS_PER_PHOTO * photos) return { code, rows: [] };
     // The share numbers its uploads `<share id>-<n>`; the owner's own ID is recipe.deploymentIDs[n-1].
     const ownRows = rows.filter((o) => {
       const n = o.deploymentID.startsWith(`${share.id}-`) ? Number(o.deploymentID.slice(share.id.length + 1)) : NaN;

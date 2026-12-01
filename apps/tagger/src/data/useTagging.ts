@@ -29,7 +29,9 @@ export async function saveEverything(): Promise<boolean> {
 export function useTagging(session: Session, about: About, card: Card) {
   const key = draftKey(session.code, card.deployment.deploymentID);
   const [start] = useState(() => {
-    const draft = readDraft(key);
+    // Only photos this card shows: one a share now leaves out can't be saved from here.
+    const shown = new Set(card.photos.map((p) => p.mediaID));
+    const draft = Object.fromEntries(Object.entries(readDraft(key)).filter(([id]) => shown.has(id))) as Draft;
     const { tags, unsaved } = restoreDraft(card.tags, draft);
     return { tags, draft: Object.fromEntries(unsaved.map((id) => [id, draft[id]])) as Draft };
   });

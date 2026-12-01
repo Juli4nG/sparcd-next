@@ -85,6 +85,12 @@ describe('a share link', () => {
       (d: Deployment[]) => d.map((x) => ({ ...x, deploymentID: id })),
       (d: Deployment[]) => d.map((x) => ({ ...x, deploymentID: `${x.deploymentID.slice(0, -2)}-2` })),
       (d: Deployment[]) => d.map((x) => ({ ...x, deploymentGroups: x.deploymentGroups!.replace(/share:[a-z2-7]+/, `share:${'z'.repeat(26)}`) })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, deploymentGroups: x.deploymentGroups!.replace(/share:([a-z2-7]+)/, 'share:$1x') })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, deploymentEnd: 'next Tuesday' })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, deploymentStart: '2026-11-02' })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, latitude: '91' })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, longitude: 'west' })),
+      (d: Deployment[]) => d.map((x) => ({ ...x, coordinateUncertainty: 'about 8 km' })),
       () => [],
     ]) {
       const url = await createShare(ana.bucket, id, about);

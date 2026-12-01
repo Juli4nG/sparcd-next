@@ -25,6 +25,10 @@ export const BROKEN_LINK = "This link doesn't work any more. Ask the person who 
 
 // What Camtrap DP 1.0 allows in fileMediatype.
 const MEDIATYPE = /^(image|video|audio)\/[\w.+-]+$/;
+// A timestamp as the package format writes it; Date.parse alone takes far looser text.
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const isInstant = (t = '') => INSTANT.test(t) && Number.isFinite(instant(t));
+const degrees = (t = '', limit: number) => /^-?\d+(\.\d+)?$/.test(t) && Math.abs(Number(t)) <= limit;
 
 /** The fragment keeps the signed URL out of server logs. */
 export const shareLink = (datapackageUrl: string): string => `${location.origin}/tag/#share=${encodeURIComponent(datapackageUrl)}`;
@@ -116,15 +120,30 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
   const [deployments, media, thumbsData] = await Promise.all([table('deployments'), table('media'), getJson(dp.sparcdThumbs)]);
   // The ID comes from the link's own folder, so a share can't name one of the person's own uploads.
   const deploymentID = `${id}-1`;
-  const [deployment] = deployments;
+  const [given] = deployments;
   if (
     deployments.length !== 1 ||
-    deployment.deploymentID !== deploymentID ||
-    !isShared(deployment) ||
-    shareIdOf(deployment) !== id ||
-    !Number.isFinite(instant(`${deployment.deploymentStart.slice(0, 10)}T00:00:00Z`))
+    given.deploymentID !== deploymentID ||
+    !(given.deploymentGroups ?? '').split('|').some((g) => g.trim() === `share:${id}`) ||
+    !isInstant(given.deploymentStart) ||
+    !isInstant(given.deploymentEnd) ||
+    !degrees(given.latitude, 90) ||
+    !degrees(given.longitude, 180) ||
+    !/^([1-9]\d*)?$/.test(given.coordinateUncertainty ?? '')
   )
     throw new LinkGone();
+  // Copied into the person's package on their first tag, so it is rebuilt from checked fields.
+  const deployment: Deployment = {
+    deploymentID,
+    locationID: '',
+    locationName: '',
+    latitude: given.latitude,
+    longitude: given.longitude,
+    coordinateUncertainty: given.coordinateUncertainty ?? '',
+    deploymentStart: given.deploymentStart,
+    deploymentEnd: given.deploymentEnd,
+    deploymentGroups: given.deploymentGroups,
+  };
   if (!thumbsData || typeof thumbsData !== 'object' || Array.isArray(thumbsData)) throw new LinkGone();
   const thumbs = new Map(Object.entries(thumbsData) as [string, string][]);
   for (const value of thumbs.values()) if (!imagePath.test(pathOf(value))) throw new LinkGone();
@@ -143,7 +162,7 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
       }),
     );
   for (const m of shared) {
-    if (!Number.isFinite(instant(m.timestamp)) || !imagePath.test(pathOf(m.filePath)) || !thumbs.has(m.mediaID)) throw new LinkGone();
+    if (!isInstant(m.timestamp) || !imagePath.test(pathOf(m.filePath)) || !thumbs.has(m.mediaID)) throw new LinkGone();
   }
 
   const [mine, own] = await Promise.all([readTable(session.bucket, 'observations'), readTable(session.bucket, 'media')]);
