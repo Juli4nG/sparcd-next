@@ -4,7 +4,7 @@ import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
 import type { SaveStatus } from '../data/saver';
-import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesTag, tagState, type PhotoTag } from '../data/tags';
+import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesKey, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
@@ -27,6 +27,7 @@ const MAX_COUNT = 999;
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
 const MOVE_ON = 'sparcd-tagger-move-on';
+const FAVORITE_KEYS = 'sparcd-tagger-number-keys';
 const WIDE = '(min-width: 900px)';
 
 /** True at widths where the species panel sits beside the photo rather than under it. */
@@ -62,11 +63,30 @@ type Props = {
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const { species, card } = props;
+  const { species, card, session } = props;
   // A shared card, or one with no site, has no history of the person's own to rank by.
-  const bySite = card.own && !!card.deployment.locationID;
-  const favorites = useMemo(() => siteFavorites(species, card.site.observations, bySite ? card.site.cards : new Set(), FAVORITES), [species, card, bySite]);
+  const site = card.own ? card.deployment.locationID : '';
+  const keysAt = `${FAVORITE_KEYS}.${session.code}.${site}`;
+  const favorites = useMemo(
+    () => siteFavorites(species, card.site.observations, site ? card.site.cards : new Set(), FAVORITES, site ? keptKeys(keysAt) : []),
+    [species, card, site, keysAt],
+  );
+  useEffect(() => {
+    if (!site) return;
+    try {
+      localStorage.setItem(keysAt, JSON.stringify(favorites.map(speciesKey)));
+    } catch {}
+  }, [site, keysAt, favorites]);
   return <Screen {...props} favorites={favorites} />;
+}
+
+/** What the number keys held last time at this site, on this computer. */
+function keptKeys(at: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(at) ?? '[]');
+  } catch {
+    return [];
+  }
 }
 
 /** "Next photo after tagging", remembered on this computer. */
