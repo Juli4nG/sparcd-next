@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import { S3Error, deploymentId, parseLab, parseSites, readTable, type Lab, type Session, type Site } from '@sparcd/bucket';
 import { Message, PawTrail, TAG_URL, useOnline, bigPrimary, bigSecondary, focusRing, quietLink } from '@sparcd/auth-ui';
 import { cardLine, rangeOf } from './cardLine';
+import { doneWords } from './done';
 import { scanDrop, scanFileList, type CardFile } from './send/scan';
 import { PhotoError, sendCard, type Details, type Outcome, type Progress } from './send/send';
 import { daysAgo, folderOf, guessFromFolder } from './send/folder';
 import { newPaceMemo, paceTick, type PaceMemo } from './send/pace';
 import { newSiteId, ownSites, readSiteForm, splitPosition, type SiteForm } from './send/sites';
-import { files, tally, uploadedLine, wasWere } from './send/words';
+import { files, tally } from './send/words';
 import type { ReadResult } from './workers/photo.worker';
 
 type Step = 'card' | 'site' | 'newSite' | 'date' | 'notes' | 'send';
@@ -26,7 +27,7 @@ const deferred = (): Deferred => {
   return { promise, resolve };
 };
 
-export function SendFlow({ session, onSending }: { session: Session; onSending: (on: boolean) => void }) {
+export function SendFlow({ session, onSending, onSignIn }: { session: Session; onSending: (on: boolean) => void; onSignIn: () => void }) {
   const [settings, setSettings] = useState<{ lab: Lab; sites: Site[]; own: Site[] } | 'failed'>();
   const [step, setStep] = useState<Step>('card');
   const [guessDate, setGuessDate] = useState<string>();
@@ -35,7 +36,8 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
   const [notes, setNotes] = useState('');
   const [card, setCard] = useState<CardFile[]>([]);
   const [started, setStarted] = useState(false);
-  const [details] = useState(deferred);
+  /** Each folder's upload waits on its own answers. */
+  const [details, setDetails] = useState(deferred);
   const lab = settings && settings !== 'failed' ? settings.lab : undefined;
   const upload = useUpload(session, lab, card, started, details.promise);
 
@@ -48,19 +50,20 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
       () => setSettings('failed'),
     );
   }, [session]);
-  const busy = started && !upload.outcome;
+  // Once signed out nothing more can upload, so leaving or logging out loses nothing.
+  const busy = started && !upload.outcome && !upload.error?.signIn;
   useEffect(() => {
     onSending(busy);
   }, [busy, onSending]);
   useEffect(() => () => onSending(false), [onSending]);
-  useWakeLock(busy && !upload.error?.signIn);
-  useLeaveWarning(busy && !upload.error?.signIn);
+  useWakeLock(busy);
+  useLeaveWarning(busy);
 
   if (!settings) return <Message>Loading…</Message>;
   if (settings === 'failed') return <Message warn>We couldn't load the list of sites. Check your internet connection, then reload the page.</Message>;
 
   const folder = folderOf(card);
-  const bar = <UploadBar upload={upload} card={card} />;
+  const bar = <UploadBar upload={upload} card={card} onSignIn={onSignIn} />;
 
   if (step === 'card')
     return (
@@ -70,9 +73,12 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
           onCard={setCard}
           onNext={() => {
             const guess = guessFromFolder(folderOf(card), [...settings.sites, ...settings.own]);
-            if (guess.site) setSite(guess.site);
+            // A new folder starts from its own guesses, not the last folder's answers.
+            setSite(guess.site);
             setGuessDate(guess.date);
-            if (guess.date) setDate(guess.date);
+            setDate(guess.date ?? daysAgo(0));
+            setNotes('');
+            setDetails(deferred());
             setStarted(true);
             setStep('site');
           }}
@@ -81,7 +87,7 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
     );
   if (step === 'site')
     return (
-      <Screen question="Where was the camera?" folder={folder} bar={bar}>
+      <Screen onBack={() => (setStarted(false), setStep('card'))} question="Where was the camera?" folder={folder} bar={bar}>
         <SitePicker
           sites={settings.sites}
           own={settings.own}
@@ -97,6 +103,7 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
         <NewSiteForm
           code={session.code}
           taken={[...settings.sites, ...settings.own]}
+          onPick={(s) => (setSite(s), setStep('date'))}
           onAdd={(s) => {
             setSettings({ ...settings, own: [...settings.own, s] });
             setSite(s);
@@ -140,15 +147,37 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
         </div>
       </Screen>
     );
-  if (upload.outcome) return <Done outcome={upload.outcome} line={line} card={card} />;
+  if (upload.outcome)
+    return (
+      <Done
+        outcome={upload.outcome}
+        card={card}
+        site={site!.locationName}
+        line={(count) => cardLine({ range: rangeOf(site!.deploymentGroups), name: site!.locationName, id: site!.locationID, count, date })}
+      />
+    );
   return (
     <Screen question="Uploading your photos" folder={folder}>
-      <BigProgress upload={upload} card={card} line={line} />
+      <BigProgress upload={upload} card={card} line={line} onSignIn={onSignIn} />
     </Screen>
   );
 }
 
+/**
+ * A step changes the screen under the keyboard, so focus moves to the new
+ * heading, unless the step already put it in a field. Back stays on screen
+ * between steps, so focus left on it moves too.
+ */
+function useFocusHeading(key: string) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!document.activeElement?.matches('input, textarea, select')) heading.current?.focus();
+  }, [key]);
+  return heading;
+}
+
 function Screen({ question, back, onBack, folder, bar, children }: { question: string; back?: string; onBack?: () => void; folder?: string; bar?: ReactNode; children: ReactNode }) {
+  const heading = useFocusHeading(question);
   return (
     <main className="h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-6 pb-10">
@@ -170,7 +199,9 @@ function Screen({ question, back, onBack, folder, bar, children }: { question: s
           )}
         </div>
         {bar}
-        <h1 className="font-display text-title leading-tight font-[600] text-ink mb-6">{question}</h1>
+        <h1 ref={heading} tabIndex={-1} className="font-display text-title leading-tight font-[600] text-ink mb-6 outline-none">
+          {question}
+        </h1>
         {children}
       </div>
     </main>
@@ -190,6 +221,7 @@ function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own:
         type="search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && shown.length === 1 && onPick(shown[0])}
         placeholder="Type a site name or Site ID"
         aria-label="Find a site"
         autoComplete="off"
@@ -234,10 +266,12 @@ function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own:
 }
 
 /** A site of the volunteer's own, kept only in their uploads' deployments.csv rows. */
-function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAdd: (s: Site) => void }) {
+function NewSiteForm({ code, taken, onPick, onAdd }: { code: string; taken: Site[]; onPick: (s: Site) => void; onAdd: (s: Site) => void }) {
   const [form, setForm] = useState<SiteForm>({ name: '', latitude: '', longitude: '' });
   const [tried, setTried] = useState(false);
-  const { site, problems } = readSiteForm(form, code, taken);
+  const { site, problems, existing } = readSiteForm(form, code, taken);
+  // A name that is already a site is said at once, before the position is typed.
+  const shows = (key: keyof SiteForm) => tried || (key === 'name' && !!existing);
   const field = (key: keyof SiteForm, label: string, autoFocus = false) => (
     <div className="flex flex-col gap-2">
       <label className="flex flex-col gap-2 text-body text-inkSoft">
@@ -255,13 +289,13 @@ function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAd
           autoFocus={autoFocus}
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={tried && !!problems[key]}
+          aria-invalid={shows(key) && !!problems[key]}
           aria-describedby={`${key}-problem`}
           className={`w-full h-12 px-4 border-2 border-ink bg-panel text-lead text-ink ${key === 'name' ? '' : 'font-mono'} ${focusRing}`}
         />
       </label>
       <span id={`${key}-problem`} className="text-body text-warn">
-        {tried && problems[key]}
+        {shows(key) && problems[key]}
       </span>
     </div>
   );
@@ -276,9 +310,17 @@ function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAd
       className="flex flex-col gap-5 max-w-[560px]"
     >
       {field('name', 'Site name', true)}
-      <p className="-mt-2 text-detail text-inkSoft">
-        Site ID: <span className="font-mono text-detail text-ink">{newSiteId(code, form.name) || '–'}</span>
-      </p>
+      {existing ? (
+        <div className="-mt-2">
+          <button type="button" onClick={() => onPick(existing)} className={bigSecondary}>
+            Use {existing.locationName}
+          </button>
+        </div>
+      ) : (
+        <p className="-mt-2 text-detail text-inkSoft">
+          Site ID: <span className="font-mono text-detail text-ink">{newSiteId(code, form.name) || '–'}</span>
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-4">
         {field('latitude', 'Latitude')}
         {field('longitude', 'Longitude')}
@@ -297,6 +339,7 @@ function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAd
 
 function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onPick: (d: string) => void }) {
   const [other, setOther] = useState(date !== daysAgo(0) && date !== daysAgo(1) && date !== guess ? date : '');
+  const ok = /^\d{4}-\d{2}-\d{2}$/.test(other) && other <= daysAgo(0);
   const choice = (iso: string, label: string) => (
     <button onClick={() => onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
       <span>{label}</span>
@@ -318,9 +361,10 @@ function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onP
           value={other}
           max={daysAgo(0)}
           onChange={(e) => setOther(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && ok && onPick(other)}
           className={`h-12 px-3 border border-rule bg-panel text-body text-ink ${focusRing}`}
         />
-        <button disabled={!/^\d{4}-\d{2}-\d{2}$/.test(other) || other > daysAgo(0)} onClick={() => onPick(other)} className={bigPrimary}>
+        <button disabled={!ok} onClick={() => onPick(other)} className={bigPrimary}>
           Next
         </button>
       </div>
@@ -424,7 +468,7 @@ type Problem = { message: string; signIn?: boolean };
 
 function explain(err: unknown): Problem {
   const cause = err instanceof PhotoError ? err.cause : err;
-  if (cause instanceof S3Error && cause.status === 403) return { message: 'You were signed out. Sign in again, then choose the same folder. Photos already uploaded are not uploaded twice.', signIn: true };
+  if (cause instanceof S3Error && cause.status === 403) return { message: 'You were signed out. Sign in again, then upload the same folder. Photos already uploaded are not uploaded twice.', signIn: true };
   if (cause instanceof Error && cause.name === 'NotFoundError') return { message: 'The photos couldn’t be read. Check the folder is still there. Uploading will try again by itself.' };
   return { message: 'Uploading paused for a moment. It will carry on by itself.' };
 }
@@ -488,6 +532,7 @@ function useUpload(session: Session, lab: Lab | undefined, card: CardFile[], sta
     if (!started || !lab) return;
     const stop = new AbortController();
     setError(undefined);
+    setProgress(undefined);
     sendCard({
       session,
       lab,
@@ -522,24 +567,34 @@ function useUpload(session: Session, lab: Lab | undefined, card: CardFile[], sta
  * only once it has settled, changes at most every 15 seconds, and may grow by a
  * quarter at most, so it never leaps from minutes to hours.
  */
-function usePace(progress: Progress | undefined, card: CardFile[]): { speed: string; left: string } {
-  const [pace, setPace] = useState({ speed: '', left: '' });
+function usePace(progress: Progress | undefined, card: CardFile[], paused: boolean): { speed: string; left: string } {
+  const [pace, setPace] = useState(NO_PACE);
   const avgBytes = card.length ? card.reduce((n, c) => n + c.file.size, 0) / card.length : 0;
   const memo = useRef<PaceMemo>(newPaceMemo());
   const latest = useRef(progress);
   latest.current = progress;
+  const stopped = useRef(paused);
+  stopped.current = paused;
   useEffect(() => {
     const id = setInterval(() => {
       const p = latest.current;
-      if (!p || p.phase !== 'sending') return;
+      if (!p || p.phase !== 'sending' || stopped.current) return;
       const next = paceTick(memo.current, p, performance.now(), avgBytes);
       if (next) setPace((old) => ({ speed: next.speed, left: next.left ?? old.left }));
     }, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [avgBytes]);
-  return pace;
+  // Nothing moves while offline or paused; the estimate starts again once it does.
+  useEffect(() => {
+    if (!paused) return;
+    memo.current = newPaceMemo();
+    setPace(NO_PACE);
+  }, [paused]);
+  return paused ? NO_PACE : pace;
 }
+
+const NO_PACE = { speed: '', left: '' };
 
 function counts(upload: Upload, card: CardFile[]) {
   const p = upload.progress;
@@ -567,13 +622,24 @@ function Bar({ pct, thick }: { pct: number; thick?: boolean }) {
 }
 
 /** The upload keeps going above the questions. */
-function UploadBar({ upload, card }: { upload: Upload; card: CardFile[] }) {
+function UploadBar({ upload, card, onSignIn }: { upload: Upload; card: CardFile[]; onSignIn: () => void }) {
   const c = counts(upload, card);
-  const { speed, left } = usePace(upload.progress, card);
+  const { speed, left } = usePace(upload.progress, card, !upload.online || !!upload.error);
+  if (upload.error?.signIn)
+    return (
+      <div className="mb-6 flex flex-col items-start gap-4 px-4 py-4 border border-ruleSoft bg-panel" data-testid="upload-bar">
+        <p role="alert" className="text-body text-warn">
+          {upload.error.message}
+        </p>
+        <button onClick={onSignIn} className={bigPrimary}>
+          Sign in again
+        </button>
+      </div>
+    );
   return (
-    <div className="h-16 mb-6 flex flex-col justify-center gap-2 px-4 border border-ruleSoft bg-panel" data-testid="upload-bar">
+    <div className="min-h-16 mb-6 flex flex-col justify-center gap-2 px-4 py-3 border border-ruleSoft bg-panel" data-testid="upload-bar">
       <Bar pct={c.pct} />
-      <p className="text-detail text-inkSoft tabular-nums truncate">
+      <p className="text-detail text-inkSoft tabular-nums">
         {!upload.online
           ? 'No internet. Uploading will carry on when it’s back.'
           : c.waiting
@@ -586,9 +652,9 @@ function UploadBar({ upload, card }: { upload: Upload; card: CardFile[] }) {
   );
 }
 
-function BigProgress({ upload, card, line }: { upload: Upload; card: CardFile[]; line: string }) {
+function BigProgress({ upload, card, line, onSignIn }: { upload: Upload; card: CardFile[]; line: string; onSignIn: () => void }) {
   const c = counts(upload, card);
-  const { speed, left } = usePace(upload.progress, card);
+  const { speed, left } = usePace(upload.progress, card, !upload.online || !!upload.error);
   const { error, online } = upload;
   return (
     <div className="flex flex-col gap-5">
@@ -606,9 +672,9 @@ function BigProgress({ upload, card, line }: { upload: Upload; card: CardFile[];
           <p role="alert" className="text-lead text-warn">
             {error.message}
           </p>
-          <a href="#" className={bigPrimary}>
-            Back to the start
-          </a>
+          <button onClick={onSignIn} className={`${bigPrimary} px-8`}>
+            Sign in again
+          </button>
         </div>
       ) : !online ? (
         <p role="status" className="text-lead text-warn">
@@ -625,37 +691,46 @@ function BigProgress({ upload, card, line }: { upload: Upload; card: CardFile[];
   );
 }
 
-function Done({ outcome, line, card }: { outcome: Outcome; line: string; card: CardFile[] }) {
-  const all = tally(namesOf(card));
-  const out = tally([...outcome.leftOut, ...outcome.notCleaned, ...outcome.tooBig]);
-  const oneNotCleaned = outcome.notCleaned.length === 1;
-  const saved = { photos: all.photos - out.photos, videos: all.videos - out.videos };
+const SHOWN_NAMES = 5;
+
+/** The files a note is about: a few in a line, the rest behind "and N more". */
+function Names({ names }: { names: string[] }) {
+  const list = (n: string[]) => <span className="font-mono text-detail text-ink break-all">{n.join(', ')}</span>;
+  if (names.length <= SHOWN_NAMES + 1) return <p className="-mt-4">{list(names)}</p>;
+  return (
+    <details className="-mt-4">
+      <summary className={`cursor-pointer text-detail text-inkSoft ${focusRing}`}>
+        {list(names.slice(0, SHOWN_NAMES))} and {names.length - SHOWN_NAMES} more
+      </summary>
+      <p className="mt-1">{list(names.slice(SHOWN_NAMES))}</p>
+    </details>
+  );
+}
+
+function Done({ outcome, card, site, line }: { outcome: Outcome; card: CardFile[]; site: string; line: (count: string) => string }) {
+  const words = doneWords(outcome, card.map((c) => c.path), site);
+  const heading = useFocusHeading(words.heading);
   return (
     <main className="h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-[72px] pb-10 flex flex-col items-start gap-6">
-        <p aria-hidden className="w-16 h-16 grid place-items-center rounded-full bg-ok text-paper text-hero">
-          ✓
-        </p>
-        <h1 className="font-display text-hero leading-tight font-[600] text-ink" data-testid="saved">
-          {uploadedLine(saved, all)}
+        {words.ok && (
+          <p aria-hidden className="w-16 h-16 grid place-items-center rounded-full bg-ok text-paper text-hero">
+            ✓
+          </p>
+        )}
+        <h1 ref={heading} tabIndex={-1} className="font-display text-hero leading-tight font-[600] text-ink outline-none" data-testid="saved">
+          {words.heading}
         </h1>
-        <p className="-mt-2 text-lead text-inkSoft">{line}</p>
-        {outcome.alreadySaved.length > 0 && <p className="text-lead text-inkSoft">{counted(outcome.alreadySaved)} {wasWere(outcome.alreadySaved)} already uploaded before.</p>}
-        {outcome.leftOut.length > 0 && <p className="text-lead text-inkSoft">{counted(outcome.leftOut)} couldn’t be read, so they were left out.</p>}
-        {outcome.notCleaned.length > 0 && (
-          <p className="text-lead text-inkSoft">
-            {counted(outcome.notCleaned)} couldn’t be cleaned of {oneNotCleaned ? 'its' : 'their'} camera data, so{' '}
-            {oneNotCleaned ? 'it wasn’t' : 'they weren’t'} uploaded.
-          </p>
-        )}
-        {outcome.tooBig.length > 0 && (
-          <p className="text-lead text-inkSoft">
-            {counted(outcome.tooBig)} {outcome.tooBig.length === 1 ? 'is' : 'are'} too big to upload (over 256 MB).
-          </p>
-        )}
+        {words.here && <p className="-mt-2 text-lead text-inkSoft">{line(words.here)}</p>}
+        {words.notes.map((n) => (
+          <div key={n.text} className="contents">
+            <p className="text-lead text-inkSoft">{n.text}</p>
+            {n.names && <Names names={n.names} />}
+          </div>
+        ))}
         <div className="mt-4 flex flex-wrap gap-4">
-          {outcome.cardHasPhotos && (
-            <a href={`${TAG_URL}#card=${encodeURIComponent(outcome.deploymentID)}`} className={`${bigPrimary} px-8`}>
+          {words.tagID && (
+            <a href={`${TAG_URL}#card=${encodeURIComponent(words.tagID)}`} className={`${bigPrimary} px-8`}>
               Tag them now
             </a>
           )}

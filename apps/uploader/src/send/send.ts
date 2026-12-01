@@ -34,10 +34,13 @@ export type Progress =
   | { phase: 'reading'; done: number; total: number; startedAt: number }
   | { phase: 'sending' | 'waiting'; done: number; total: number; startedAt: number; sentBefore: number };
 
-/** File names are as on the card. */
+/** Files are named by their path inside the chosen folder. */
 export type Outcome = {
   total: number;
-  alreadySaved: string[];
+  /** Photos whose row is in another upload, or was in this one before; `site` is its location name. They keep that upload. */
+  alreadySaved: { deploymentID: string; site: string; names: string[] }[];
+  /** Second copies of a photo on this card; the first copy is the one stored. */
+  copies: string[];
   /** Files that couldn't be read, decoded, or stored. */
   leftOut: string[];
   /** Videos whose camera data couldn't all be found to remove, so they weren't uploaded. */
@@ -75,6 +78,17 @@ type Job = {
   signal: AbortSignal;
 };
 
+/** Waits for `p`, or rejects once the upload is cancelled. */
+const unlessAborted = <T>(p: Promise<T>, signal: AbortSignal) =>
+  new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    p.then(resolve, reject);
+  });
+
+/** The path inside the chosen folder: "MISC/IMG_0011.JPG". */
+const inFolder = (path: string) => path.slice(path.indexOf('/') + 1);
+
 async function readAll(job: Job, pool: Pool, files: CardFile[], unread: CardFile[]): Promise<void> {
   const total = job.card.length;
   const startedAt = performance.now();
@@ -84,6 +98,12 @@ async function readAll(job: Job, pool: Pool, files: CardFile[], unread: CardFile
   await Promise.all(
     files.map(async (c) => {
       if (job.reads.has(c.file)) return;
+      // An empty file decodes as nothing at all; a 0-byte video would otherwise go up with a placeholder still.
+      if (!c.file.size) {
+        unread.push(c);
+        job.onProgress({ phase: 'reading', done: ++done, total, startedAt });
+        return;
+      }
       try {
         job.reads.set(c.file, await inFlight(c.file.size, () => pool.read(c.file)));
       } catch (err) {
@@ -110,13 +130,15 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const t1 = performance.now();
     const readable = job.card.filter((c) => job.reads.has(c.file));
     const photos = toPhotos(readable, readable.map((c) => job.reads.get(c.file)!), job.lab.timeZone);
-    const leftOut = unread.map((c) => c.file.name);
+    const leftOut = unread.map((c) => inFolder(c.path));
     const notCleaned: string[] = [];
+    /** Which list a photo that didn't go up is in, so its copies join it. */
+    const failed = new Map<string, string[]>();
     const [known, stored] = await Promise.all([
-      readTable(session.bucket, 'media').then((rows) => new Set(rows.map((m) => m.mediaID))),
+      readTable(session.bucket, 'media').then((rows) => new Map(rows.map((m) => [m.mediaID, m.deploymentID]))),
       session.bucket.listKeys('Media/').then((keys) => new Set(keys)),
     ]);
-    const plan = planSend(photos, known, stored);
+    const plan = planSend(photos, new Set(known.keys()), stored);
     const cameraModel = photos.find((p) => p.camera)?.camera;
 
     const total = job.card.length;
@@ -133,11 +155,20 @@ export async function sendCard(job: Job): Promise<Outcome> {
       wrote ||= rows.length > 0;
       const changes: Changes = rows.length
         ? {
-            deployments: (d) => mergeDeployments(d, [{ ...deploymentRow(site, deploymentID, rows, cameraModel), deploymentComments: comments }], 'widen'),
+            // Another tab may have stored some of these photos since the plan; their rows stay, and only the rest shape the deployment.
+            deployments: (d, media) => {
+              const have = new Set(media.map((m) => m.mediaID));
+              const added = rows.filter((r) => !have.has(r.mediaID));
+              if (!added.length) return d;
+              return mergeDeployments(d, [{ ...deploymentRow(site, deploymentID, added, cameraModel), deploymentComments: comments }], 'widen');
+            },
             media: (m) => mergeMedia(m, rows),
           }
         : {};
-      const saved = saving.then(() => savePackage(session.bucket, changes, { personName: session.name, lab: job.lab }));
+      const saved = saving.then(() => {
+        job.signal.throwIfAborted();
+        return savePackage(session.bucket, changes, { personName: session.name, lab: job.lab });
+      });
       saving = saved;
       return saved;
     };
@@ -149,9 +180,10 @@ export async function sendCard(job: Job): Promise<Outcome> {
         await inFlight(photo.file.size, () => putPhoto(shards, photo, missing, pool));
         pending.push(photo);
       } catch (err) {
-        if (err instanceof Error && err.name === NOT_CLEANED) notCleaned.push(photo.file.name);
-        else if (photoProblem(err)) leftOut.push(photo.file.name);
-        else throw new PhotoError(photo.path, err);
+        const list = err instanceof Error && err.name === NOT_CLEANED ? notCleaned : photoProblem(err) ? leftOut : undefined;
+        if (!list) throw new PhotoError(photo.path, err);
+        list.push(inFolder(photo.path));
+        failed.set(photo.mediaID, list);
       }
       job.onProgress({ phase: 'sending', done: ++done, total, startedAt, sentBefore });
       // Long uploads save rows as they go, once the details are in.
@@ -173,21 +205,41 @@ export async function sendCard(job: Job): Promise<Outcome> {
     await saving;
     if (failure) throw failure;
     job.onProgress({ phase: 'waiting', done, total, startedAt, sentBefore });
-    details = await job.details;
+    details = await unlessAborted(job.details, job.signal);
     const { deploymentID } = details;
     for (let i = 0; i < pending.length; i += CHECKPOINT_EVERY) await save(pending.slice(i, i + CHECKPOINT_EVERY));
     // The last save rewrites datapackage.json, repairing an earlier interrupted
     // write. A bucket with no photo rows at all has no package to describe yet.
     const saved = wrote || known.size ? await save([]) : null;
     const t2 = performance.now();
+    const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
+    const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));
+    const sameID = new Map<string, Photo[]>();
+    for (const p of photos) sameID.set(p.mediaID, [...(sameID.get(p.mediaID) ?? []), p]);
+    const alreadySaved = new Map<string, string[]>();
+    const copies: string[] = [];
+    // A photo and its copies share one result: the first copy's.
+    for (const [id, [first, ...rest]] of sameID) {
+      const names = rest.map((p) => inFolder(p.path));
+      const list = failed.get(id);
+      if (list) {
+        list.push(...names);
+        continue;
+      }
+      copies.push(...names);
+      const upload = landed.get(id)!;
+      if (upload !== deploymentID || known.get(id) === deploymentID) alreadySaved.set(upload, [...(alreadySaved.get(upload) ?? []), inFolder(first.path)]);
+    }
     return {
       total,
-      alreadySaved: plan.skip.map((p) => p.file.name),
+      alreadySaved: [...alreadySaved].map(([id, names]) => ({ deploymentID: id, site: siteOf.get(id) ?? id, names })),
+      copies,
       leftOut,
       notCleaned,
-      tooBig: tooBig.map((c) => c.file.name),
+      tooBig: tooBig.map((c) => inFolder(c.path)),
       deploymentID,
-      cardHasPhotos: !!saved?.media.some((m) => m.deploymentID === deploymentID),
+      // This folder's photos, not whatever else that upload already held.
+      cardHasPhotos: photos.some((p) => landed.get(p.mediaID) === deploymentID),
       timings: { readMs: t1 - t0, sendMs: t2 - t1, totalMs: t2 - t0 },
     };
   } finally {

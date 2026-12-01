@@ -14,9 +14,13 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const exclusive = <T>(bucket: Bucket, fn: () => Promise<T>): Promise<T> =>
   globalThis.navigator?.locks ? (navigator.locks.request(`sparcd-next:${bucket.name}`, fn) as Promise<T>) : fn();
 
-export async function readTable<T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T]> {
+async function readFile<T extends Table>(bucket: Bucket, table: T) {
   const text = await bucket.getText(`${table}.csv`);
-  return text === null ? ([] as unknown as PackageRows[T]) : parseTable(table, text);
+  return { text, rows: text === null ? ([] as unknown as PackageRows[T]) : parseTable(table, text) };
+}
+
+export async function readTable<T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T]> {
+  return (await readFile(bucket, table)).rows;
 }
 
 export async function readPackage(bucket: Bucket): Promise<PackageRows> {
@@ -28,12 +32,17 @@ export async function readPackage(bucket: Bucket): Promise<PackageRows> {
   return { deployments, media, observations };
 }
 
-export type Changes = { [T in Table]?: (current: PackageRows[T]) => PackageRows[T] };
+type Change<T extends Table> = (current: PackageRows[T]) => PackageRows[T];
+export type Changes = {
+  /** `media` is media.csv as read under the lock, before this save's own media change. */
+  deployments?: (current: PackageRows['deployments'], media: PackageRows['media']) => PackageRows['deployments'];
+  media?: Change<'media'>;
+  observations?: Change<'observations'>;
+};
 
 /** Re-read, merge, write the whole file. A missing file is written even without a change. */
-async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: (current: PackageRows[T]) => PackageRows[T]) {
-  const text = await bucket.getText(`${table}.csv`);
-  const current = text === null ? ([] as unknown as PackageRows[T]) : parseTable(table, text);
+async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: Change<T>, read = readFile(bucket, table)) {
+  const { text, rows: current } = await read;
   const rows = change ? change(current) : current;
   if (change || text === null) await bucket.putText(`${table}.csv`, serializeTable(table, rows));
   return rows;
@@ -46,8 +55,11 @@ async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: (cu
  */
 export function savePackage(bucket: Bucket, changes: Changes, about: About): Promise<PackageRows> {
   return exclusive(bucket, async () => {
-    const deployments = await saveTable(bucket, 'deployments', changes.deployments);
-    const media = await saveTable(bucket, 'media', changes.media);
+    // Read first, so a deployment change can follow only the media rows this save really adds.
+    const before = await readFile(bucket, 'media');
+    const change = changes.deployments;
+    const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, before.rows)));
+    const media = await saveTable(bucket, 'media', changes.media, Promise.resolve(before));
     const observations = await saveTable(bucket, 'observations', changes.observations);
     const datapackage = buildDatapackage({ name: bucket.name, ...about, deployments, observations });
     await bucket.putText('datapackage.json', json(datapackage));

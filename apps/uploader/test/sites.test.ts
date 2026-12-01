@@ -69,6 +69,17 @@ describe('readSiteForm', () => {
       longitude: expect.stringMatching(/-180 to 180/),
     });
   });
+
+  it('refuses the name of a lab site or one of their own, whatever the case and spacing, and points to it', () => {
+    const own = { locationID: 'ana-juniper-wash', locationName: 'Juniper Wash', latitude: 31.8, longitude: -110.6, deploymentGroups: '' };
+    for (const [name, existing] of [['owl canyon', lab[0]], ['  OWL  Canyon ', lab[0]], ['OwlCanyon', lab[0]], ['juniper wash', own]] as const) {
+      const read = readSiteForm({ name, latitude: '10', longitude: '10' }, 'ana', [...lab, own]);
+      expect(read.site).toBeUndefined();
+      expect(read.existing).toBe(existing);
+      expect(read.problems.name).toBe(`There is already a site called ${existing.locationName}. Use it, or give this one another name.`);
+    }
+    expect(readSiteForm({ name: 'Owl Canyon Rim', latitude: '10', longitude: '10' }, 'ana', lab).existing).toBeUndefined();
+  });
 });
 
 describe('deploymentRow', () => {
