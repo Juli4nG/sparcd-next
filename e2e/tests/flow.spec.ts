@@ -412,7 +412,7 @@ test('finishing an upload says so, and Home keeps it under Tagged', async () => 
   }
   await saved();
   const rail = page.getByRole('complementary', { name: 'Species' });
-  await expect(rail.getByText('All 4 photos tagged.')).toBeVisible();
+  await expect(rail.getByText('All 4 photos and videos tagged.')).toBeVisible();
   await rail.getByRole('link', { name: 'Back to uploads' }).click();
 
   await expect(page.getByRole('heading', { name: 'Uploads', exact: true })).toBeVisible();
@@ -438,6 +438,8 @@ test('uploads from two more sites, for the queue', async () => {
 test("Tag photos opens the upload at the top of Home's list", async () => {
   await page.goto('/tag/');
   await expect(page.getByText(`${PHOTOS - 4 + 2 + 2} photos left to tag in 3 uploads`)).toBeVisible();
+  // Home's first row is the upload the queue opens.
+  await expect(page.getByTestId('card-row').first()).toContainText(/Cholla Flat.*cholla-flat/);
   await page.getByRole('link', { name: 'Tag photos' }).click();
   await expect(page).toHaveURL('/tag/#tag');
   await expect(page.getByRole('heading', { name: /^Cholla Flat – cholla-flat/ })).toBeVisible();
