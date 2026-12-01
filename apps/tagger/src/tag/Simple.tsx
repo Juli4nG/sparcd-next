@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { type Media, type Session, type Species } from '@sparcd/bucket';
 import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
+import type { Helper } from '../data/helpers';
 import type { SaveStatus } from '../data/saver';
 import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
@@ -21,6 +22,7 @@ const FAVORITES = 6;
 const STRIP = 9;
 const UNDO_LIMIT = 50;
 const NONE: PhotoTag[] = [];
+const NO_HELPERS: Helper[] = [];
 const MAX_COUNT = 999;
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
@@ -41,8 +43,22 @@ const useWide = () =>
 /** In the queue: this upload's place in it, the next upload's short line (null after the last), and the way on. */
 export type QueueStep = { at: number; total: number; next: string | null; onNext: () => void };
 
-/** `back` is the way to Home, with its filters. */
-type Props = { session: Session; species: Species[]; card: Card; title: string; tagging: Tagging; back: string; queue?: QueueStep };
+/**
+ * `back` is the way to Home, with its filters. `helpers` are others' tags on the owner's
+ * photos, offered on untagged ones. `actions` sit in the top bar; `note` is a line under it.
+ */
+type Props = {
+  session: Session;
+  species: Species[];
+  card: Card;
+  title: string;
+  tagging: Tagging;
+  back: string;
+  queue?: QueueStep;
+  helpers?: Helper[];
+  actions?: ReactNode;
+  note?: ReactNode;
+};
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
@@ -71,7 +87,7 @@ function useMoveOn(): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
-function Screen({ species, card, title, tagging, back, queue, favorites }: Props & { favorites: Species[] }) {
+function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPERS, actions, note, favorites }: Props & { favorites: Species[] }) {
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
@@ -109,6 +125,15 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
   const shown = !!current && loaded === current.mediaID && settled === current.mediaID;
   const tagged = useMemo(() => photos.filter((p) => tagState(tags.get(p.mediaID)) !== 'untagged').length, [photos, tags]);
   const finished = photos.length > 0 && tagged === photos.length;
+  // The owner's own tags always win: a helper's are offered only where the owner has none.
+  const offers = current && untagged ? helpers.flatMap((h) => (h.tags.has(current.mediaID) ? [{ code: h.code, tags: h.tags.get(current.mediaID)! }] : [])) : [];
+  const adoptable = useMemo(
+    () =>
+      helpers
+        .map((h) => ({ helper: h, ids: photos.filter((p) => h.tags.has(p.mediaID) && tagState(tags.get(p.mediaID)) === 'untagged').map((p) => p.mediaID) }))
+        .filter((a) => a.ids.length),
+    [helpers, photos, tags],
+  );
 
   useEffect(() => {
     const id = current?.mediaID;
@@ -142,8 +167,9 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
     setLoaded(undefined);
   };
 
-  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => {
-    if (!shown) return null;
+  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => (shown ? record(ids, fn, note) : null);
+  /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
+  const record = (ids: string[], fn: (list: PhotoTag[], id: string) => PhotoTag[], note: string) => {
     const before = latest.current;
     const after = tagging.edit(ids, fn);
     if (after === before) return null;
@@ -161,6 +187,14 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
     if (next !== null) moveTo(next);
   };
   const pickSpecies = (s: Species) => apply(s.observationType === 'blank' ? NOTHING : speciesTag(s, count));
+  const adopt = (code: string, theirs: PhotoTag[]) => {
+    if (!current) return;
+    const after = change([current.mediaID], (list) => (tagState(list) === 'untagged' ? theirs : list), `Used ${code}'s tags on ${word} ${no(focus)}`);
+    const next = after && nextAfterTagging(photos, after, focus, untagged, moveOn);
+    if (next !== null) moveTo(next);
+  };
+  const adoptAll = ({ helper, ids }: (typeof adoptable)[number]) =>
+    record(ids, (list, id) => (tagState(list) === 'untagged' ? helper.tags.get(id)! : list), `Used ${helper.code}'s tags on ${photoCount(ids.length)}`);
 
   const undo = () => {
     if (!tagging.canUndo) return;
@@ -272,6 +306,7 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
           <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
           <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
         </div>
+        {actions}
         {queue && (
           <span className="max-sm:hidden shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap">
             Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
@@ -280,6 +315,7 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
         <Progress done={tagged} total={photos.length} />
         <SaveIndicator status={tagging.status} />
       </div>
+      {note && <p className="shrink-0 px-4 py-2 sm:px-5 border-b border-rule text-detail text-inkSoft">{note}</p>}
 
       {grid ? (
         <PhotoGrid
@@ -311,6 +347,19 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
               left ? 'min-[900px]:border-r' : 'min-[900px]:border-l'
             }`}
           >
+            {adoptable.length > 0 && (
+              <div className="flex flex-col items-start gap-2 min-[900px]:pt-3">
+                {adoptable.map((a) => (
+                  <button
+                    key={a.helper.code}
+                    onClick={() => adoptAll(a)}
+                    className={`min-h-10 px-3 py-1.5 border border-ink bg-panel text-left text-body font-[600] text-ink hover:bg-paperHover ${press} ${focusRing}`}
+                  >
+                    Use {a.helper.code}'s tags on {photoCount(a.ids.length, ' untagged')}
+                  </button>
+                ))}
+              </div>
+            )}
             {finished &&
               (queue?.next ? (
                 <div className="flex flex-col items-start gap-3 min-[900px]:pt-3">
@@ -363,6 +412,24 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
               )}
             </div>
 
+            {offers.length > 0 && (
+              <ul aria-label={`Others' tags on this ${word}`} className="border border-rule bg-panel divide-y divide-ruleSoft">
+                {offers.map((o) => (
+                  <li key={o.code} className="flex items-center gap-3 px-3 py-2">
+                    <span className="flex-1 min-w-0 text-body text-ink">
+                      <span className="font-[600]">{o.code}:</span> {o.tags.map((t) => `${nameOf(t)}${t.count > 1 ? ` ×${t.count}` : ''}`).join(', ')}
+                    </span>
+                    <button
+                      onClick={() => adopt(o.code, o.tags)}
+                      className={`shrink-0 h-9 px-3 border border-ink bg-ink text-paper text-body font-[600] hover:opacity-90 ${focusRing}`}
+                    >
+                      Use these
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
             {searching ? (
               <div>
                 <SpeciesRows species={results} applied={applied} letters={letters} onPick={pickFound} empty={`No species matches “${query.trim()}”.`} />
@@ -412,6 +479,7 @@ function Screen({ species, card, title, tagging, back, queue, favorites }: Props
   );
 }
 
+const photoCount = (n: number, kind = '') => `${n.toLocaleString()}${kind} photo${n === 1 ? '' : 's'}`;
 const fullName = (s: Species) => (s.scientificName ? `${s.name} (${s.scientificName})` : s.name);
 const chosen = (on: boolean) => (on ? 'bg-accentSoft border-accent' : 'bg-panel border-rule hover:border-ink');
 

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { PawTrail, focusRing } from '@sparcd/auth-ui';
+import { PawTrail, focusRing, quietLink } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
-import { readCards, type CardSummary } from './data/card';
+import { deploymentLine } from './cardLine';
+import { cardSummaries, readRows, type CardSummary } from './data/card';
+import { readHelpers, type Helper } from './data/helpers';
+import { linkEnded, sharedSummaries, type SharedSummary } from './data/share';
 import { hashOf, matches, queueOf, rangeOfCard, siteOf, type Filters } from './queue';
 
 const ALL = '';
@@ -22,12 +25,21 @@ const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_4.5rem_9.5rem_5.5rem] sm:gap
 /** The filters live in the hash, so they hold through the queue and back. */
 export function Home({ session, filters, onFilters }: { session: Session; filters: Filters; onFilters: (f: Filters) => void }) {
   const [cards, setCards] = useState<CardSummary[] | null>(null);
+  const [shared, setShared] = useState<SharedSummary[]>([]);
+  const [helpers, setHelpers] = useState(new Map<string, Helper[]>());
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<Tab>('left');
 
   useEffect(() => {
-    // An upload still being written has its deployment before any of its photos.
-    readCards(session.bucket).then((all) => setCards(all.filter((c) => c.photos > 0)), () => setFailed(true));
+    readRows(session.bucket).then(
+      (rows) => {
+        // An upload still being written has its deployment before any of its photos.
+        setCards(cardSummaries(rows).filter((c) => c.photos > 0));
+        setShared(sharedSummaries(rows));
+        readHelpers(session.bucket, rows.media).then(setHelpers, () => {});
+      },
+      () => setFailed(true),
+    );
   }, [session]);
 
   const sites = useMemo(() => [...new Set((cards ?? []).map(siteOf))].filter(Boolean).sort(), [cards]);
@@ -116,18 +128,43 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
             <ul className="divide-y divide-rule">
               {shown.map((c) => (
                 <li key={c.deployment.deploymentID} data-testid="card-row">
-                  <Row card={c} href={hashOf({ view: 'card', card: c.deployment.deploymentID, filters })} />
+                  <Row card={c} helpers={helpers.get(c.deployment.deploymentID)} href={hashOf({ view: 'card', card: c.deployment.deploymentID, filters })} />
                 </li>
               ))}
             </ul>
           </div>
+        )}
+
+        {shared.length > 0 && (
+          <section aria-labelledby="shared-with-you" className="flex flex-col gap-3 pt-4">
+            <h2 id="shared-with-you" className="font-display text-heading font-[600] text-ink">
+              Shared with you
+            </h2>
+            <ul className="bg-panel border border-rule divide-y divide-rule">
+              {shared.map((s) => (
+                <li key={s.deployment.deploymentID} data-testid="shared-row" className="flex flex-wrap items-center gap-x-6 gap-y-1 px-4 py-3">
+                  <span className="flex-1 min-w-0">
+                    <span className="block truncate text-body font-[600] text-ink">{deploymentLine(s.deployment)}</span>
+                    <span className="block text-small text-inkSoft">You tagged {plural(s.tagged, 'photo')}</span>
+                  </span>
+                  {s.link && !linkEnded(s.link) ? (
+                    <a href={hashOf({ view: 'share', url: s.link, filters })} className={quietLink}>
+                      Tag →
+                    </a>
+                  ) : (
+                    <span className="text-small text-warn">{s.link ? 'The link has ended' : 'Open the link you were given to tag more'}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </div>
     </main>
   );
 }
 
-function Row({ card: c, href }: { card: CardSummary; href: string }) {
+function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: Helper[]; href: string }) {
   const d = c.deployment;
   const done = c.untagged === 0;
   const range = rangeOfCard(c);
@@ -144,6 +181,11 @@ function Row({ card: c, href }: { card: CardSummary; href: string }) {
           {range && d.locationID && ' · '}
           <span className="font-mono">{d.locationID}</span>
         </span>
+        {helpers && (
+          <span data-testid="helpers" className="max-sm:col-span-2 max-sm:row-start-3 block truncate text-small font-[600] text-ink">
+            {helpers.map((h) => `${h.code} tagged ${h.tags.size.toLocaleString()}`).join(' · ')}
+          </span>
+        )}
       </span>
       <span className="max-sm:hidden text-right text-detail text-ink tabular-nums">
         {c.photos.toLocaleString()}

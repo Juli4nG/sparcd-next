@@ -57,6 +57,10 @@ export function savePackage(bucket: Bucket, changes: Changes, about: About): Pro
 
 const WEEK = 604_800;
 
+/** The share recipes in `shares.json`, oldest first. */
+export const readShares = async (bucket: Bucket): Promise<ShareRecipe[]> =>
+  (JSON.parse((await bucket.getText('shares.json')) ?? '{"shares":[]}') as { shares: ShareRecipe[] }).shares;
+
 /**
  * Generates `shared/<id>/` from the owner's current rows and returns the signed URL of
  * its datapackage.json. The link to hand out is
@@ -105,7 +109,7 @@ export function createShare(bucket: Bucket, deploymentID: string, about: About, 
       positionDecimals: 1,
       image: 'view',
     };
-    const { shares } = JSON.parse((await bucket.getText('shares.json')) ?? '{"shares":[]}') as { shares: ShareRecipe[] };
+    const shares = await readShares(bucket);
     const url = await writeShareFiles(bucket, await readPackage(bucket), share, about);
     await bucket.putText('shares.json', json({ shares: [...shares, share] }));
     return url;

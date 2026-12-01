@@ -4,9 +4,10 @@ import type { Observation, ObservationType, Species, Tag } from '@sparcd/bucket'
  * One species on one photo. `key` identifies it within the photo and in the
  * species list: the scientific name for animals and people, else the type, so
  * "Nothing in this photo" (blank) and Unknown round-trip through rows that
- * carry no scientificName.
+ * carry no scientificName. `by` is the helper whose tag the owner adopted; it
+ * becomes the row's `classifiedBy`.
  */
-export type PhotoTag = { key: string; observationType: ObservationType; scientificName: string; count: number; eventID?: string };
+export type PhotoTag = { key: string; observationType: ObservationType; scientificName: string; count: number; eventID?: string; by?: string };
 
 const named = (type: ObservationType) => type === 'animal' || type === 'human';
 
@@ -24,6 +25,8 @@ export const speciesTag = (s: Species, count = 1): PhotoTag => ({
 export const NOTHING: PhotoTag = { key: 'blank', observationType: 'blank', scientificName: '', count: 1 };
 
 const rowNumber = (o: Observation) => Number(o.observationID.slice(o.observationID.lastIndexOf('-') + 1));
+/** The writer's code, from `<mediaID>-<code>-<n>`: an adopted row names someone else in `classifiedBy`. */
+const writer = (o: Observation) => o.observationID.split('-')[1];
 
 /** Each photo's tags, in the order they were written. */
 export function tagsFromRows(observations: Observation[]): Map<string, PhotoTag[]> {
@@ -39,7 +42,7 @@ export function tagsFromRows(observations: Observation[]): Map<string, PhotoTag[
           const type = o.observationType as ObservationType;
           const scientificName = named(type) ? (o.scientificName ?? '') : '';
           const tag: PhotoTag = { key: tagKey(type, scientificName), observationType: type, scientificName, count: Number(o.count) || 1 };
-          return o.eventID ? { ...tag, eventID: o.eventID } : tag;
+          return { ...tag, ...(o.eventID && { eventID: o.eventID }), ...(o.classifiedBy && o.classifiedBy !== writer(o) && { by: o.classifiedBy }) };
         }),
     );
   }

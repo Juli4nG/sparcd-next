@@ -70,12 +70,12 @@ export function useTagging(session: Session, about: About, card: Card) {
 
   /** Returns every photo's tags after the change. */
   const edit = useCallback(
-    (ids: string[], change: (tags: PhotoTag[]) => PhotoTag[]): Map<string, PhotoTag[]> => {
+    (ids: string[], change: (tags: PhotoTag[], id: string) => PhotoTag[]): Map<string, PhotoTag[]> => {
       const before: Step = new Map();
       const next = new Map(tagsRef.current);
       for (const id of ids) {
         const old = next.get(id) ?? NONE;
-        const updated = change(old);
+        const updated = change(old, id);
         if (sameTags(old, updated)) continue;
         before.set(id, old);
         next.set(id, updated);

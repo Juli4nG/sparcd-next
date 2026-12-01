@@ -9,7 +9,7 @@ the gate and `packages/bucket` are built against.
 
 | bucket | holds | who writes |
 | --- | --- | --- |
-| `sparcd-next-<person code>` | one Camtrap DP package | its owner only |
+| `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing) |
 | `sparcd-next-settings` | lab settings | the lab admin (gate CLI) |
 
 Apps never hard-code a bucket name. With the gate they learn both names from
@@ -27,6 +27,7 @@ Media/<sha256>/thumb.jpg              320 px long side, no EXIF; a still frame f
 Media/<sha256>/view.jpg               1600 px long side, no EXIF; a still frame for a video
 shares.json                           share recipes (sharing only)
 shared/<share id>/...                 one generated package per share
+shared/<share id>/tags/<code>.csv     one helper's tags for that share (drop box)
 ```
 
 An empty bucket has no package files yet. The first saved card writes all four
@@ -280,7 +281,8 @@ The Tagger writes one row per species per photo:
 - `scientificName` is filled for `animal` and `human`, and is empty
   otherwise.
 - `count` is a whole number, 1 or more, and is empty for `blank`.
-- `classificationMethod` is `human`, `classifiedBy` is the person code, and
+- `classificationMethod` is `human`, `classifiedBy` is the person code (a
+  helper's code for a tag the owner adopted, see Sharing), and
   `classificationTimestamp` is the time of the edit.
 - `eventID` is empty, except when one tag is applied to a whole burst. Then
   every row in the burst gets `<deploymentID>-<first 12 hex of the burst's
@@ -451,5 +453,28 @@ A recipient tags while signed in as themselves:
 - A copied media row keeps the share's signed `filePath`, which stops working
   when the share expires (7 days). The tags and rows stay valid; only the
   picture link goes stale.
-- Getting tags back to the owner is the future tagging service, not this
-  build.
+- Each save also sends their tags back to the owner (below).
+
+### Tags back to the owner
+
+The owner's bucket holds one drop box file per helper per share:
+`shared/<share id>/tags/<helper code>.csv`.
+
+- It holds the `observations.csv` header and the helper's current rows for
+  that share's photos, with the share's deploymentIDs (`<share id>-<n>`).
+- The helper's Tagger rewrites the whole file after each save of their own
+  package. A failed write never fails that save, and the next one heals it.
+- Only that helper writes it, and only while the share is live (GATE.md). It
+  isn't a package resource.
+- The owner's Tagger reads the files of every share of an upload in
+  `shares.json`, ended ones too, so finished work stays visible:
+  - `<share id>-<n>` maps back to `recipe.deploymentIDs[n-1]`, and photos
+    match by `mediaID`. A row whose photo isn't in that upload is ignored.
+  - Tags are credited to the code in the file name, never the file's own
+    `classifiedBy`. A file that doesn't parse is skipped.
+  - When an upload was shared more than once, the later share wins for a
+    photo both cover.
+- A helper's tags are offered only on photos the owner hasn't tagged, and
+  nothing is copied in by itself. Adopting them writes ordinary owner rows
+  through the normal save, with `classifiedBy` set to the helper's code. Until
+  then the photo counts as untagged.

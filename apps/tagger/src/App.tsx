@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-ui';
-import type { About, Session, Species } from '@sparcd/bucket';
+import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
 import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
+import { readHelpers, type Helper } from './data/helpers';
+import { BROKEN_LINK, LinkGone, loadShareCard, rememberLink } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
 import { hashOf, queueOf, routeOf, type Filters } from './queue';
+import { endDate, ShareButton } from './tag/Share';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
-/** The hash keeps the place on reload: Home, the queue, or one upload, each with Home's filters (see routeOf). */
+/** The hash keeps the place on reload: Home, the queue, one upload, or a shared one, each with Home's filters (see routeOf). */
 export function App() {
   const [route, setRoute] = useState(() => routeOf(location.hash));
   const [leaving, setLeaving] = useState<{ go: () => void; failed: boolean } | null>(null);
@@ -35,7 +38,7 @@ export function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  const place = route.view === 'card' ? `card:${route.card}` : route.view;
+  const place = route.view === 'card' ? `card:${route.card}` : route.view === 'share' ? `share:${route.url}` : route.view;
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [place]);
@@ -53,6 +56,8 @@ export function App() {
         {(session) =>
           route.view === 'card' ? (
             <CardPage key={place} session={session} cardId={route.card} back={back} />
+          ) : route.view === 'share' ? (
+            <SharePage key={place} session={session} url={route.url} back={back} />
           ) : route.view === 'queue' ? (
             <QueuePage key={hashOf(route)} session={session} filters={route.filters} back={back} leave={leave} />
           ) : (
@@ -117,9 +122,18 @@ function QueuePage({ session, filters, back, leave }: { session: Session; filter
 
 function CardPage({ session, cardId, back, queue }: { session: Session; cardId: string; back: string; queue?: QueueStep }) {
   const [state, setState] = useState<{ card: Card | null; about: About; species: Species[] } | 'failed' | null>(null);
+  const [helpers, setHelpers] = useState<Helper[]>([]);
   useEffect(() => {
     Promise.all([loadSettings(session), loadCard(session, cardId)]).then(
-      ([settings, card]) => setState({ ...settings, card }),
+      ([settings, card]) => {
+        setState({ ...settings, card });
+        // Others' tags come after the photos; the screen works without them.
+        if (card?.own)
+          readHelpers(session.bucket, card.photos, cardId).then(
+            (found) => setHelpers(found.get(cardId) ?? []),
+            () => {},
+          );
+      },
       () => setState('failed'),
     );
   }, [session, cardId]);
@@ -132,12 +146,64 @@ function CardPage({ session, cardId, back, queue }: { session: Session; cardId: 
         These photos aren't here. <a className="text-accent underline" href={back}>Go back to the start</a>.
       </Message>
     );
-  return <CardScreen session={session} about={state.about} species={state.species} card={state.card} back={back} queue={queue} />;
+  return <CardScreen session={session} about={state.about} species={state.species} card={state.card} back={back} queue={queue} helpers={helpers} />;
 }
 
-function CardScreen({ session, about, species, card, back, queue }: { session: Session; about: About; species: Species[]; card: Card; back: string; queue?: QueueStep }) {
+/** An upload someone shared, opened from its link. Tags save to the person's own package and go back to the owner. */
+function SharePage({ session, url, back }: { session: Session; url: string; back: string }) {
+  const [state, setState] = useState<{ card: Card; about: About; species: Species[] } | 'gone' | 'own' | 'failed' | null>(null);
+  useEffect(() => {
+    loadConfig()
+      .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint)]))
+      .then(
+        ([settings, card]) => {
+          // Tagged here, the owner's own photos would move into the share's upload in their package.
+          if (card.share.bucket === session.bucket.name) return setState('own');
+          rememberLink(card.share.id, url);
+          setState({ ...settings, card });
+        },
+        (err) => setState(err instanceof LinkGone ? 'gone' : 'failed'),
+      );
+  }, [session, url]);
+
+  if (!state) return <Message>Loading the photos…</Message>;
+  if (state === 'failed') return <Message warn>We couldn't open these photos. Check your internet connection, then reload the page.</Message>;
+  if (state === 'gone' || state === 'own')
+    return (
+      <Message warn>
+        {state === 'gone' ? BROKEN_LINK : 'This link is to your own photos.'}{' '}
+        <a className="text-accent underline" href={back}>
+          Go to your uploads
+        </a>
+      </Message>
+    );
+  return <CardScreen session={session} about={state.about} species={state.species} card={state.card} back={back} />;
+}
+
+function CardScreen({ session, about, species, card, back, queue, helpers }: {
+  session: Session;
+  about: About;
+  species: Species[];
+  card: Card;
+  back: string;
+  queue?: QueueStep;
+  helpers?: Helper[];
+}) {
   const tagging = useTagging(session, about, card);
-  return <SimpleTag session={session} species={species} card={card} title={deploymentLine(card.deployment)} tagging={tagging} back={back} queue={queue} />;
+  return (
+    <SimpleTag
+      session={session}
+      species={species}
+      card={card}
+      title={deploymentLine(card.deployment)}
+      tagging={tagging}
+      back={back}
+      queue={queue}
+      helpers={helpers}
+      actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
+      note={card.share && `Shared by ${card.share.by}. The link works until ${endDate.format(card.share.ends)}.`}
+    />
+  );
 }
 
 function Leaving({ failed, onRetry, onLeave }: { failed: boolean; onRetry: () => void; onLeave: () => void }) {

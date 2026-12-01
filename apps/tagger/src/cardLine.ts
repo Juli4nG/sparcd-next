@@ -1,4 +1,5 @@
 import type { Deployment } from '@sparcd/bucket';
+import { isShared } from './data/card';
 
 const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -17,10 +18,13 @@ export function cardLine(parts: { range: string; name: string; id: string; date:
   return [parts.range, parts.name, parts.id, longDate(parts.date)].filter(Boolean).join(' – ');
 }
 
+/** The day the card came out of the camera. A shared upload's ID doesn't carry it, so its last photo's day stands in. */
+const dayOf = (d: Deployment) => (isShared(d) ? d.deploymentEnd.slice(0, 10) : d.deploymentID.slice(-10));
+
 export const deploymentLine = (d: Deployment) =>
-  cardLine({ range: rangeOf(d.deploymentGroups), name: d.locationName ?? '', id: d.locationID ?? '', date: d.deploymentID.slice(-10) });
+  cardLine({ range: rangeOf(d.deploymentGroups), name: d.locationName ?? '', id: d.locationID ?? '', date: dayOf(d) });
 
 const shortDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 /** "Owl Canyon, Nov 18": short enough for a button. */
-export const shortLine = (d: Deployment) => `${d.locationName || d.locationID}, ${shortDay.format(new Date(`${d.deploymentID.slice(-10)}T00:00:00Z`))}`;
+export const shortLine = (d: Deployment) => `${d.locationName || d.locationID}, ${shortDay.format(new Date(`${dayOf(d)}T00:00:00Z`))}`;

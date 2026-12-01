@@ -15,6 +15,9 @@ const OWL = { id: 'owl-canyon', name: 'Owl Canyon', groups: 'area:North Slope | 
 const CHOLLA = { id: 'cholla-flat', name: 'Cholla Flat' };
 const JUNIPER = { id: 'juniper-draw', name: 'Juniper Draw', groups: 'area:East Range' };
 const ALL = { site: '', range: '' };
+/** A share link's signed URL, as the owner's Tagger puts it in the fragment. */
+const SIGNED =
+  'https://server.example.org/sparcd-next-ana/shared/aaaaaaaaaaaaaaaaaaaaaaaaaa/datapackage.json?X-Amz-Credential=ana%2F20261119%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Signature=0a+b';
 
 // Newest first, as readCards gives them.
 const cards = [
@@ -52,6 +55,10 @@ describe('routes', () => {
     ['#site=Owl%20Canyon&range=North%20Slope', { view: 'home', filters: { site: 'Owl Canyon', range: 'North Slope' } }],
     ['#tag&range=North%20Slope', { view: 'queue', filters: { site: '', range: 'North Slope' } }],
     ['#card=a%2Bb%26c&site=Rock%20%26%20Roll%2B', { view: 'card', card: 'a+b&c', filters: { site: 'Rock & Roll+', range: '' } }],
+    [
+      `#share=${encodeURIComponent(SIGNED)}`,
+      { view: 'share', url: SIGNED, filters: ALL },
+    ],
   ];
   it.each(routes)('%s', (hash, route) => {
     expect(routeOf(hash)).toEqual(route);

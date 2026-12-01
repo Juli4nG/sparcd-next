@@ -108,6 +108,11 @@ export class Bucket {
     readonly name: string,
   ) {}
 
+  /** Another bucket under the same sign-in: a share owner's, for the helper's tags file. */
+  other(name: string): Bucket {
+    return new Bucket(this.connection, name);
+  }
+
   private path(key?: string): string {
     return `/${encode(this.name)}${key ? `/${key.split('/').map(encode).join('/')}` : ''}`;
   }

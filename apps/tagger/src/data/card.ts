@@ -21,6 +21,7 @@ import {
   type Session,
   type Species,
 } from '@sparcd/bucket';
+import { sendTags } from './share';
 import { tagState, tagsFromRows, toBucketTags, type PhotoTag } from './tags';
 
 export type ImageSize = 'thumb' | 'view' | 'original';
@@ -30,7 +31,8 @@ export type ImageSize = 'thumb' | 'view' | 'original';
  * for a card copied in from a share: those photos aren't the person's, so the
  * owner's filePublic rule doesn't apply. `imageUrl` is where each photo's
  * derived images come from, so a share can sign its own; `fresh` signs anew
- * after an image failed to load.
+ * after an image failed to load. `share` is set on an upload opened from a
+ * share link: who shared it, when the link ends, and where its tags go back to.
  */
 export type Card = {
   deployment: Deployment;
@@ -40,6 +42,7 @@ export type Card = {
   imageUrl: (mediaID: string, size: ImageSize, fresh?: boolean) => Promise<string>;
   /** Every card at this card's site and their tags, to rank the species buttons. */
   site: { cards: Set<string>; observations: Observation[] };
+  share?: { bucket: string; id: string; by: string; ends: number };
 };
 
 export type CardSummary = { deployment: Deployment; photos: number; tagged: number; untagged: number };
@@ -71,7 +74,7 @@ export function cardSummaries(rows: PackageRows): CardSummary[] {
   return [...byCard.values()];
 }
 
-const readRows = async (bucket: Bucket): Promise<PackageRows> => {
+export const readRows = async (bucket: Bucket): Promise<PackageRows> => {
   const [deployments, media, observations] = await Promise.all([readTable(bucket, 'deployments'), readTable(bucket, 'media'), readTable(bucket, 'observations')]);
   return { deployments, media, observations };
 };
@@ -143,7 +146,11 @@ export async function saveTags(
   const media = new Map(card.photos.map((m) => [m.mediaID, m]));
   const rows = ids.flatMap((id) => {
     const tags = tagsOf(id);
-    return tagRows(media.get(id)!, toBucketTags(tags), session.code, { timestamp: editedAt(id) }).map((row, i) => ({ ...row, eventID: tags[i].eventID ?? '' }));
+    return tagRows(media.get(id)!, toBucketTags(tags), session.code, { timestamp: editedAt(id) }).map((row, i) => ({
+      ...row,
+      eventID: tags[i].eventID ?? '',
+      classifiedBy: tags[i].by ?? session.code,
+    }));
   });
   const copies = ids.map((id) => media.get(id)!).filter((m) => !isOwnRow(m) && tagsOf(m.mediaID).length);
   const rowChanges: Changes = {
@@ -154,5 +161,8 @@ export async function saveTags(
       return applyFilePublic(merged, rows, merged.filter((m) => saved.has(m.mediaID) && isOwnRow(m)).map((m) => m.mediaID));
     },
   };
-  await savePackage(session.bucket, { ...rowChanges, observations: (o) => replaceObservations(o, ids, rows) }, about);
+  const written = await savePackage(session.bucket, { ...rowChanges, observations: (o) => replaceObservations(o, ids, rows) }, about);
+  // Not awaited: the owner's copy never holds up or fails the helper's own save.
+  if (card.share)
+    void sendTags(session.bucket, session.code, card.share, written.observations.filter((o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID)));
 }

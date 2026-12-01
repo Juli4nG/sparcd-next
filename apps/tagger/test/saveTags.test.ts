@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readPackage, savePackage, signIn, type Deployment, type Lab, type Media, type Session } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import { saveTags, type Card } from '../src/data/card';
-import type { PhotoTag } from '../src/data/tags';
+import { tagsFromRows, type PhotoTag } from '../src/data/tags';
 
 const lab: Lab = { title: 'Example Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
 const about = { personName: 'Ana', lab };
@@ -52,5 +52,15 @@ describe('saving tags on a shared card', () => {
     await saveTags(session, about, own, [mine.mediaID], () => [deer, fox], () => '2026-11-19T09:00:00-07:00');
     const rows = await readPackage(session.bucket);
     expect(rows.observations.map((o) => [o.scientificName, o.eventID ?? ''])).toEqual([['Odocoileus hemionus', 'burst-1'], ['Vulpes vulpes', '']]);
+  });
+
+  it("credits an adopted tag to its helper in classifiedBy, and reads it back that way", async () => {
+    await savePackage(session.bucket, { deployments: () => [deployment('')], media: () => [mine], observations: () => [] }, about);
+    const deer: PhotoTag = { key: 'Odocoileus hemionus', observationType: 'animal', scientificName: 'Odocoileus hemionus', count: 2, by: 'ben' };
+    const fox: PhotoTag = { key: 'Vulpes vulpes', observationType: 'animal', scientificName: 'Vulpes vulpes', count: 1 };
+    await saveTags(session, about, card({ photos: [mine] }), [mine.mediaID], () => [deer, fox], () => '2026-11-19T09:00:00-07:00');
+    const rows = (await readPackage(session.bucket)).observations;
+    expect(rows.map((o) => [o.observationID.slice(64), o.classifiedBy])).toEqual([['-ana-1', 'ben'], ['-ana-2', 'ana']]);
+    expect(tagsFromRows(rows).get(mine.mediaID)).toEqual([deer, fox]);
   });
 });
