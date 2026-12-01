@@ -97,6 +97,7 @@ export function SendFlow({ session, onSending }: { session: Session; onSending: 
         <NewSiteForm
           code={session.code}
           taken={[...settings.sites, ...settings.own]}
+          onPick={(s) => (setSite(s), setStep('date'))}
           onAdd={(s) => {
             setSettings({ ...settings, own: [...settings.own, s] });
             setSite(s);
@@ -234,10 +235,12 @@ function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own:
 }
 
 /** A site of the volunteer's own, kept only in their uploads' deployments.csv rows. */
-function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAdd: (s: Site) => void }) {
+function NewSiteForm({ code, taken, onPick, onAdd }: { code: string; taken: Site[]; onPick: (s: Site) => void; onAdd: (s: Site) => void }) {
   const [form, setForm] = useState<SiteForm>({ name: '', latitude: '', longitude: '' });
   const [tried, setTried] = useState(false);
-  const { site, problems } = readSiteForm(form, code, taken);
+  const { site, problems, existing } = readSiteForm(form, code, taken);
+  // A name that is already a site is said at once, before the position is typed.
+  const shows = (key: keyof SiteForm) => tried || (key === 'name' && !!existing);
   const field = (key: keyof SiteForm, label: string, autoFocus = false) => (
     <div className="flex flex-col gap-2">
       <label className="flex flex-col gap-2 text-body text-inkSoft">
@@ -255,13 +258,13 @@ function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAd
           autoFocus={autoFocus}
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={tried && !!problems[key]}
+          aria-invalid={shows(key) && !!problems[key]}
           aria-describedby={`${key}-problem`}
           className={`w-full h-12 px-4 border-2 border-ink bg-panel text-lead text-ink ${key === 'name' ? '' : 'font-mono'} ${focusRing}`}
         />
       </label>
       <span id={`${key}-problem`} className="text-body text-warn">
-        {tried && problems[key]}
+        {shows(key) && problems[key]}
       </span>
     </div>
   );
@@ -276,9 +279,17 @@ function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAd
       className="flex flex-col gap-5 max-w-[560px]"
     >
       {field('name', 'Site name', true)}
-      <p className="-mt-2 text-detail text-inkSoft">
-        Site ID: <span className="font-mono text-detail text-ink">{newSiteId(code, form.name) || '–'}</span>
-      </p>
+      {existing ? (
+        <div className="-mt-2">
+          <button type="button" onClick={() => onPick(existing)} className={bigSecondary}>
+            Use {existing.locationName}
+          </button>
+        </div>
+      ) : (
+        <p className="-mt-2 text-detail text-inkSoft">
+          Site ID: <span className="font-mono text-detail text-ink">{newSiteId(code, form.name) || '–'}</span>
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-4">
         {field('latitude', 'Latitude')}
         {field('longitude', 'Longitude')}
