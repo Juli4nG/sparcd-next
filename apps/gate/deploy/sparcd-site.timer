@@ -1,0 +1,9 @@
+[Unit]
+Description=SPARC'd Next: check the deploy branch every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

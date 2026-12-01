@@ -1,0 +1,68 @@
+name: Deploy site
+
+# After the tests pass on main, build the Uploader, Tagger and home page and
+# push them to the `deploy` branch. The VM's sparcd-site.timer serves that
+# branch's newest commit (apps/gate/deploy/site-update.sh). The gate is
+# deployed by hand.
+on:
+  workflow_run:
+    workflows: [Next tests]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+jobs:
+  site:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      # Runs can finish out of order. Only main's newest commit ships; an older
+      # one that finishes late must not replace it.
+      - name: Check this is still main's newest commit
+        id: tip
+        run: |
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" = "$SHA" ]; then echo "ship=true" >> "$GITHUB_OUTPUT"; else echo "main is at $tip now; that commit's run deploys it"; fi
+
+      - if: steps.tip.outputs.ship == 'true'
+        uses: pnpm/action-setup@v4
+      - if: steps.tip.outputs.ship == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: steps.tip.outputs.ship == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.tip.outputs.ship == 'true'
+        run: pnpm --filter uploader --filter tagger build
+
+      - name: Push the site to the deploy branch
+        if: steps.tip.outputs.ship == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p site/home
+          cp -R apps/uploader/dist site/upload
+          cp -R apps/tagger/dist site/tag
+          cp apps/sparcd-home/index.html apps/sparcd-home/favicon.ico apps/sparcd-home/sparcd.png site/home/
+          cp -R apps/sparcd-home/fonts site/home/fonts
+          echo "$SHA" > site/SOURCE
+          cd site
+          git init -q -b deploy
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Site from ${SHA}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:deploy

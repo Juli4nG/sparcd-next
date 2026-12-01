@@ -9,7 +9,6 @@ set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 
 GATE_SRC="$(cd "$(dirname "$0")/.." && pwd)"
-REPO="$(cd "$GATE_SRC/../.." && pwd)"
 APP=/opt/sparcd-next/gate
 ENV_FILE=/etc/sparcd-next/gate.env
 
@@ -37,6 +36,7 @@ if ! command -v caddy >/dev/null; then
 fi
 
 id sparcd >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin sparcd
+id sparcd-site >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin sparcd-site
 
 # Code: owned by root, readable by the service.
 install -d -m 0755 "$APP" "$APP/deploy" "$APP/settings-example"
@@ -69,19 +69,23 @@ done
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 
-# Static files. The home page is apps/sparcd-home as it stands; the Uploader
-# and Tagger builds are copied into upload/ and tag/.
-install -d -m 0755 /srv/sparcd-next/upload /srv/sparcd-next/tag /srv/sparcd-next/home/fonts
-install -m 0644 "$REPO"/apps/sparcd-home/{index.html,favicon.ico,sparcd.png} /srv/sparcd-next/home/
-install -m 0644 "$REPO"/apps/sparcd-home/fonts/* /srv/sparcd-next/home/fonts/
+# The site deploys itself: sparcd-site.timer serves the newest build on the
+# deploy branch from /srv/sparcd-next/site/current.
+install -d -m 0755 /srv/sparcd-next
+install -d -m 0755 -o sparcd-site -g sparcd-site /srv/sparcd-next/site /srv/sparcd-next/site/releases
+install -m 0755 "$GATE_SRC/deploy/site-update.sh" /opt/sparcd-next/site-update.sh
 
 install -m 0644 "$GATE_SRC/deploy/sparcd-gate.service" /etc/systemd/system/sparcd-gate.service
+install -m 0644 "$GATE_SRC/deploy/sparcd-site.service" "$GATE_SRC/deploy/sparcd-site.timer" /etc/systemd/system/
 install -m 0644 "$GATE_SRC/deploy/Caddyfile" /etc/caddy/Caddyfile
 install -d -m 0755 /etc/systemd/system/caddy.service.d
 printf '[Service]\nEnvironment=SITE_ADDRESS=%s\n' "$SITE_ADDRESS" > /etc/systemd/system/caddy.service.d/sparcd.conf
 
 systemctl daemon-reload
 systemctl enable sparcd-gate caddy
+systemctl enable sparcd-site.timer
+systemctl start sparcd-site.service || echo "no site yet; journalctl -u sparcd-site says why"
+systemctl start sparcd-site.timer
 systemctl restart caddy
 if grep -q '^S3_ACCESS_KEY_ID=.\+' "$ENV_FILE"; then
   systemctl restart sparcd-gate

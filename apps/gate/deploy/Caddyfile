@@ -25,7 +25,7 @@
 
 	redir /upload /upload/
 	handle_path /upload/* {
-		root * /srv/sparcd-next/upload
+		root * /srv/sparcd-next/site/current/upload
 		try_files {path} /index.html
 		encode zstd gzip
 		file_server
@@ -33,14 +33,14 @@
 
 	redir /tag /tag/
 	handle_path /tag/* {
-		root * /srv/sparcd-next/tag
+		root * /srv/sparcd-next/site/current/tag
 		try_files {path} /index.html
 		encode zstd gzip
 		file_server
 	}
 
 	handle {
-		root * /srv/sparcd-next/home
+		root * /srv/sparcd-next/site/current/home
 		encode zstd gzip
 		file_server
 	}

@@ -1,0 +1,24 @@
+[Unit]
+Description=SPARC'd Next: serve the newest build from the deploy branch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sparcd-site
+Group=sparcd-site
+ExecStart=/opt/sparcd-next/site-update.sh
+TimeoutStartSec=5min
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/sparcd-next/site
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
