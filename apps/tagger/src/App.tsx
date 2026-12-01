@@ -194,6 +194,7 @@ function CardScreen({ session, about, species, card, back, queue, helpers }: {
       species={species}
       card={card}
       title={deploymentLine(card.deployment)}
+      phoneTitle={deploymentLine(card.deployment, false)}
       tagging={tagging}
       back={back}
       queue={queue}

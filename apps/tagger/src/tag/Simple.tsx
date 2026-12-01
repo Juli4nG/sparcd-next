@@ -53,6 +53,8 @@ type Props = {
   species: Species[];
   card: Card;
   title: string;
+  /** The title at phone width, shorter so the site name fits. */
+  phoneTitle: string;
   tagging: Tagging;
   back: string;
   queue?: QueueStep;
@@ -107,7 +109,7 @@ function useMoveOn(): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
-function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPERS, actions, note, favorites }: Props & { favorites: Species[] }) {
+function Screen({ species, card, title, phoneTitle, tagging, back, queue, helpers = NO_HELPERS, actions, note, favorites }: Props & { favorites: Species[] }) {
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
@@ -329,7 +331,8 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
           <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
         </a>
         <h1 title={title} className="flex-1 min-w-0 font-display text-lead font-[600] text-ink sm:truncate max-sm:text-body max-sm:leading-tight max-sm:line-clamp-2">
-          {title}
+          <span className="max-sm:hidden">{title}</span>
+          <span className="sm:hidden">{phoneTitle}</span>
         </h1>
         <div role="group" aria-label="View" className="shrink-0 flex border border-rule divide-x divide-rule">
           <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
