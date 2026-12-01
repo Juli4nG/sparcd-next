@@ -146,28 +146,31 @@ sudo node --env-file=/etc/sparcd-next/gate.env /opt/sparcd-next/gate/cli.mjs add
   `/etc/sparcd-next/gate.env` (root, 0600, with a fresh `ACCESS_MASTER_KEY`)
   if it doesn't exist, and installs the services and the Caddyfile.
 - Re-running `install.sh` updates the code and keeps the env file. It also
-  restarts Caddy and the gate, so anything in flight retries.
+  restarts Caddy and the gate, which cuts off requests in flight.
 - Then run `deploy/smoke.mjs` against `https://server.example.org` as a demo
   login.
 
 ### Deploys
 
-- **The site deploys itself.** When the Next tests pass on `main`,
-  `.github/workflows/deploy.yml` builds the Uploader, Tagger and home page and
-  force-pushes them to the `deploy` branch. Every minute `sparcd-site.timer`
+- **The site deploys itself.** Whenever the Next tests finish on `main`,
+  `.github/workflows/deploy.yml` takes `main`'s newest commit that passed them,
+  builds the Uploader, Tagger and home page, and force-pushes them to the
+  `deploy` branch. A commit that is overtaken before its tests pass is skipped. Every minute `sparcd-site.timer`
   runs `site-update.sh`, which unpacks a new build into
   `/srv/sparcd-next/site/releases/<commit>/` and moves the `current` symlink to
   it, so all three switch together. `journalctl -u sparcd-site` shows what it
   served and `releases/<commit>/SOURCE` names the `main` commit.
 - Each build also keeps the previous build's hashed files, so a tab opened
-  before the switch can still load its worker.
+  before the switch can still load its worker. App pages are sent with
+  `Cache-Control: no-cache`, so the next load picks up a new build.
 - **The gate is deployed by hand**, because a restart cuts off requests in
   flight. When only `*.mjs` files changed, from the checkout on the VM:
   `sudo install -m 0644 apps/gate/*.mjs apps/gate/package.json /opt/sparcd-next/gate/`
   and `sudo systemctl restart sparcd-gate`. Otherwise re-run `install.sh`.
   Update the gate before merging an app change that needs the new gate.
 - **To roll back**, revert on `main`. For an immediate rollback, run
-  `sudo systemctl stop sparcd-site.timer`, then point `current` at an older
-  folder in `releases/` (the last three are kept). Start the timer again once
-  `main` is fixed.
+  `sudo systemctl stop sparcd-site.timer sparcd-site.service`, then point
+  `current` at an older folder in `releases/` (the last three are kept):
+  `sudo -u sparcd-site ln -sfn releases/<commit> /srv/sparcd-next/site/current`.
+  Start the timer again once the fix is on the `deploy` branch.
 - A fork sets `SITE_REPO=owner/name` in a drop-in for `sparcd-site.service`.

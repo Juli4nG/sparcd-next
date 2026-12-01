@@ -6,6 +6,19 @@
 	auto_https off
 }
 
+# An app page is anything outside assets/. It falls back to the app's
+# index.html and is always revalidated, so a deploy reaches open tabs on their
+# next load. A missing hashed file is a real 404, not the app's HTML.
+(app) {
+	@page not path /assets/*
+	@spa {
+		not path /assets/*
+		not file
+	}
+	rewrite @spa /index.html
+	header @page Cache-Control no-cache
+}
+
 http://:8080 {
 	bind 127.0.0.1
 
@@ -31,18 +44,19 @@ http://:8080 {
 	redir /upload /upload/
 	handle_path /upload/* {
 		root * {$SPARCD_REPO}/apps/uploader/dist
-		try_files {path} /index.html
+		import app
 		file_server
 	}
 
 	redir /tag /tag/
 	handle_path /tag/* {
 		root * {$SPARCD_REPO}/apps/tagger/dist
-		try_files {path} /index.html
+		import app
 		file_server
 	}
 
 	handle {
+		header Cache-Control no-cache
 		root * {$SPARCD_REPO}/apps/sparcd-home
 		file_server
 	}

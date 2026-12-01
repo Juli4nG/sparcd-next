@@ -1,9 +1,13 @@
 name: Deploy site
 
-# After the tests pass on main, build the Uploader, Tagger and home page and
-# push them to the `deploy` branch. The VM's sparcd-site.timer serves that
-# branch's newest commit (apps/gate/deploy/site-update.sh). The gate is
-# deployed by hand.
+# Whenever the Next tests finish on main, publish main's newest commit that
+# passed them: build the Uploader, Tagger and home page and force-push them to
+# the `deploy` branch. The VM's sparcd-site.timer serves that branch
+# (apps/gate/deploy/site-update.sh). The gate is deployed by hand.
+#
+# Each run publishes the tested tip, not the commit that triggered it, so runs
+# that finish out of order or get cancelled in the queue still end on the
+# newest tested commit.
 on:
   workflow_run:
     workflows: [Next tests]
@@ -12,46 +16,56 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: deploy-site
   cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   site:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-
-      # Runs can finish out of order. Only main's newest commit ships; an older
-      # one that finishes late must not replace it.
-      - name: Check this is still main's newest commit
+      - name: Find main's newest tested commit
         id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tip=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$tip" = "$SHA" ]; then echo "ship=true" >> "$GITHUB_OUTPUT"; else echo "main is at $tip now; that commit's run deploys it"; fi
+          tip=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          passed=$(gh run list -R "$GITHUB_REPOSITORY" -w next-test.yml -c "$tip" -e push -s success --json databaseId --jq length)
+          live=$(gh api "repos/$GITHUB_REPOSITORY/commits/deploy" --jq .commit.message 2>/dev/null || true)
+          if [ "$passed" = 0 ]; then echo "main's tip $tip hasn't passed the tests yet; its own run publishes it"
+          elif [ "$live" = "Site from $tip" ]; then echo "$tip is already published"
+          else echo "sha=$tip" >> "$GITHUB_OUTPUT"; fi
 
-      - if: steps.tip.outputs.ship == 'true'
+      # No stored credential, so install and build scripts can't push.
+      - if: steps.tip.outputs.sha
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tip.outputs.sha }}
+          persist-credentials: false
+      - if: steps.tip.outputs.sha
         uses: pnpm/action-setup@v4
-      - if: steps.tip.outputs.ship == 'true'
+      - if: steps.tip.outputs.sha
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      - if: steps.tip.outputs.ship == 'true'
+      - if: steps.tip.outputs.sha
         run: pnpm install --frozen-lockfile
-      - if: steps.tip.outputs.ship == 'true'
+      - if: steps.tip.outputs.sha
         run: pnpm --filter uploader --filter tagger build
 
       - name: Push the site to the deploy branch
-        if: steps.tip.outputs.ship == 'true'
+        if: steps.tip.outputs.sha
         env:
+          SHA: ${{ steps.tip.outputs.sha }}
           TOKEN: ${{ github.token }}
         run: |
           mkdir -p site/home

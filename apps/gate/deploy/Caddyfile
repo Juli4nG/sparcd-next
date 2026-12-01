@@ -1,6 +1,19 @@
 # SPARC'd Next on one origin. Caddy gets the certificate and serves HTTP/2 on
 # 443 by itself. install.sh sets SITE_ADDRESS in a systemd drop-in for caddy.
 
+# An app page is anything outside assets/. It falls back to the app's
+# index.html and is always revalidated, so a deploy reaches open tabs on their
+# next load. A missing hashed file is a real 404, not the app's HTML.
+(app) {
+	@page not path /assets/*
+	@spa {
+		not path /assets/*
+		not file
+	}
+	rewrite @spa /index.html
+	header @page Cache-Control no-cache
+}
+
 {$SITE_ADDRESS} {
 	# Host is part of the signature, so it goes to the gate unchanged.
 	handle /-/* {
@@ -26,7 +39,7 @@
 	redir /upload /upload/
 	handle_path /upload/* {
 		root * /srv/sparcd-next/site/current/upload
-		try_files {path} /index.html
+		import app
 		encode zstd gzip
 		file_server
 	}
@@ -34,12 +47,13 @@
 	redir /tag /tag/
 	handle_path /tag/* {
 		root * /srv/sparcd-next/site/current/tag
-		try_files {path} /index.html
+		import app
 		encode zstd gzip
 		file_server
 	}
 
 	handle {
+		header Cache-Control no-cache
 		root * /srv/sparcd-next/site/current/home
 		encode zstd gzip
 		file_server

@@ -47,8 +47,9 @@ dashboard.
   `http://localhost:8080`; `node apps/gate/local/down.mjs` stops them.
 - Deploy: `apps/gate/deploy/` (Ubuntu VM, Caddy, systemd). Use
   `server.example.org` for example hosts in docs.
-- Merging to `main` deploys the Uploader, Tagger and home page once the Next
-  tests pass (`apps/gate/README.md`, Deploys). The gate is deployed by hand.
+- Merging to `main` deploys the Uploader, Tagger and home page: CI publishes
+  the newest `main` commit that passed the Next tests (`apps/gate/README.md`,
+  Deploys). The gate is deployed by hand.
 
 ## Toolchain
 

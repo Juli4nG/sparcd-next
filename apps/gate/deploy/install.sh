@@ -84,8 +84,9 @@ printf '[Service]\nEnvironment=SITE_ADDRESS=%s\n' "$SITE_ADDRESS" > /etc/systemd
 systemctl daemon-reload
 systemctl enable sparcd-gate caddy
 systemctl enable sparcd-site.timer
-systemctl start sparcd-site.service || echo "no site yet; journalctl -u sparcd-site says why"
+systemctl start sparcd-site.service || true
 systemctl start sparcd-site.timer
+[ -e /srv/sparcd-next/site/current ] || echo "warning: no site to serve yet; journalctl -u sparcd-site says why"
 systemctl restart caddy
 if grep -q '^S3_ACCESS_KEY_ID=.\+' "$ENV_FILE"; then
   systemctl restart sparcd-gate
