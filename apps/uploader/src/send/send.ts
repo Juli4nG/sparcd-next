@@ -34,10 +34,13 @@ export type Progress =
   | { phase: 'reading'; done: number; total: number; startedAt: number }
   | { phase: 'sending' | 'waiting'; done: number; total: number; startedAt: number; sentBefore: number };
 
-/** File names are as on the card. */
+/** Files are named by their path inside the chosen folder. */
 export type Outcome = {
   total: number;
-  alreadySaved: string[];
+  /** Photos already in media.csv, by the upload they're in; `site` is its location name. They keep that upload. */
+  alreadySaved: { deploymentID: string; site: string; names: string[] }[];
+  /** Second copies of a photo on this card; the first copy is the one stored. */
+  copies: string[];
   /** Files that couldn't be read, decoded, or stored. */
   leftOut: string[];
   /** Videos whose camera data couldn't all be found to remove, so they weren't uploaded. */
@@ -74,6 +77,9 @@ type Job = {
   onProgress: (p: Progress) => void;
   signal: AbortSignal;
 };
+
+/** The path inside the chosen folder: "MISC/IMG_0011.JPG". */
+const inFolder = (path: string) => path.slice(path.indexOf('/') + 1);
 
 async function readAll(job: Job, pool: Pool, files: CardFile[], unread: CardFile[]): Promise<void> {
   const total = job.card.length;
@@ -116,13 +122,13 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const t1 = performance.now();
     const readable = job.card.filter((c) => job.reads.has(c.file));
     const photos = toPhotos(readable, readable.map((c) => job.reads.get(c.file)!), job.lab.timeZone);
-    const leftOut = unread.map((c) => c.file.name);
+    const leftOut = unread.map((c) => inFolder(c.path));
     const notCleaned: string[] = [];
     const [known, stored] = await Promise.all([
-      readTable(session.bucket, 'media').then((rows) => new Set(rows.map((m) => m.mediaID))),
+      readTable(session.bucket, 'media').then((rows) => new Map(rows.map((m) => [m.mediaID, m.deploymentID]))),
       session.bucket.listKeys('Media/').then((keys) => new Set(keys)),
     ]);
-    const plan = planSend(photos, known, stored);
+    const plan = planSend(photos, new Set(known.keys()), stored);
     const cameraModel = photos.find((p) => p.camera)?.camera;
 
     const total = job.card.length;
@@ -155,8 +161,8 @@ export async function sendCard(job: Job): Promise<Outcome> {
         await inFlight(photo.file.size, () => putPhoto(shards, photo, missing, pool));
         pending.push(photo);
       } catch (err) {
-        if (err instanceof Error && err.name === NOT_CLEANED) notCleaned.push(photo.file.name);
-        else if (photoProblem(err)) leftOut.push(photo.file.name);
+        if (err instanceof Error && err.name === NOT_CLEANED) notCleaned.push(inFolder(photo.path));
+        else if (photoProblem(err)) leftOut.push(inFolder(photo.path));
         else throw new PhotoError(photo.path, err);
       }
       job.onProgress({ phase: 'sending', done: ++done, total, startedAt, sentBefore });
@@ -186,12 +192,21 @@ export async function sendCard(job: Job): Promise<Outcome> {
     // write. A bucket with no photo rows at all has no package to describe yet.
     const saved = wrote || known.size ? await save([]) : null;
     const t2 = performance.now();
+    const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
+    const alreadySaved = new Map<string, string[]>();
+    const copies: string[] = [];
+    for (const p of plan.skip) {
+      const upload = known.get(p.mediaID);
+      if (upload === undefined) copies.push(inFolder(p.path));
+      else alreadySaved.set(upload, [...(alreadySaved.get(upload) ?? []), inFolder(p.path)]);
+    }
     return {
       total,
-      alreadySaved: plan.skip.map((p) => p.file.name),
+      alreadySaved: [...alreadySaved].map(([id, names]) => ({ deploymentID: id, site: siteOf.get(id) ?? id, names })),
+      copies,
       leftOut,
       notCleaned,
-      tooBig: tooBig.map((c) => c.file.name),
+      tooBig: tooBig.map((c) => inFolder(c.path)),
       deploymentID,
       cardHasPhotos: !!saved?.media.some((m) => m.deploymentID === deploymentID),
       timings: { readMs: t1 - t0, sendMs: t2 - t1, totalMs: t2 - t0 },

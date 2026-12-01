@@ -101,11 +101,22 @@ describe('sendCard', () => {
     store.delete('datapackage.json');
     puts.length = 0;
     const again = await send(session);
-    expect(again.alreadySaved).toEqual(['IMG_1.JPG', 'IMG_2.JPG']);
+    expect(again.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-17', site: 'X', names: ['IMG_1.JPG', 'IMG_2.JPG'] }]);
     expect(again.cardHasPhotos).toBe(true);
     expect(puts).toEqual([]);
     expect(store.has('datapackage.json')).toBe(true);
-    expect((await send(session, 'x_2026-11-18')).cardHasPhotos).toBe(false);
+    const elsewhere = await send(session, 'x_2026-11-18');
+    expect(elsewhere.cardHasPhotos).toBe(false);
+    expect(elsewhere.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-17', site: 'X', names: ['IMG_1.JPG', 'IMG_2.JPG'] }]);
+  });
+
+  it('tells a second copy in the same folder apart from a photo uploaded before, and names files by their path in the folder', async () => {
+    const { session } = fakeSession();
+    const same = (path: string) => ({ path, file: new File(['IMG_1.JPG'], 'IMG_1.JPG') });
+    const outcome = await send(session, 'x_2026-11-17', [same('CARD/IMG_1.JPG'), same('CARD/MISC/IMG_1.JPG'), { path: 'CARD/MISC/BAD.JPG', file: new File(['BAD.JPG'], 'BAD.JPG') }]);
+    expect(outcome.alreadySaved).toEqual([]);
+    expect(outcome.copies).toEqual(['MISC/IMG_1.JPG']);
+    expect(outcome.leftOut).toEqual(['MISC/BAD.JPG']);
   });
 
   it('finishes without writing a package when a fresh bucket gets no usable photo', async () => {

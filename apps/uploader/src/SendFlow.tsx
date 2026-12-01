@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import { S3Error, deploymentId, parseLab, parseSites, readTable, type Lab, type Session, type Site } from '@sparcd/bucket';
 import { Message, PawTrail, TAG_URL, useOnline, bigPrimary, bigSecondary, focusRing, quietLink } from '@sparcd/auth-ui';
 import { cardLine, rangeOf } from './cardLine';
+import { doneWords } from './done';
 import { scanDrop, scanFileList, type CardFile } from './send/scan';
 import { PhotoError, sendCard, type Details, type Outcome, type Progress } from './send/send';
 import { daysAgo, folderOf, guessFromFolder } from './send/folder';
 import { newPaceMemo, paceTick, type PaceMemo } from './send/pace';
 import { newSiteId, ownSites, readSiteForm, splitPosition, type SiteForm } from './send/sites';
-import { files, tally, uploadedLine, wasWere } from './send/words';
+import { files, tally } from './send/words';
 import type { ReadResult } from './workers/photo.worker';
 
 type Step = 'card' | 'site' | 'newSite' | 'date' | 'notes' | 'send';
@@ -142,7 +143,15 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
         </div>
       </Screen>
     );
-  if (upload.outcome) return <Done outcome={upload.outcome} line={line} card={card} />;
+  if (upload.outcome)
+    return (
+      <Done
+        outcome={upload.outcome}
+        card={card}
+        site={site!.locationName}
+        line={(count) => cardLine({ range: rangeOf(site!.deploymentGroups), name: site!.locationName, id: site!.locationID, count, date })}
+      />
+    );
   return (
     <Screen question="Uploading your photos" folder={folder}>
       <BigProgress upload={upload} card={card} line={line} onSignIn={onSignIn} />
@@ -667,37 +676,46 @@ function BigProgress({ upload, card, line, onSignIn }: { upload: Upload; card: C
   );
 }
 
-function Done({ outcome, line, card }: { outcome: Outcome; line: string; card: CardFile[] }) {
-  const all = tally(namesOf(card));
-  const out = tally([...outcome.leftOut, ...outcome.notCleaned, ...outcome.tooBig]);
-  const oneNotCleaned = outcome.notCleaned.length === 1;
-  const saved = { photos: all.photos - out.photos, videos: all.videos - out.videos };
+const SHOWN_NAMES = 5;
+
+/** The files a note is about: a few in a line, the rest behind "and N more". */
+function Names({ names }: { names: string[] }) {
+  const list = (n: string[]) => <span className="font-mono text-detail text-ink break-all">{n.join(', ')}</span>;
+  if (names.length <= SHOWN_NAMES + 1) return <p className="-mt-4">{list(names)}</p>;
+  return (
+    <details className="-mt-4">
+      <summary className={`cursor-pointer text-detail text-inkSoft ${focusRing}`}>
+        {list(names.slice(0, SHOWN_NAMES))} and {names.length - SHOWN_NAMES} more
+      </summary>
+      <p className="mt-1">{list(names.slice(SHOWN_NAMES))}</p>
+    </details>
+  );
+}
+
+function Done({ outcome, card, site, line }: { outcome: Outcome; card: CardFile[]; site: string; line: (count: string) => string }) {
+  const words = doneWords(outcome, card.map((c) => c.path), site);
+  const heading = useFocusHeading(words.heading);
   return (
     <main className="h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-[72px] pb-10 flex flex-col items-start gap-6">
-        <p aria-hidden className="w-16 h-16 grid place-items-center rounded-full bg-ok text-paper text-hero">
-          ✓
-        </p>
-        <h1 className="font-display text-hero leading-tight font-[600] text-ink" data-testid="saved">
-          {uploadedLine(saved, all)}
+        {words.ok && (
+          <p aria-hidden className="w-16 h-16 grid place-items-center rounded-full bg-ok text-paper text-hero">
+            ✓
+          </p>
+        )}
+        <h1 ref={heading} tabIndex={-1} className="font-display text-hero leading-tight font-[600] text-ink outline-none" data-testid="saved">
+          {words.heading}
         </h1>
-        <p className="-mt-2 text-lead text-inkSoft">{line}</p>
-        {outcome.alreadySaved.length > 0 && <p className="text-lead text-inkSoft">{counted(outcome.alreadySaved)} {wasWere(outcome.alreadySaved)} already uploaded before.</p>}
-        {outcome.leftOut.length > 0 && <p className="text-lead text-inkSoft">{counted(outcome.leftOut)} couldn’t be read, so they were left out.</p>}
-        {outcome.notCleaned.length > 0 && (
-          <p className="text-lead text-inkSoft">
-            {counted(outcome.notCleaned)} couldn’t be cleaned of {oneNotCleaned ? 'its' : 'their'} camera data, so{' '}
-            {oneNotCleaned ? 'it wasn’t' : 'they weren’t'} uploaded.
-          </p>
-        )}
-        {outcome.tooBig.length > 0 && (
-          <p className="text-lead text-inkSoft">
-            {counted(outcome.tooBig)} {outcome.tooBig.length === 1 ? 'is' : 'are'} too big to upload (over 256 MB).
-          </p>
-        )}
+        {words.here && <p className="-mt-2 text-lead text-inkSoft">{line(words.here)}</p>}
+        {words.notes.map((n) => (
+          <div key={n.text} className="contents">
+            <p className="text-lead text-inkSoft">{n.text}</p>
+            {n.names && <Names names={n.names} />}
+          </div>
+        ))}
         <div className="mt-4 flex flex-wrap gap-4">
-          {outcome.cardHasPhotos && (
-            <a href={`${TAG_URL}#card=${encodeURIComponent(outcome.deploymentID)}`} className={`${bigPrimary} px-8`}>
+          {words.tagID && (
+            <a href={`${TAG_URL}#card=${encodeURIComponent(words.tagID)}`} className={`${bigPrimary} px-8`}>
               Tag them now
             </a>
           )}
