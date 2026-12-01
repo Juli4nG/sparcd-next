@@ -235,8 +235,8 @@ const LINKS_KEY = 'sparcd-next.tagger.shareLinks';
 
 export const shareIdOf = (d: Deployment) => /share:([a-z2-7]+)/.exec(d.deploymentGroups ?? '')?.[1] ?? '';
 
-/** Share links opened in this browser and who shared each, by share id, so a shared upload can be reopened from Home. */
-function savedLinks(): Record<string, { url: string; by: string }> {
+/** Share links opened in this browser, who shared each and how many photos it held for the person, by share id, so a shared upload can be reopened from Home. */
+function savedLinks(): Record<string, { url: string; by: string; photos?: number }> {
   try {
     return JSON.parse(localStorage.getItem(LINKS_KEY) ?? '{}');
   } catch {
@@ -244,15 +244,19 @@ function savedLinks(): Record<string, { url: string; by: string }> {
   }
 }
 
-export function rememberLink(shareId: string, url: string, by: string): void {
+export function rememberLink(shareId: string, url: string, by: string, photos: number): void {
   try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...savedLinks(), [shareId]: { url, by } }));
+    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...savedLinks(), [shareId]: { url, by, photos } }));
   } catch {
     // Only a convenience: the upload still opens from the link itself.
   }
 }
 
-export type SharedSummary = { deployment: Deployment; tagged: number; link?: string; by?: string };
+/** `by` is who shared it, as the link named them, else their person code; `photos` is how many the link held, when it was opened in this browser. */
+export type SharedSummary = { deployment: Deployment; tagged: number; by: string; link?: string; photos?: number };
+
+// A photo copied in from a share points into its owner's bucket.
+const ownerOf = (m: Media | undefined) => /\/sparcd-next-([a-z0-9]+)\/Media\//.exec(m?.filePath ?? '')?.[1] ?? '';
 
 /** Uploads copied in from shares, newest first, with how many of their photos the person has tagged. */
 export function sharedSummaries(rows: PackageRows): SharedSummary[] {
@@ -263,11 +267,13 @@ export function sharedSummaries(rows: PackageRows): SharedSummary[] {
     .sort((a, b) => instant(b.deploymentEnd) - instant(a.deploymentEnd))
     .map((deployment) => {
       const saved = links[shareIdOf(deployment)];
+      const media = rows.media.filter((m) => m.deploymentID === deployment.deploymentID);
       return {
         deployment,
-        tagged: rows.media.filter((m) => m.deploymentID === deployment.deploymentID && tagState(tags.get(m.mediaID)) !== 'untagged').length,
+        tagged: media.filter((m) => tagState(tags.get(m.mediaID)) !== 'untagged').length,
+        by: saved?.by ?? ownerOf(media[0]),
         link: saved?.url,
-        by: saved?.by,
+        photos: saved?.photos,
       };
     });
 }

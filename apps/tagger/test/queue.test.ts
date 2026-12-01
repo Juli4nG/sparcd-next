@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shortLine } from '../src/cardLine';
+import { sharedLine, shortLine } from '../src/cardLine';
 import type { CardSummary } from '../src/data/card';
 import { hashOf, queueOf, routeOf, type Route } from '../src/queue';
 
@@ -76,4 +76,14 @@ it('shortLine names the site, or its ID, and the day', () => {
   const d = cards[1].deployment;
   expect(shortLine(d)).toBe(`Owl Canyon, ${day}`);
   expect(shortLine({ ...d, locationName: '' })).toBe(`owl-canyon, ${day}`);
+});
+
+it('sharedLine names who shared the upload, its area and its days, and no site', () => {
+  const d = { ...cards[0].deployment, deploymentStart: '2026-04-01T06:00:00-07:00', deploymentEnd: '2026-04-03T18:00:00-07:00' };
+  const days = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).formatRange(
+    new Date('2026-04-01T00:00:00Z'),
+    new Date('2026-04-03T00:00:00Z'),
+  );
+  expect(sharedLine(d, 'Ana')).toBe(`Ana's photos – East Range – ${days}`);
+  expect(sharedLine({ ...d, deploymentGroups: '' }, 'Ana')).toBe(`Ana's photos – ${days}`);
 });

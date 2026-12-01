@@ -119,8 +119,8 @@ test("Ben's Home lists the upload under Shared with you, apart from his own", as
   await expect(ben.getByRole('link', { name: 'Tag photos' })).toHaveCount(0);
   const shared = ben.getByTestId('shared-row');
   await expect(shared).toHaveCount(1);
-  await expect(shared).toContainText('North Slope');
-  await expect(shared).toContainText('Shared by Ana · You tagged 2 photos');
+  await expect(shared).toContainText("Ana's photos – North Slope");
+  await expect(shared).toContainText('You tagged 2 of 3 photos');
   await shared.getByRole('link', { name: 'Tag →' }).click();
   await expect(ben.getByText(/^Shared by Ana\./)).toBeVisible();
   await expect(ben.getByTestId('progress')).toContainText('2 / 3 tagged');

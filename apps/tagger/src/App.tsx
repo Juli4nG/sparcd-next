@@ -5,7 +5,7 @@ import { loadCard, loadSettings, readCards, type Card, type CardSummary } from '
 import { readHelpers, type Helper } from './data/helpers';
 import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
-import { deploymentLine, shortLine } from './cardLine';
+import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
 import { hashOf, queueOf, routeOf, type Filters } from './queue';
@@ -157,7 +157,7 @@ function SharePage({ session, url, back }: { session: Session; url: string; back
       .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint)]))
       .then(
         ([settings, card]) => {
-          rememberLink(card.share.id, url, card.share.by);
+          rememberLink(card.share.id, url, card.share.by, card.photos.length);
           setState({ ...settings, card });
         },
         (err) => setState(err instanceof LinkGone ? { refused: BROKEN_LINK } : err instanceof NothingToTag ? { refused: err.message } : 'failed'),
@@ -193,8 +193,8 @@ function CardScreen({ session, about, species, card, back, queue, helpers }: {
       session={session}
       species={species}
       card={card}
-      title={deploymentLine(card.deployment)}
-      phoneTitle={deploymentLine(card.deployment, false)}
+      title={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment)}
+      phoneTitle={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment, false)}
       tagging={tagging}
       back={back}
       queue={queue}

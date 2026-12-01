@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
-import { deploymentLine } from './cardLine';
+import { sharedLine } from './cardLine';
 import { cardSummaries, loadSettings, readRows, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
 import { linkEnded, sharedSummaries, type SharedSummary } from './data/share';
@@ -58,7 +58,9 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   const summary = !cards
     ? ''
     : !cards.length
-      ? 'No uploads yet.'
+      ? shared.length
+        ? 'Photos others shared with you are below.'
+        : 'No uploads yet.'
       : !matching.length
         ? ''
         : left
@@ -83,26 +85,28 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div role="group" aria-label="Show" className="flex border border-rule divide-x divide-rule">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                aria-pressed={tab === t.id}
-                className={`h-10 px-3 sm:px-4 text-body whitespace-nowrap ${tab === t.id ? 'bg-ink text-paper' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
-              >
-                {t.label} <span className="tabular-nums">({matching.filter((c) => inTab(c, t.id)).length.toLocaleString()})</span>
-              </button>
-            ))}
-          </div>
-          {(sites.length > 1 || ranges.length > 1) && (
-            <div className="flex flex-wrap gap-3">
-              {sites.length > 1 && <Filter label="Site" all="All sites" value={filters.site} options={sites} onChange={(site) => onFilters({ ...filters, site })} />}
-              {ranges.length > 1 && <Filter label="Range" all="All ranges" value={filters.range} options={ranges} onChange={(range) => onFilters({ ...filters, range })} />}
+        {!!cards?.length && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div role="group" aria-label="Show" className="flex border border-rule divide-x divide-rule">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  aria-pressed={tab === t.id}
+                  className={`h-10 px-3 sm:px-4 text-body whitespace-nowrap ${tab === t.id ? 'bg-ink text-paper' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
+                >
+                  {t.label} <span className="tabular-nums">({matching.filter((c) => inTab(c, t.id)).length.toLocaleString()})</span>
+                </button>
+              ))}
             </div>
-          )}
-        </div>
+            {(sites.length > 1 || ranges.length > 1) && (
+              <div className="flex flex-wrap gap-3">
+                {sites.length > 1 && <Filter label="Site" all="All sites" value={filters.site} options={sites} onChange={(site) => onFilters({ ...filters, site })} />}
+                {ranges.length > 1 && <Filter label="Range" all="All ranges" value={filters.range} options={ranges} onChange={(range) => onFilters({ ...filters, range })} />}
+              </div>
+            )}
+          </div>
+        )}
 
         {failed ? (
           <p role="alert" className="text-body text-warn">
@@ -114,7 +118,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
             <p className="text-body text-inkSoft">Loading…</p>
           </div>
         ) : !cards.length ? (
-          <p className="text-body text-inkSoft">Nothing to tag yet. Upload some photos first.</p>
+          !shared.length && <p className="text-body text-inkSoft">Nothing to tag yet. Upload some photos first.</p>
         ) : !shown.length ? (
           <p className={`text-body ${tab === 'left' && !waiting.length ? 'text-ok' : 'text-inkSoft'}`}>
             {!matching.length
@@ -150,9 +154,9 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
               {shared.map((s) => (
                 <li key={s.deployment.deploymentID} data-testid="shared-row" className="flex flex-wrap items-center gap-x-6 gap-y-1 px-4 py-3">
                   <span className="flex-1 min-w-0">
-                    <span className="block truncate text-body font-[600] text-ink">{deploymentLine(s.deployment)}</span>
+                    <span className="block truncate text-body font-[600] text-ink">{sharedLine(s.deployment, s.by)}</span>
                     <span className="block text-small text-inkSoft">
-                      {s.by && `Shared by ${s.by} · `}You tagged {plural(s.tagged, 'photo')}
+                      You tagged {s.photos ? `${s.tagged.toLocaleString()} of ${plural(s.photos, 'photo')}` : plural(s.tagged, 'photo')}
                     </span>
                   </span>
                   {s.link && !linkEnded(s.link) ? (
@@ -163,7 +167,9 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
                       Tag →
                     </a>
                   ) : (
-                    <span className="text-small text-warn">{s.link ? 'The link has ended' : 'Open the link you were given to tag more'}</span>
+                    <span className="text-small text-warn">
+                      {s.link ? 'The link has ended' : `To tag more on this computer, open the link ${s.by ? `${s.by} shared with you` : 'you were given'}.`}
+                    </span>
                   )}
                 </li>
               ))}

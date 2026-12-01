@@ -25,6 +25,12 @@ const dayOf = (d: Deployment) => (isShared(d) ? d.deploymentEnd.slice(0, 10) : d
 export const deploymentLine = (d: Deployment, withRange = true) =>
   cardLine({ range: withRange ? rangeOf(d.deploymentGroups) : '', name: d.locationName ?? '', id: d.locationID ?? '', date: dayOf(d) });
 
+const utc = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+
+/** An upload shared with the person: "Ana's photos – North Slope – April 1 – 3, 2026", from its first and last photo. Its site isn't shared. */
+export const sharedLine = (d: Deployment, by: string) =>
+  [by && `${by}'s photos`, rangeOf(d.deploymentGroups), day.formatRange(utc(d.deploymentStart), utc(d.deploymentEnd))].filter(Boolean).join(' – ');
+
 const shortDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 /** "Owl Canyon, Nov 18": short enough for a button. */
