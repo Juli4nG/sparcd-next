@@ -39,7 +39,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
       (rows) => {
         // An upload still being written has its deployment before any of its photos.
         setCards(cardSummaries(rows).filter((c) => c.photos > 0));
-        setShared(sharedSummaries(rows));
+        setShared(sharedSummaries(rows, session.code));
         const tags = tagsFromRows(rows.observations);
         const untagged = (id: string) => tagState(tags.get(id)) === 'untagged';
         const notes = (found: Map<string, Helper[]>) => new Map([...found].map(([id, list]) => [id, list.map((h) => helperNote(h, untagged)).join(' · ')]));

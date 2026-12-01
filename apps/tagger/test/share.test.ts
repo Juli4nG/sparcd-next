@@ -159,7 +159,7 @@ describe('tags back to the owner', () => {
     const own = await readPackage(ben.bucket);
     expect(own.observations.map((o) => o.mediaID)).toEqual([a.mediaID, b.mediaID]);
     // Opened in another browser: who shared it comes from the photos' bucket, and there is no link or total.
-    expect(sharedSummaries(own)).toEqual([{ deployment: expect.objectContaining({ deploymentID: card.deployment.deploymentID }), tagged: 2, by: 'ana' }]);
+    expect(sharedSummaries(own, 'ben')).toEqual([{ deployment: expect.objectContaining({ deploymentID: card.deployment.deploymentID }), tagged: 2, by: 'ana' }]);
     // Photos copied from this same share stay in it when the link is opened again.
     expect((await loadShareCard(ben, url, endpoint)).photos.map((m) => m.mediaID)).toEqual([a.mediaID, b.mediaID]);
 
@@ -191,9 +191,11 @@ it('Home shows a shared upload opened in this browser with who shared it and how
   const gil = helper('gil');
   const url = await createShare(ana.bucket, id, about);
   const card = await loadShareCard(gil, url, endpoint);
-  rememberLink(card.share.id, url, 'Ana', card.photos.length);
+  rememberLink(card.share.id, url, 'Ana', 'gil', card.photos.length);
+  // Someone else signed in on this browser later and the link held one photo for them; Gil's total stays as it was.
+  rememberLink(card.share.id, url, 'Ana', 'hal', 1);
   await saveTags(gil, { personName: 'Gil', lab }, card, [a.mediaID], () => [NOTHING], at);
-  expect(sharedSummaries(await readPackage(gil.bucket))).toEqual([
+  expect(sharedSummaries(await readPackage(gil.bucket), 'gil')).toEqual([
     { deployment: expect.objectContaining({ deploymentID: card.deployment.deploymentID }), tagged: 1, by: 'Ana', link: url, photos: 2 },
   ]);
   vi.stubGlobal('localStorage', undefined);

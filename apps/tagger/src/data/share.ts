@@ -244,8 +244,11 @@ const LINKS_KEY = 'sparcd-next.tagger.shareLinks';
 
 export const shareIdOf = (d: Deployment) => /share:([a-z2-7]+)/.exec(d.deploymentGroups ?? '')?.[1] ?? '';
 
-/** Share links opened in this browser, who shared each and how many photos it held for the person, by share id, so a shared upload can be reopened from Home. */
-function savedLinks(): Record<string, { url: string; by: string; photos?: number }> {
+/**
+ * Share links opened in this browser and who shared each, by share id, so a shared upload can be
+ * reopened from Home; with how many photos it held for each person who opened it here, by their code.
+ */
+function savedLinks(): Record<string, { url: string; by: string; photos?: Record<string, number> }> {
   try {
     return JSON.parse(localStorage.getItem(LINKS_KEY) ?? '{}');
   } catch {
@@ -253,9 +256,10 @@ function savedLinks(): Record<string, { url: string; by: string; photos?: number
   }
 }
 
-export function rememberLink(shareId: string, url: string, by: string, photos: number): void {
+export function rememberLink(shareId: string, url: string, by: string, code: string, photos: number): void {
   try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...savedLinks(), [shareId]: { url, by, photos } }));
+    const links = savedLinks();
+    localStorage.setItem(LINKS_KEY, JSON.stringify({ ...links, [shareId]: { url, by, photos: { ...links[shareId]?.photos, [code]: photos } } }));
   } catch {
     // Only a convenience: the upload still opens from the link itself.
   }
@@ -267,8 +271,8 @@ export type SharedSummary = { deployment: Deployment; tagged: number; by: string
 // A photo copied in from a share points into its owner's bucket.
 const ownerOf = (m: Media | undefined) => /\/sparcd-next-([a-z0-9]+)\/Media\//.exec(m?.filePath ?? '')?.[1] ?? '';
 
-/** Uploads copied in from shares, newest first, with how many of their photos the person has tagged. */
-export function sharedSummaries(rows: PackageRows): SharedSummary[] {
+/** Uploads copied in from shares, newest first, with how many of their photos the person with this `code` has tagged. */
+export function sharedSummaries(rows: PackageRows, code: string): SharedSummary[] {
   const links = savedLinks();
   const tags = tagsFromRows(rows.observations);
   return rows.deployments
@@ -282,7 +286,7 @@ export function sharedSummaries(rows: PackageRows): SharedSummary[] {
         tagged: media.filter((m) => tagState(tags.get(m.mediaID)) !== 'untagged').length,
         by: saved?.by ?? ownerOf(media[0]),
         link: saved?.url,
-        photos: saved?.photos,
+        photos: saved?.photos?.[code],
       };
     });
 }

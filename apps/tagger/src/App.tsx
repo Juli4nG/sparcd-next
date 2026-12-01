@@ -162,7 +162,7 @@ function SharePage({ session, url, back }: { session: Session; url: string; back
       .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint)]))
       .then(
         ([settings, card]) => {
-          rememberLink(card.share.id, url, card.share.by, card.photos.length);
+          rememberLink(card.share.id, url, card.share.by, session.code, card.photos.length);
           setState({ ...settings, card });
         },
         (err) => setState(err instanceof LinkGone ? { refused: BROKEN_LINK } : err instanceof NothingToTag ? { refused: err.message } : 'failed'),
