@@ -1,15 +1,15 @@
-import { parseTable, readShares, type Bucket, type Media, type Observation } from '@sparcd/bucket';
+import { parseTable, readShares, type Bucket, type Media, type Observation, type Species } from '@sparcd/bucket';
 import { tagsFromRows, type PhotoTag } from './tags';
 
 /** One helper's tags on the owner's photos, by mediaID, ready to adopt: each carries the helper's code as `by`. */
 export type Helper = { code: string; tags: Map<string, PhotoTag[]> };
 
-// A helper writes these files, so only tags the owner could have made are kept.
+// A helper writes these files, so only tags the owner could have made are kept: an animal must be on the lab's list.
 const TYPES = new Set(['animal', 'human', 'unknown', 'blank']);
-const usable = (o: Observation) =>
+const usable = (o: Observation, animals: Set<string>) =>
   TYPES.has(o.observationType) &&
   (o.observationType === 'blank' || /^[1-9]\d{0,2}$/.test(o.count ?? '')) &&
-  !(o.observationType === 'animal' && !o.scientificName);
+  !(o.observationType === 'animal' && !animals.has(o.scientificName ?? ''));
 const MAX_TAGS = 10;
 const MAX_ROWS_PER_PHOTO = 20;
 const DOWNLOADS = 4;
@@ -43,14 +43,15 @@ async function limited<T, R>(items: T[], limit: number, job: (item: T) => Promis
 }
 
 /**
- * Tags helpers sent back for the owner's shares, by the owner's deploymentID.
+ * Tags helpers sent back for the owner's shares, by the owner's deploymentID, keeping animals on the lab's `species` list.
  * Every share counts, ended ones too, so finished work stays. A tag is credited
  * to the code in its file's name, never the file's own classifiedBy; rows for a
  * photo not in that upload are skipped, and so is a file that doesn't parse or
  * holds more than 20 rows per photo of the upload.
  * When an upload was shared more than once, the later share wins for a photo both cover.
  */
-export async function readHelpers(bucket: Bucket, media: Media[], deploymentID?: string): Promise<Map<string, Helper[]>> {
+export async function readHelpers(bucket: Bucket, media: Media[], species: Species[], deploymentID?: string): Promise<Map<string, Helper[]>> {
+  const animals = new Set(species.filter((s) => s.observationType === 'animal').map((s) => s.scientificName));
   const uploadOf = new Map(media.map((m) => [m.mediaID, m.deploymentID]));
   const photosIn = new Map<string, number>();
   for (const m of media) photosIn.set(m.deploymentID, (photosIn.get(m.deploymentID) ?? 0) + 1);
@@ -77,7 +78,7 @@ export async function readHelpers(bucket: Bucket, media: Media[], deploymentID?:
     const ownRows = rows.filter((o) => {
       const n = o.deploymentID.startsWith(`${share.id}-`) ? Number(o.deploymentID.slice(share.id.length + 1)) : NaN;
       const upload = Number.isInteger(n) && n > 0 ? share.deploymentIDs[n - 1] : undefined;
-      return upload && uploadOf.get(o.mediaID) === upload && usable(o);
+      return upload && uploadOf.get(o.mediaID) === upload && usable(o, animals);
     });
     return { code, rows: ownRows };
   });

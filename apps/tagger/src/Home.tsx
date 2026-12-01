@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { deploymentLine } from './cardLine';
-import { cardSummaries, readRows, type CardSummary } from './data/card';
+import { cardSummaries, loadSettings, readRows, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
 import { linkEnded, sharedSummaries, type SharedSummary } from './data/share';
 import { hashOf, matches, queueOf, rangeOfCard, siteOf, type Filters } from './queue';
@@ -39,7 +39,9 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
         // An upload still being written has its deployment before any of its photos.
         setCards(cardSummaries(rows).filter((c) => c.photos > 0));
         setShared(sharedSummaries(rows));
-        readHelpers(session.bucket, rows.media).then(setHelpers, () => {});
+        loadSettings(session)
+          .then(({ species }) => readHelpers(session.bucket, rows.media, species))
+          .then(setHelpers, () => {});
       },
       () => setFailed(true),
     );
