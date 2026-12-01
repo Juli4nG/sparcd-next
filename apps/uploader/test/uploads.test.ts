@@ -118,6 +118,13 @@ describe('ownUploads', () => {
     expect(ownUploads([old, shared, newest, mid]).map((d) => d.deploymentID)).toEqual(['c_2026-11-17', 'b_2026-11-10', 'a_2026-11-01']);
   });
 
+  it('goes by the date the volunteer gave each upload, not the time of its last photo', () => {
+    const lateCard = dep('zz_2026-11-30', '2026-04-01T07:00:00-07:00');
+    const early = dep('aa_2026-11-02', '2026-11-12T07:00:00-07:00');
+    const sameDay = dep('mm_2026-11-30', '2026-04-02T07:00:00-07:00');
+    expect(ownUploads([early, lateCard, sameDay]).map((d) => d.deploymentID)).toEqual(['mm_2026-11-30', 'zz_2026-11-30', 'aa_2026-11-02']);
+  });
+
   it('recognizes a share marker among other groups, with or without spaces', () => {
     const groups = ['share:k', 'area: X|share:k', 'area: X| share:k', 'a|b|share:k'];
     for (const g of groups) expect(ownUploads([dep('x_2026-01-01', '2026-01-01T07:00:00-07:00', g)])).toEqual([]);
