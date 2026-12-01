@@ -534,24 +534,34 @@ function useUpload(session: Session, lab: Lab | undefined, card: CardFile[], sta
  * only once it has settled, changes at most every 15 seconds, and may grow by a
  * quarter at most, so it never leaps from minutes to hours.
  */
-function usePace(progress: Progress | undefined, card: CardFile[]): { speed: string; left: string } {
-  const [pace, setPace] = useState({ speed: '', left: '' });
+function usePace(progress: Progress | undefined, card: CardFile[], paused: boolean): { speed: string; left: string } {
+  const [pace, setPace] = useState(NO_PACE);
   const avgBytes = card.length ? card.reduce((n, c) => n + c.file.size, 0) / card.length : 0;
   const memo = useRef<PaceMemo>(newPaceMemo());
   const latest = useRef(progress);
   latest.current = progress;
+  const stopped = useRef(paused);
+  stopped.current = paused;
   useEffect(() => {
     const id = setInterval(() => {
       const p = latest.current;
-      if (!p || p.phase !== 'sending') return;
+      if (!p || p.phase !== 'sending' || stopped.current) return;
       const next = paceTick(memo.current, p, performance.now(), avgBytes);
       if (next) setPace((old) => ({ speed: next.speed, left: next.left ?? old.left }));
     }, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [avgBytes]);
-  return pace;
+  // Nothing moves while offline or paused; the estimate starts again once it does.
+  useEffect(() => {
+    if (!paused) return;
+    memo.current = newPaceMemo();
+    setPace(NO_PACE);
+  }, [paused]);
+  return paused ? NO_PACE : pace;
 }
+
+const NO_PACE = { speed: '', left: '' };
 
 function counts(upload: Upload, card: CardFile[]) {
   const p = upload.progress;
@@ -581,11 +591,11 @@ function Bar({ pct, thick }: { pct: number; thick?: boolean }) {
 /** The upload keeps going above the questions. */
 function UploadBar({ upload, card }: { upload: Upload; card: CardFile[] }) {
   const c = counts(upload, card);
-  const { speed, left } = usePace(upload.progress, card);
+  const { speed, left } = usePace(upload.progress, card, !upload.online || !!upload.error);
   return (
-    <div className="h-16 mb-6 flex flex-col justify-center gap-2 px-4 border border-ruleSoft bg-panel" data-testid="upload-bar">
+    <div className="min-h-16 mb-6 flex flex-col justify-center gap-2 px-4 py-3 border border-ruleSoft bg-panel" data-testid="upload-bar">
       <Bar pct={c.pct} />
-      <p className="text-detail text-inkSoft tabular-nums truncate">
+      <p className="text-detail text-inkSoft tabular-nums">
         {!upload.online
           ? 'No internet. Uploading will carry on when it’s back.'
           : c.waiting
@@ -600,7 +610,7 @@ function UploadBar({ upload, card }: { upload: Upload; card: CardFile[] }) {
 
 function BigProgress({ upload, card, line, onSignIn }: { upload: Upload; card: CardFile[]; line: string; onSignIn: () => void }) {
   const c = counts(upload, card);
-  const { speed, left } = usePace(upload.progress, card);
+  const { speed, left } = usePace(upload.progress, card, !upload.online || !!upload.error);
   const { error, online } = upload;
   return (
     <div className="flex flex-col gap-5">
