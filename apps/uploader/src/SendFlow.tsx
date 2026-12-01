@@ -82,7 +82,7 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
     );
   if (step === 'site')
     return (
-      <Screen question="Where was the camera?" folder={folder} bar={bar}>
+      <Screen onBack={() => (setStarted(false), setStep('card'))} question="Where was the camera?" folder={folder} bar={bar}>
         <SitePicker
           sites={settings.sites}
           own={settings.own}
@@ -150,7 +150,21 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
   );
 }
 
+/**
+ * A step changes the screen under the keyboard, so focus moves to the new
+ * heading, unless the step already put it in a field.
+ */
+function useFocusHeading(key: string) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) heading.current?.focus();
+  }, [key]);
+  return heading;
+}
+
 function Screen({ question, back, onBack, folder, bar, children }: { question: string; back?: string; onBack?: () => void; folder?: string; bar?: ReactNode; children: ReactNode }) {
+  const heading = useFocusHeading(question);
   return (
     <main className="h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-6 pb-10">
@@ -172,7 +186,9 @@ function Screen({ question, back, onBack, folder, bar, children }: { question: s
           )}
         </div>
         {bar}
-        <h1 className="font-display text-title leading-tight font-[600] text-ink mb-6">{question}</h1>
+        <h1 ref={heading} tabIndex={-1} className="font-display text-title leading-tight font-[600] text-ink mb-6 outline-none">
+          {question}
+        </h1>
         {children}
       </div>
     </main>
@@ -192,6 +208,7 @@ function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own:
         type="search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && shown.length === 1 && onPick(shown[0])}
         placeholder="Type a site name or Site ID"
         aria-label="Find a site"
         autoComplete="off"
@@ -309,6 +326,7 @@ function NewSiteForm({ code, taken, onPick, onAdd }: { code: string; taken: Site
 
 function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onPick: (d: string) => void }) {
   const [other, setOther] = useState(date !== daysAgo(0) && date !== daysAgo(1) && date !== guess ? date : '');
+  const ok = /^\d{4}-\d{2}-\d{2}$/.test(other) && other <= daysAgo(0);
   const choice = (iso: string, label: string) => (
     <button onClick={() => onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
       <span>{label}</span>
@@ -330,9 +348,10 @@ function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onP
           value={other}
           max={daysAgo(0)}
           onChange={(e) => setOther(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && ok && onPick(other)}
           className={`h-12 px-3 border border-rule bg-panel text-body text-ink ${focusRing}`}
         />
-        <button disabled={!/^\d{4}-\d{2}-\d{2}$/.test(other) || other > daysAgo(0)} onClick={() => onPick(other)} className={bigPrimary}>
+        <button disabled={!ok} onClick={() => onPick(other)} className={bigPrimary}>
           Next
         </button>
       </div>
@@ -500,6 +519,7 @@ function useUpload(session: Session, lab: Lab | undefined, card: CardFile[], sta
     if (!started || !lab) return;
     const stop = new AbortController();
     setError(undefined);
+    setProgress(undefined);
     sendCard({
       session,
       lab,
