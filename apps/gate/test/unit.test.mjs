@@ -832,4 +832,23 @@ describe('settings put', () => {
     await assert.rejects(put({ 'lab.json': '{"volunteerSites":"no"}' }), /volunteerSites/);
     assert.deepEqual(puts, []);
   });
+
+  test('a list the Uploader could not read, or a stored lab.json out of range, is refused before anything is written', async (t) => {
+    const { puts, put } = await setup(t, { 'lab.json': '{"title":"t","sitePositionDecimals":6}' });
+    await assert.rejects(put({ 'sites.csv': EXACT }), /sitePositionDecimals/);
+    await assert.rejects(put({ 'sites.csv': EXACT.replace('locationName', 'name') }), /no locationName column/);
+    await assert.rejects(put({ 'sites.csv': EXACT.replace('deploymentGroups', 'latitude') }), /repeats a column/);
+    const withUncertainty = 'locationID,locationName,latitude,longitude,coordinateUncertainty\nowl,Owl,31.8,-110.6,about 10 km\n';
+    await assert.rejects(put({ 'sites.csv': withUncertainty }), /coordinateUncertainty "about 10 km"/);
+    assert.deepEqual(puts, []);
+  });
+
+  test('a write storage refuses stops the command, so the public list never runs ahead of access/', async (t) => {
+    const { store, put } = await setup(t);
+    globalThis.fetch.mock.mockImplementation(async (req) => (req.method === 'PUT'
+      ? new Response('', { status: 409 })
+      : new Response('', { status: 404 })));
+    await assert.rejects(put({ 'sites.csv': EXACT }), /refused access\/sites\.csv/);
+    assert.equal(store.has('sites.csv'), false);
+  });
 });

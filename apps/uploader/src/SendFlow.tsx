@@ -181,10 +181,9 @@ function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own:
   const [query, setQuery] = useState('');
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const mine = new Set(own.map((s) => s.locationID));
-  const rank = (s: Site) => (s.locationID === chosen?.locationID ? 0 : mine.has(s.locationID) ? 2 : 1);
   const shown = [...sites, ...own]
     .filter((s) => words.every((w) => `${s.locationName} ${s.locationID}`.toLowerCase().includes(w)))
-    .sort((a, b) => rank(a) - rank(b) || a.locationName.localeCompare(b.locationName));
+    .sort((a, b) => Number(b.locationID === chosen?.locationID) - Number(a.locationID === chosen?.locationID) || a.locationName.localeCompare(b.locationName));
   return (
     <div className="flex flex-col gap-4">
       <input
@@ -245,7 +244,14 @@ function NewSiteForm({ code, taken, onAdd }: { code: string; taken: Site[]; onAd
         {label}
         <input
           value={form[key]}
-          onChange={(e) => setForm({ ...form, [key]: e.target.value, ...(key !== 'name' && splitPosition(e.target.value)) })}
+          onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+          // Only a paste splits a pair: typed, "31,5" is a decimal comma to correct, not two numbers.
+          onPaste={(e) => {
+            const pair = key !== 'name' && splitPosition(e.clipboardData.getData('text'));
+            if (!pair) return;
+            e.preventDefault();
+            setForm({ ...form, ...pair });
+          }}
           autoFocus={autoFocus}
           autoComplete="off"
           spellCheck={false}

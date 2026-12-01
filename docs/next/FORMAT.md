@@ -87,6 +87,14 @@ share.
 | --- | --- | --- | --- | --- | --- | --- |
 | `coordinateUncertainty` | 80000 | 8000 | 800 | 80 | 8 | 1 |
 
+Rounding covers what people read from then on. Uploads made earlier keep the
+positions they were made with, and an Uploader already open keeps the list it
+loaded until it reloads.
+
+The list must have the `locationID`, `locationName`, `latitude` and
+`longitude` columns, with no column named twice. A `coordinateUncertainty`
+column, when the lab gives one, holds whole meters or is empty.
+
 A volunteer can also add a site of their own in the Uploader:
 
 - Its `locationID` is their person code, a hyphen and a slug of the name they

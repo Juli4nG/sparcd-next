@@ -18,8 +18,13 @@ describe('ownSites', () => {
   it('lists each site the volunteer added once, with the position they typed', () => {
     const rows = [row('owl-canyon', '2026-11-01', '31.9', '-110.7'), row('ana-creek-bend', '2026-11-02'), row('ana-creek-bend', '2026-11-09'), row('', '2026-11-03')];
     expect(ownSites(rows, 'ana', lab)).toEqual([
-      { locationID: 'ana-creek-bend', locationName: 'Creek Bend', latitude: 31.84213, longitude: -110.61942, deploymentGroups: '' },
+      { locationID: 'ana-creek-bend', locationName: 'Creek Bend', latitude: 31.84213, longitude: -110.61942, coordinateUncertainty: '', deploymentGroups: '' },
     ]);
+  });
+
+  it('keeps the uncertainty a row was made with, so a rounded position never comes back as exact', () => {
+    const rounded = { ...row('ana-ridge', '2026-11-01', '31.8', '-110.6'), coordinateUncertainty: '8000' };
+    expect(ownSites([rounded], 'ana', lab)[0].coordinateUncertainty).toBe('8000');
   });
 
   it('leaves out lab sites, including ones the lab has since dropped, and other people\'s sites', () => {

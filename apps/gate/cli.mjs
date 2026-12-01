@@ -66,16 +66,25 @@ function csvRows(text) {
 
 const csvCell = (v) => (/[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
 
-/** Sites keyed by header name, after checking every position is a number in range. */
+/** Sites keyed by header name, after checking what the Uploader's parser and the package need. */
 function checkSites(text) {
   const [header = [], ...body] = csvRows(text);
+  for (const column of ['locationID', 'locationName', 'latitude', 'longitude']) {
+    if (!header.includes(column)) throw new Error(`sites.csv has no ${column} column`);
+  }
+  if (new Set(header).size !== header.length) throw new Error('sites.csv repeats a column name');
   const sites = body.map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ''])));
   sites.forEach((site, i) => {
     for (const [column, limit] of [['latitude', 90], ['longitude', 180]]) {
-      const value = (site[column] ?? '').trim();
+      const value = site[column].trim();
       if (!/^-?\d+(\.\d+)?$/.test(value) || Math.abs(Number(value)) > limit) {
         throw new Error(`sites.csv line ${i + 2}: ${column} "${value}" is not a number from -${limit} to ${limit}`);
       }
+    }
+    // The Uploader copies it into deployments.csv, where it is a whole number of meters.
+    const uncertainty = (site.coordinateUncertainty ?? '').trim();
+    if (uncertainty && !/^[1-9]\d*$/.test(uncertainty)) {
+      throw new Error(`sites.csv line ${i + 2}: coordinateUncertainty "${uncertainty}" is not a whole number of meters`);
     }
   });
   return { header, sites };
@@ -291,14 +300,18 @@ export function openAdmin(env = process.env) {
       const exact = given.get('sites.csv')
         ?? (lab && (await readSetting(EXACT_SITES) ?? await readSetting('sites.csv')));
       const sites = exact && checkSites(exact.toString('utf8'));
+      const decimals = sites && (lab ?? checkLab((await upstream.getJson(guarded(settings), 'lab.json')).value ?? {})).sitePositionDecimals;
+      const put = async (key, bytes) => {
+        if (!(await upstream.put(guarded(settings), key, bytes, { contentType: SETTINGS_FILES[basename(key)] }))) {
+          throw new Error(`storage refused ${key}; nothing after it was written, so run the command again`);
+        }
+      };
       if (sites) {
-        const csv = SETTINGS_FILES['sites.csv'];
-        const decimals = (lab ?? (await upstream.getJson(settings, 'lab.json')).value)?.sitePositionDecimals;
-        await upstream.put(guarded(settings), EXACT_SITES, exact, { contentType: csv });
-        await upstream.put(settings, 'sites.csv', decimals === undefined ? exact : roundedSites(sites, decimals), { contentType: csv });
+        await put(EXACT_SITES, exact);
+        await put('sites.csv', decimals === undefined ? exact : roundedSites(sites, decimals));
       }
       for (const [name, bytes] of given) {
-        if (name !== 'sites.csv') await upstream.put(guarded(settings), name, bytes, { contentType: SETTINGS_FILES[name] });
+        if (name !== 'sites.csv') await put(name, bytes);
       }
     },
   };

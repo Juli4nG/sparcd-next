@@ -11,7 +11,14 @@ export function ownSites(deployments: Deployment[], code: string, labSites: Site
   for (const d of deployments) {
     const id = d.locationID ?? '';
     if (!id.startsWith(`${code}-`) || lab.has(id)) continue;
-    own.set(id, { locationID: id, locationName: d.locationName ?? '', latitude: Number(d.latitude), longitude: Number(d.longitude), deploymentGroups: '' });
+    own.set(id, {
+      locationID: id,
+      locationName: d.locationName ?? '',
+      latitude: Number(d.latitude),
+      longitude: Number(d.longitude),
+      coordinateUncertainty: d.coordinateUncertainty ?? '',
+      deploymentGroups: '',
+    });
   }
   return [...own.values()];
 }
