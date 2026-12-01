@@ -100,8 +100,8 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
   const [count, setCount] = useState(1);
   const [loaded, setLoaded] = useState<string>();
   const [settled, setSettled] = useState<string>();
-  const [receipt, setReceiptState] = useState<{ text: string; n: number } | null>(null);
-  const setReceipt = (text: string) => setReceiptState((r) => ({ text, n: (r?.n ?? 0) + 1 }));
+  const [receipt, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number } | null>(null);
+  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done') => setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1 }));
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
   const [brighten, setBrighten] = useState(0);
@@ -167,7 +167,13 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
     setLoaded(undefined);
   };
 
-  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => (shown ? record(ids, fn, note) : null);
+  /** A press before the photo shows tags nothing, and says so: a fast run of keys would otherwise vanish. */
+  const tooEarly = () => setReceipt(`Not tagged: ${word} ${no(focus)} hadn't shown yet.`, 'early');
+  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => {
+    if (shown) return record(ids, fn, note);
+    tooEarly();
+    return null;
+  };
   /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
   const record = (ids: string[], fn: (list: PhotoTag[], id: string) => PhotoTag[], note: string) => {
     const before = latest.current;
@@ -201,7 +207,7 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
     tagging.undo();
     const back = undoFocus.current.pop();
     if (back !== undefined) moveTo(back);
-    setReceipt('Undone');
+    setReceipt('Undone', 'undone');
   };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -243,7 +249,10 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
   /** A species picked from the filter's matches; the filter empties so the buttons come back. */
   const pickFound = (s: Species) => {
     // Before the photo has shown nothing is tagged, so the query stays for another try.
-    if (!shown) return false;
+    if (!shown) {
+      tooEarly();
+      return false;
+    }
     pickSpecies(s);
     setQuery('');
     return true;
@@ -271,8 +280,8 @@ function Screen({ species, card, title, tagging, back, queue, helpers = NO_HELPE
         </span>
         <span role="status" className="flex-1 min-w-0 text-body text-ink" data-testid="receipt">
           {receipt && (
-            <span key={receipt.n} className="fn-rise block truncate">
-              {receipt.text !== 'Undone' && (
+            <span key={receipt.n} className={`fn-rise block truncate ${receipt.kind === 'early' ? 'text-warn' : ''}`}>
+              {receipt.kind === 'done' && (
                 <span className="text-ok" aria-hidden>
                   ✓{' '}
                 </span>
