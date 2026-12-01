@@ -72,7 +72,8 @@ test('Ana uploads three photos and makes a share link for them', async () => {
 
   await ana.getByRole('button', { name: 'Share' }).click();
   const dialog = ana.getByRole('dialog', { name: 'Share for tagging' });
-  await expect(dialog).toContainText('Anyone with this link can tag these photos for 7 days, signed in as themselves.');
+  await expect(dialog).toContainText('Anyone with this link can see these photos for 7 days, without signing in.');
+  await expect(dialog).toContainText('Only photos you've tagged Human are left out.');
   await expect(dialog.getByRole('textbox', { name: 'Share link' })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Create link' }).click();
   await expect(dialog).toContainText('New link. Works until');
