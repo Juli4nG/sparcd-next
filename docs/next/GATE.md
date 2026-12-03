@@ -168,7 +168,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     file over 8 MiB or that doesn't parse is refused.
   - ListObjectsV2 with a prefix that is `tags/` or starts with it.
   - PutObject of exactly `tags/<deploymentID>/<their own code>.csv`, under the
-    same limits as a share's tags file (size, content type, headers, query),
+    same limits as a share's tags file (content type, headers, query) but up to
+    20 MiB,
     when the owner's `media.csv` has an authorized photo in that deployment.
     Besides its content type it must carry exactly one of `If-Match: <etag>`
     and `If-None-Match: *`, signed. It goes upstream, so a lost update is a

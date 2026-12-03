@@ -12,29 +12,32 @@ const DROP_KEY = /^shared\/([a-z2-7]{26})\/tags\/([a-z][a-z0-9]{1,19})\.csv$/;
 export const LAB_TAGS_KEY = /^tags\/([a-z0-9]+(?:-[a-z0-9]+)*_\d{4}-\d{2}-\d{2})\/([a-z][a-z0-9]{1,19})\.csv$/;
 export const DROP_MAX_BYTES = 5 * 1024 * 1024;
 export const DROP_CONTENT_TYPE = 'text/csv; charset=utf-8';
-export const TOO_LARGE = 'a tags file is at most 5 MiB';
+/** Lab tagging's file covers a whole upload: 5,000 photos with several species each. */
+export const LAB_TAGS_MAX_BYTES = 20 * 1024 * 1024;
+export const TOO_LARGE = 'a tags file is at most 5 MiB for a share, 20 MiB for lab tagging';
 const SHARES_MAX_BYTES = 1024 * 1024;
 const SHARES_TTL_MS = 30_000;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 /** A PUT of a tags file into another person's bucket whose declared length is already over the limit. */
 export const dropTooLarge = (person, { method, bucket, key, length }) =>
-  method === 'PUT' && length > DROP_MAX_BYTES && (DROP_KEY.test(key ?? '') || LAB_TAGS_KEY.test(key ?? ''))
+  method === 'PUT'
+  && ((length > DROP_MAX_BYTES && DROP_KEY.test(key ?? '')) || (length > LAB_TAGS_MAX_BYTES && LAB_TAGS_KEY.test(key ?? '')))
   && bucket !== ownBucket(person.code);
 
 /**
  * Why this PUT is no tags file, or null. `bytes` is the body's length in bytes;
  * `contentType` is the header's value only when it was signed; `forwards` names
  * the signed headers that would otherwise travel upstream, and `also` the ones
- * a caller takes besides the content type.
+ * a caller takes besides the content type. `max` is the caller's size limit.
  */
-export function refuseTagsFile({ query, forwards, bytes, contentType }, also = []) {
+export function refuseTagsFile({ query, forwards, bytes, contentType }, also = [], max = DROP_MAX_BYTES) {
   if (query.size) return 'a tags file takes no query';
   // Upstream a tags file carries only its type, length and payload hash, so
   // nothing the helper signs can change how the owner's object is stored.
   const extra = forwards.find((name) => name !== 'content-type' && !also.includes(name));
   if (extra) return `a tags file takes no ${extra} header`;
-  if (bytes > DROP_MAX_BYTES) return TOO_LARGE;
+  if (bytes > max) return TOO_LARGE;
   if (contentType !== DROP_CONTENT_TYPE) return `a tags file is ${DROP_CONTENT_TYPE}`;
   return null;
 }

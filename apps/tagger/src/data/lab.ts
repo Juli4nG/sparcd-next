@@ -1,7 +1,9 @@
 import {
   helperObservations,
   humanPhotos,
+  labTagsKey,
   limited,
+  parseTable,
   readLab,
   readPackageCached,
   withHelperTags,
@@ -75,17 +77,30 @@ export function keepShown(shown: LabCards | null, next: LabCards): LabCards {
   return { ...next, cards: [...next.cards, ...kept].sort((a, b) => newestFirst(a.deployment, b.deployment)) };
 }
 
+/**
+ * The person's own tags on an upload as they saved them. `helperObservations` keeps only what the owner may adopt, and an
+ * edit writes a photo's whole set again, so an edit on top of those would drop, say, a species the lab has since removed.
+ */
+async function ownLabTags(owner: LabMember, deploymentID: string, code: string): Promise<Map<string, PhotoTag[]>> {
+  const text = await owner.bucket.getText(labTagsKey(deploymentID, code));
+  return tagsFromRows(text === null ? [] : parseTable('observations', text));
+}
+
 /** Someone else's upload. Null when it isn't there, or nothing in it is left for this person. */
 export async function loadLabCard(session: Session, owner: string, deploymentID: string, species: Species[]): Promise<Card | null> {
   const { tagging, people } = await readLab(session);
   const lab = tagging && people.find((p) => p.code === owner);
   if (!lab) return null;
   const rows = await readPackageCached(lab.bucket);
-  const helpers = await helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID);
+  const [helpers, saved] = await Promise.all([
+    helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID),
+    ownLabTags(lab, deploymentID, session.code),
+  ]);
   const unsaved = new Set(Object.keys(readDraft(draftKey(session.code, deploymentID, owner))));
   const upload = labUploads(rows, helpers, session.code, unsaved).find((u) => u.deployment.deploymentID === deploymentID);
   if (!upload) return null;
-  const { deployment, tags } = upload;
+  const { deployment } = upload;
+  const tags = new Map([...upload.tags, ...saved]);
   const photos = [...upload.photos].sort(byTime);
   return {
     deployment,

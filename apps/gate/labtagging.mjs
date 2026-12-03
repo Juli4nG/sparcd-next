@@ -3,7 +3,7 @@
 // any person's bucket. Everything else in another person's bucket stays
 // refused, or is left to dropbox.mjs.
 
-import { LAB_TAGS_KEY, refuseTagsFile } from './dropbox.mjs';
+import { LAB_TAGS_KEY, LAB_TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
 import { csvParser, csvRows, toCsv } from './csv.mjs';
 import { NOT_YOURS, bucketOwner, deny } from './rules.mjs';
 import { checkLab, isPosition, roundedPosition } from './settings.mjs';
@@ -138,7 +138,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (!want || !(await settings()).tagging) return deny(NOT_YOURS);
       if (want.kind === 'write') {
         if (want.code !== person.code) return deny('lab tagging takes only your own tags');
-        const refusal = refuseTagsFile(request, ['if-match', 'if-none-match']) ?? refuseUnguarded(request);
+        const refusal = refuseTagsFile(request, ['if-match', 'if-none-match'], LAB_TAGS_MAX_BYTES) ?? refuseUnguarded(request);
         if (refusal) return deny(refusal);
       }
       if (want.kind === 'deployments' && request.presigned) return deny('deployments.csv takes no signed link');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { csvParser, csvRows } from '../csv.mjs';
-import { DROP_CONTENT_TYPE, DROP_MAX_BYTES, dropTooLarge, makeDropbox } from '../dropbox.mjs';
+import { DROP_CONTENT_TYPE, DROP_MAX_BYTES, LAB_TAGS_MAX_BYTES, dropTooLarge, makeDropbox } from '../dropbox.mjs';
 import { MEDIA_MAX_BYTES, makeLabTagging, rebuildDeployments } from '../labtagging.mjs';
 import { apiRoute } from '../admin.mjs';
 import { NOT_YOURS, bucketOwner, decide, presignLimit } from '../rules.mjs';
@@ -275,7 +275,7 @@ describe('lab tagging writes', () => {
       [`tags/../ben.csv`, {}, /not your bucket/],
       [`Media/${A}/thumb.jpg`, {}, /not your bucket/],
       ['observations.csv', {}, /not your bucket/],
-      [key, { bytes: DROP_MAX_BYTES + 1 }, /at most 5 MiB/],
+      [key, { bytes: LAB_TAGS_MAX_BYTES + 1 }, /20 MiB for lab tagging/],
       [key, { contentType: null }, /text\/csv/],
       [key, { contentType: 'text/plain' }, /text\/csv/],
       [key, { query: 'x-id=PutObject' }, /no query/],
@@ -301,12 +301,14 @@ describe('lab tagging writes', () => {
   });
 
   test('a declared length over the limit is refused early for both key shapes, in other buckets only', () => {
-    const big = { method: 'PUT', length: DROP_MAX_BYTES + 1 };
+    const big = { method: 'PUT', length: LAB_TAGS_MAX_BYTES + 1 };
     const early = (extra) => dropTooLarge(PEOPLE.ben, { ...big, bucket: 'sparcd-next-ana', key, ...extra });
     assert.equal(early({}), true);
-    assert.equal(early({ key: `shared/${'a'.repeat(26)}/tags/ben.csv` }), true);
+    const share = `shared/${'a'.repeat(26)}/tags/ben.csv`;
+    assert.equal(early({ key: share, length: DROP_MAX_BYTES + 1 }), true);
+    assert.equal(early({ key: share, length: DROP_MAX_BYTES }), false);
     assert.equal(early({ bucket: 'sparcd-next-ben' }), false);
-    assert.equal(early({ length: DROP_MAX_BYTES }), false);
+    assert.equal(early({ length: LAB_TAGS_MAX_BYTES }), false);
     assert.equal(early({ key: 'media.csv' }), false);
     assert.equal(early({ key: null }), false);
   });
