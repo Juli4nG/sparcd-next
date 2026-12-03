@@ -158,6 +158,16 @@ export function makeSettings({ upstream, settingsBucket }) {
   };
 
   const decimalsOf = (lab) => checkLab(lab?.bytes ?? Buffer.from('{}')).sitePositionDecimals;
+  const closeness = (decimals) => decimals ?? Infinity;
+  /** An unusable lab.json counts as the coarsest. */
+  const storedDecimals = async () => {
+    const lab = await read('lab.json');
+    try {
+      return decimalsOf(lab);
+    } catch {
+      return -1;
+    }
+  };
   const publish = (exact, sites, decimals) =>
     put('sites.csv', decimals === undefined ? exact : roundedSites(sites, decimals));
 
@@ -174,8 +184,7 @@ export function makeSettings({ upstream, settingsBucket }) {
     const sites = exact && checkSites(exact.toString('utf8'));
     const decimals = sites && (lab ? lab.sitePositionDecimals : decimalsOf(await read('lab.json')));
 
-    // The published list goes out before lab.json, so a stale lab.json has to
-    // be caught before either is written.
+    // A stale lab.json has to be caught before the list or lab.json is written.
     const labGuard = guards['lab.json'];
     if (labGuard) {
       const now = await read('lab.json');
@@ -186,7 +195,11 @@ export function makeSettings({ upstream, settingsBucket }) {
     const tags = {};
     if (newSites) tags['sites.csv'] = await put(EXACT_SITES, exact, guards['sites.csv']);
     else if (legacy) await put(EXACT_SITES, exact, { ifNoneMatch: '*' });
-    if (sites) await publish(exact, sites, decimals);
+    // Whichever write fails, the published list is never closer than the stored
+    // lab.json allows: a finer rounding is stored before the list follows it,
+    // and a coarser one after the list already has.
+    const finer = sites && lab && closeness(decimals) > closeness(await storedDecimals());
+    if (sites && !finer) await publish(exact, sites, decimals);
     for (const [name, bytes] of given) {
       if (name === 'sites.csv') continue;
       try {
@@ -197,6 +210,8 @@ export function makeSettings({ upstream, settingsBucket }) {
         throw err;
       }
     }
+    // Read again, in case the CLI stored a coarser one since.
+    if (finer) await publish(exact, sites, decimalsOf(await read('lab.json')));
     return tags;
   }
 

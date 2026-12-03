@@ -483,14 +483,33 @@ describe('settings files', () => {
     const { put, puts, tag } = bucket({ 'lab.json': '{"sitePositionDecimals":1}', 'access/sites.csv': EXACT, 'sites.csv': 'rounded' });
     for (const guard of [{ ifMatch: 'old' }, { ifNoneMatch: '*' }]) await assert.rejects(put('lab.json', '{}', guard), { status: 412 });
     assert.deepEqual(puts, []);
+  });
+
+  test('whichever write fails, the published list is never closer than lab.json allows', async () => {
+    const coarser = bucket({ 'lab.json': '{"sitePositionDecimals":1}', 'access/sites.csv': EXACT, 'sites.csv': 'rounded' });
+    await coarser.put('lab.json', '{"sitePositionDecimals":0}', { ifMatch: coarser.tag('lab.json') });
+    assert.deepEqual(coarser.puts, ['sites.csv', 'lab.json']);
+    const finer = bucket({ 'lab.json': '{"sitePositionDecimals":1}', 'access/sites.csv': EXACT, 'sites.csv': 'rounded' });
+    await finer.put('lab.json', '{}', { ifMatch: finer.tag('lab.json') });
+    assert.deepEqual(finer.puts, ['lab.json', 'sites.csv']);
+    assert.equal(finer.text('sites.csv'), EXACT);
+  });
+
+  test('a coarser lab.json stored while the exact list waits to be published is followed', async () => {
+    const { store, put, text, tag } = bucket({ 'lab.json': '{"sitePositionDecimals":1}', 'access/sites.csv': EXACT, 'sites.csv': 'rounded' });
+    const set = store.set.bind(store);
+    store.set = (key, value) => {
+      set(key, value);
+      if (key === 'lab.json') set(key, { text: '{"sitePositionDecimals":0}', etag: '"cli"' });
+    };
     await put('lab.json', '{}', { ifMatch: tag('lab.json') });
-    assert.deepEqual(puts, ['sites.csv', 'lab.json']);
+    assert.match(text('sites.csv'), /32,-111,80000/);
   });
 
   test('a lab.json saved elsewhere in between keeps the list in step with it', async () => {
     const { store, settings, put, text, tag } = bucket({ 'lab.json': '{"sitePositionDecimals":1}', 'access/sites.csv': EXACT });
     const guard = { ifMatch: tag('lab.json') };
-    const saving = put('lab.json', '{}', guard);
+    const saving = put('lab.json', '{"title":"New","sitePositionDecimals":1}', guard);
     const set = store.set.bind(store);
     // The CLI stores its own lab.json just as this save publishes the list.
     store.set = (key, value) => {

@@ -202,6 +202,8 @@ export function rebuildDeployments(bytes, decimals) {
     return null;
   }
   const [header = [], ...body] = rows;
+  // A huge header would make every row below an object of that many fields.
+  if (header.length > 200) return null;
   if (new Set(header).size !== header.length
       || ['deploymentID', 'latitude', 'longitude', 'deploymentGroups'].some((c) => !header.includes(c))) return null;
   const kept = body
