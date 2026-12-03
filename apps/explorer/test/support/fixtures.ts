@@ -87,7 +87,7 @@ export class PersonBuilder {
   }
 
   build(): LoadedPerson {
-    return { code: this.code, name: this.name, bucket: `sparcd-next-${this.code}`, rows: this.rows, checkedAt: 0 };
+    return { code: this.code, name: this.name, bucket: `sparcd-next-${this.code}`, rows: this.rows };
   }
 }
 

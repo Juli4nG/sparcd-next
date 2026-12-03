@@ -3,7 +3,7 @@ import { Message, Shell } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { DisplaySettings } from './components/DisplaySettings';
 import { Workspace } from './components/Workspace';
-import { checkForUploads } from './lib/opening';
+import { checkForUploads, rereadWhenShown } from './lib/opening';
 import { useStore } from './store';
 
 export function App() {
@@ -25,7 +25,11 @@ function Explorer({ session }: { session: Session }) {
   useEffect(() => {
     useStore.getState().setSession(session);
     void checkForUploads(session);
-    return () => useStore.getState().setSession(null);
+    const stop = rereadWhenShown();
+    return () => {
+      stop();
+      useStore.getState().setSession(null);
+    };
   }, [session]);
 
   if (!ready) return null;

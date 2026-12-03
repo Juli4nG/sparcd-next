@@ -26,6 +26,7 @@ import { fmtN, plural } from '@/lib/format';
 import {
   locationColumns,
   locationCount,
+  speciesCount,
   locationFlagger,
   photoColumns,
   sortLocations,
@@ -301,7 +302,7 @@ export function TablePanel() {
 
   const count =
     view === 'species'
-      ? `${rows.length.toLocaleString('en-US')} species`
+      ? speciesCount(model, rows as SpeciesRow[])
       : view === 'photos'
         ? plural(rows.length, 'photo')
         : view === 'charts'

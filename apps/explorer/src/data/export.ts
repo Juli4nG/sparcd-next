@@ -8,6 +8,7 @@ import type { FilterResult } from './filters';
 import { locationKeyOf, type Model } from './model';
 import { slug } from './slug';
 import {
+  countSpecies,
   detectionRows,
   locationRows,
   matchingFirst,
@@ -126,7 +127,7 @@ export function speciesTable(model: Model, result: FilterResult, o: ExportOption
       );
   return {
     name: 'Species',
-    columns: ['Common name', 'Scientific name', 'Detections', 'Animals counted', 'Photos', 'Locations', 'First seen', 'Last seen'],
+    columns: ['Common name', 'Scientific name', 'Detections', 'Animals counted', 'Photos', 'Locations', 'First seen', 'Last seen', 'Type'],
     rows: rows.map((r) => [
       model.species[r.species].name,
       model.species[r.species].scientificName || null,
@@ -136,6 +137,8 @@ export function speciesTable(model: Model, result: FilterResult, o: ExportOption
       r.locations,
       r.firstDate,
       r.lastDate,
+      // Only an animal is a species in the counts.
+      model.species[r.species].observationType,
     ]),
   };
 }
@@ -261,7 +264,7 @@ export function peopleTable(model: Model, result: FilterResult, o: ExportOptions
     rows: model.people.flatMap((c, i) => {
       if (hidden.includes(c.key)) return [];
       const t = totals[i];
-      return [[c.name, t.locations.size, t.photos, t.tagged, t.detections, t.species.size, t.first, t.last]];
+      return [[c.name, t.locations.size, t.photos, t.tagged, t.detections, countSpecies(model, t.species), t.first, t.last]];
     }),
   };
 }

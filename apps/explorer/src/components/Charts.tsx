@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { isoDate, toggleSpecies, type FilterState } from '@/data';
+import { isSpecies, isoDate, toggleSpecies, type FilterState } from '@/data';
 import { DRAWING_WIDTH, chartPng, hourCsv, imageLabelWidth, monthCsv, speciesCsv, type SpeciesBar } from '@/lib/chartExport';
 import {
   chartData,
@@ -289,7 +289,7 @@ export function Charts() {
   };
 
   const speciesTitle = 'Detections by species';
-  const speciesSub = 'Common names';
+  const speciesSub = data.species.every((s) => isSpecies(model.species[s.species])) ? 'Common names' : 'Common names, with the tags that name no species';
   const hourTitle = 'Activity by hour of day';
   const hourSub = 'Camera clock time. Shaded hours are night.';
   const monthTitle = 'Detections per month';

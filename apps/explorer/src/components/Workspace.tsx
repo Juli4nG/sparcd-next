@@ -11,7 +11,7 @@ import { Sidebar } from './Sidebar';
 import { TablePanel } from './TablePanel';
 import { Toast } from './Toast';
 
-/** Whose uploads the last read couldn't read. What is shown leaves them out, or has them as they were last time. */
+/** Whose uploads the last read couldn't read. What is shown leaves them out. */
 function Unread() {
   const failed = useStore((s) => s.failed);
   const error = useStore((s) => s.checkError);
@@ -20,7 +20,7 @@ function Unread() {
   const who = andList(failed.map((name) => `${name}'s`));
   return (
     <div role="alert" className="unread">
-      <span>{failed.length ? `We couldn't read ${who} uploads, so they may be missing or out of date here.` : `We couldn't check for new uploads. ${error}`}</span>
+      <span>{failed.length ? `We couldn't read ${who} uploads, so they're left out here.` : `We couldn't check for new uploads. ${error}`}</span>
       <button type="button" className="btn sm" disabled={checking} onClick={() => void checkForUploads()}>
         Try again
       </button>

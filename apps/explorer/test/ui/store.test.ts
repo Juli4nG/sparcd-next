@@ -50,12 +50,11 @@ describe('a read', () => {
     expect([s.failed, s.checking]).toEqual([['Cleo'], false]);
   });
 
-  it('shows what was read last time while the next one goes on', () => {
-    useStore.getState().beginRead();
-    useStore.getState().applyRead(read([alpha]), true);
-    expect(useStore.getState()).toMatchObject({ checking: true });
-    useStore.getState().applyRead(read([alpha, bravo]));
-    expect(useStore.getState()).toMatchObject({ checking: false });
+  it('drops someone who can no longer be read', () => {
+    open(alpha, bravo);
+    useStore.getState().applyRead(read([alpha], ['Bravo']));
+    const s = useStore.getState();
+    expect([s.loaded.map((p) => p.name), s.model!.people.map((p) => p.name), s.failed]).toEqual([['Alpha'], ['Alpha'], ['Bravo']]);
   });
 
   it('renames a species the lab renamed', () => {

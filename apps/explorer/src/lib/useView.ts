@@ -20,6 +20,11 @@ export function inViewOf(model: Model, filters: FilterState): InView {
   return lastInView.inView;
 }
 
+// Nothing of the last person's stays for the next login.
+useStore.subscribe((s) => {
+  if (!s.model) last = lastInView = null;
+});
+
 export function useView() {
   const model = useStore((s) => s.model)!;
   const filters = useStore((s) => s.filters);

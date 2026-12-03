@@ -5,9 +5,17 @@ import type { FilterResult } from './filters';
 import { hexCenter, type SiteHexes } from './hex';
 import { locationIdOf, locationKeyOf, type Model } from './model';
 import type { Position } from './coords';
+import { isSpecies } from './species';
 import { formatTimestamp24 } from './time';
 
 type Grouping = { separate: boolean };
+
+/** The distinct named animals among species indexes: a person, an unknown animal or nothing at all is a tag, not a species. */
+export function countSpecies(model: Model, species: Iterable<number>): number {
+  let n = 0;
+  for (const s of new Set(species)) if (isSpecies(model.species[s])) n++;
+  return n;
+}
 
 /**
  * Camera-local dates with at least one photo, per location, over the camera
@@ -66,7 +74,7 @@ export function summarize(model: Model, result: FilterResult, grouping: Grouping
   for (const d of result.detections) {
     const det = model.detections[d];
     perSpecies.set(det.species, (perSpecies.get(det.species) ?? 0) + 1);
-    animals += det.count;
+    animals += det.animals;
     byPerson[det.person].detections++;
   }
   return {
@@ -74,7 +82,7 @@ export function summarize(model: Model, result: FilterResult, grouping: Grouping
     photos: result.photos.length,
     tagged,
     detections: result.detections.length,
-    species: perSpecies.size,
+    species: countSpecies(model, perSpecies.keys()),
     animals,
     activeDays: [...effortDays(model, result, grouping).values()].reduce((n, d) => n + d.size, 0),
     firstDate,
@@ -178,7 +186,7 @@ export function locationRows(model: Model, result: FilterResult, grouping: Group
       photos: t.photos,
       tagged: t.tagged,
       detections: t.detections,
-      species: t.species.size,
+      species: countSpecies(model, t.species),
       firstDate: t.first,
       lastDate: t.last,
       activeDays: days.get(key)?.size ?? 0,
@@ -223,7 +231,7 @@ export function speciesRows(model: Model, result: FilterResult, grouping: Groupi
     }
     const photo = model.photos[det.photo];
     row.detections++;
-    row.animals += det.count;
+    row.animals += det.animals;
     row.photoSet.add(det.photo);
     row.locationSet.add(locationKeyOf(model.sites[photo.site], grouping.separate));
     if (photo.date !== null) {
@@ -245,7 +253,7 @@ export type PhotoRow = {
   /** Common names of the species shown on this photo, without removed or corrected-away ones. */
   species: string;
   scientificNames: string;
-  /** Animals counted across the species shown. */
+  /** Counted across the species shown. */
   count: number;
   locationId: string;
   locationName: string;
@@ -341,7 +349,7 @@ export type HexBin = {
   locationNames: string[];
   photos: number;
   tagged: number;
-  /** Distinct species among the detections in view. */
+  /** Distinct named animals among the detections in view. */
   richness: number;
 };
 
@@ -385,5 +393,5 @@ export function hexBins(model: Model, result: FilterResult, hexes: SiteHexes): H
     const det = model.detections[d];
     binOf(model.photos[det.photo].site)?.speciesSet.add(det.species);
   }
-  return [...bins.values()].map(({ speciesSet, ...bin }) => ({ ...bin, richness: speciesSet.size }));
+  return [...bins.values()].map(({ speciesSet, ...bin }) => ({ ...bin, richness: countSpecies(model, speciesSet) }));
 }

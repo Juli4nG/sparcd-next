@@ -17,7 +17,6 @@ export const asPerson = (code: string, name: string, uploads: PackageRows[]): Lo
     media: uploads.flatMap((u) => u.media),
     observations: uploads.flatMap((u) => u.observations),
   },
-  checkedAt: 0,
 });
 
 /** `people` people of `perPerson` photos each, in uploads of 2,000, at 5 cameras each. */

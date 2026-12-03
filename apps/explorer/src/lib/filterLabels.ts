@@ -3,6 +3,7 @@
 import {
   NO_LOCATION_NAME,
   activeFilters,
+  countSpecies,
   inViewWithout,
   listKeys,
   locationIdOf,
@@ -192,8 +193,8 @@ export function sectionValue(model: Model, f: FilterState, dim: FilterDimension,
     }
     case 'species': {
       if (on) return cap(speciesWords(model, f)!);
-      const n = model.species.length;
-      return left(inView.species.reduce((sum, v) => sum + v, 0), n, 'species', 'species', `All ${plural(n, 'species', 'species')}`);
+      const n = countSpecies(model, model.species.keys());
+      return left(countSpecies(model, [...inView.species].flatMap((v, s) => (v ? [s] : []))), n, 'species', 'species', `All ${plural(n, 'species', 'species')}`);
     }
     case 'locations': {
       if (on) return cap(listFilterValue(model, f, dim, separate)!);
