@@ -42,6 +42,9 @@ export function normalizeIfMatch(value) {
     .join(', ');
 }
 
+/** The one tag an `If-Match` value names, bare, or null when it is a wildcard, a list or no tag. */
+export const entityTag = (value) => /^"?([A-Za-z0-9+/=_.-]+)"?$/.exec(value?.trim() ?? '')?.[1] ?? null;
+
 export function makeUpstream({
   endpoint, region = 'us-east-1', accessKeyId, secretAccessKey, dataKey, timeoutMs = 60_000,
 }) {
@@ -143,7 +146,7 @@ export function makeUpstream({
 
     /**
      * @param guard `{ ifMatch }` for a replace, `{ ifNoneMatch: '*' }` for a
-     *              create. Returns the new ETag, or false on 412/409.
+     *              create. Returns the new ETag, or false when the guard fails.
      */
     async put(bucket, key, body, { contentType = 'application/json', ...guard } = {}) {
       const headers = { 'content-type': contentType };
@@ -153,13 +156,23 @@ export function makeUpstream({
       // content-type after signing, which RGW rejects as unsigned.
       const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
       const res = await sendMeta(url(bucket, key), { method: 'PUT', body: bytes, headers });
-      if (res.status === 412 || res.status === 409) {
+      // A replace of an object that is not there at all is a 404.
+      if (res.status === 412 || res.status === 409 || (res.status === 404 && guard.ifMatch)) {
         await discardBody(res);
         return false;
       }
       if (!res.ok) throw new Error(`PUT ${bucket}/${key} → ${res.status} ${await res.text()}`);
       await discardBody(res);
       return res.headers.get('etag');
+    },
+
+    /** Anything but a 404 stands for a bucket that is there, ours or not. */
+    async bucketExists(bucket) {
+      const res = await sendMeta(url(bucket), { method: 'HEAD' });
+      await discardBody(res);
+      if (res.status === 404) return false;
+      if (res.ok || res.status === 403) return true;
+      throw new Error(`HEAD ${bucket} → ${res.status}`);
     },
 
     /** True when the bucket was made, false when it already existed and is ours. */
@@ -232,6 +245,19 @@ export async function discardBody(res) {
     // A concurrent abort may already have errored the body.
     await res.body.cancel().catch(() => {});
   }
+}
+
+/** A body's bytes, or null once it passes `max`. */
+export async function readCapped(res, max) {
+  const chunks = [];
+  let size = 0;
+  // Leaving the loop early cancels the rest of the body.
+  for await (const chunk of res.body ?? []) {
+    size += chunk.length;
+    if (size > max) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 // undici's Request follows its signal through a weak reference, and a timer

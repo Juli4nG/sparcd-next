@@ -8,7 +8,7 @@ export const ACCESS_PREFIX = 'access/';
 export const PERSON_CODE = /^[a-z][a-z0-9]{1,19}$/;
 export const RESERVED_CODES = new Set(['settings', 'gate', 'admin']);
 
-/** `decide`'s reason for another person's bucket, where only dropbox.mjs may still allow a request. */
+/** `decide`'s reason for another person's bucket, where only labtagging.mjs and dropbox.mjs may still allow a request. */
 export const NOT_YOURS = 'not your bucket';
 
 export const DEFAULT_PRESIGN_S = 7200;
@@ -58,6 +58,13 @@ const SETTINGS_OPS = new Set(['GetObject', 'HeadObject', 'ListObjectsV2']);
 
 export const ownBucket = (code) => `${BUCKET_PREFIX}${code}`;
 
+/** The person code a bucket name stands for, or null for the settings bucket and any other name. */
+export function bucketOwner(bucket) {
+  if (!bucket.startsWith(BUCKET_PREFIX)) return null;
+  const code = bucket.slice(BUCKET_PREFIX.length);
+  return PERSON_CODE.test(code) && !RESERVED_CODES.has(code) ? code : null;
+}
+
 /**
  * @param person   { code, status }
  * @param request  { op, bucket, key, settingsBucket, ifNoneMatch }
@@ -84,12 +91,12 @@ export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch })
   return deny(NOT_YOURS);
 }
 
-function deny(reason) {
+export function deny(reason) {
   return { allow: false, reason };
 }
 
-/** The longest presign this key may carry. */
-export const presignLimit = (key) => (LONG_PRESIGN_KEY.test(key) ? LONG_PRESIGN_S : DEFAULT_PRESIGN_S);
+/** The longest presign this key may carry; only its owner's own links are long. */
+export const presignLimit = (key, own = true) => (own && LONG_PRESIGN_KEY.test(key) ? LONG_PRESIGN_S : DEFAULT_PRESIGN_S);
 
 export function cacheControl(op, key, status, presigned) {
   return presigned && op === 'GetObject' && (status === 200 || status === 206) && key.startsWith('Media/')

@@ -1,12 +1,13 @@
 // People: `access/people/<code>.json` in the settings bucket, with the
-// password wrapped under ACCESS_MASTER_KEY. The CLI writes them; the gate
-// lists the folder every few seconds and re-reads only what changed.
+// password wrapped under ACCESS_MASTER_KEY. The CLI and the admin endpoints
+// write them through one registry; the gate lists the folder every few seconds and re-reads only what changed.
 
 import { randomBytes, randomInt, webcrypto } from 'node:crypto';
 
-import { ACCESS_PREFIX, RESERVED_CODES } from './rules.mjs';
+import { ACCESS_PREFIX, PERSON_CODE, RESERVED_CODES, ownBucket } from './rules.mjs';
 import { WORDS } from './words.mjs';
 
+const PERSON_KEY = /^access\/people\/([a-z][a-z0-9]{1,19})\.json$/;
 export const PEOPLE_PREFIX = `${ACCESS_PREFIX}people/`;
 export const personKey = (code) => `${PEOPLE_PREFIX}${code}.json`;
 
@@ -57,7 +58,7 @@ export function makePeople({ upstream, settingsBucket, masterKey, pollMs = 5000,
     const listed = await upstream.listAll(settingsBucket, PEOPLE_PREFIX);
     const seen = new Set();
     await Promise.all(listed.map(async ({ key, etag }) => {
-      const code = /^access\/people\/([a-z][a-z0-9]{1,19})\.json$/.exec(key)?.[1];
+      const code = PERSON_KEY.exec(key)?.[1];
       if (!code || RESERVED_CODES.has(code)) return;
       seen.add(code);
       if (byCode.get(code)?.etag === etag) return;
@@ -76,8 +77,14 @@ export function makePeople({ upstream, settingsBucket, masterKey, pollMs = 5000,
 
   return {
     refresh,
+    /** A refresh that began after this call, so it sees a write just made. */
+    async reread() {
+      await running?.catch(() => {});
+      await refresh();
+    },
     fresh: () => Date.now() - lastOk <= staleMs,
     get: (code) => byCode.get(code)?.person ?? null,
+    all: () => [...byCode.values()].map(({ person }) => person),
     async secret(code) {
       const wrapped = byCode.get(code)?.person?.wrappedSecret;
       if (!wrapped) return null;
@@ -89,5 +96,107 @@ export function makePeople({ upstream, settingsBucket, masterKey, pollMs = 5000,
       timer.unref();
     },
     stop() { clearInterval(timer); timer = null; },
+  };
+}
+
+/** An error the caller made, with the HTTP status the gate answers it with. */
+export function refusal(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+const record = ({ code, name, status, admin, createdAt }) => ({ code, name, status, admin: admin === true, createdAt });
+
+/**
+ * Creating and changing people, for the CLI and the gate's admin endpoints.
+ * `wrap(password)` returns the wrapped secret, so the CLI only needs
+ * ACCESS_MASTER_KEY for the commands that set a password.
+ */
+export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
+  const guarded = (bucket) => {
+    if (!inNamespace(bucket)) throw new Error(`${bucket} is outside BUCKET_ALLOW`);
+    return bucket;
+  };
+  const checkCode = (code) => {
+    if (typeof code !== 'string' || !PERSON_CODE.test(code) || RESERVED_CODES.has(code)) {
+      throw refusal(400, 'a person code is 2-20 lowercase letters and digits, starting with a letter, '
+        + `and not one of ${[...RESERVED_CODES].join(', ')}`);
+    }
+    return code;
+  };
+
+  function checkFields({ name, status, admin }) {
+    const out = {};
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim()) throw refusal(400, 'a name is required');
+      out.name = name.trim();
+    }
+    if (status !== undefined) {
+      if (status !== 'active' && status !== 'paused') throw refusal(400, 'status is active or paused');
+      out.status = status;
+    }
+    if (admin !== undefined) {
+      if (typeof admin !== 'boolean') throw refusal(400, 'admin is true or false');
+      out.admin = admin;
+    }
+    return out;
+  }
+
+  /** `allow` may refuse the person as stored. */
+  async function update(code, change, allow = () => {}) {
+    const got = await upstream.getJson(guarded(settingsBucket), personKey(checkCode(code)));
+    if (got.status === 404) throw refusal(404, `no person ${code}`);
+    allow(got.value);
+    const next = { ...got.value, ...change, updatedAt: new Date().toISOString() };
+    if (!await upstream.put(settingsBucket, personKey(code), JSON.stringify(next), { ifMatch: got.etag })) {
+      throw refusal(409, `${code} changed underneath this edit; try again`);
+    }
+    return record(next);
+  }
+
+  return {
+    /** A bucket that is there already may hold someone's photos, so only `adoptBucket` takes it over. */
+    async add(code, name, { adoptBucket = false } = {}) {
+      checkCode(code);
+      const fields = checkFields({ name: name ?? '' });
+      const bucket = guarded(ownBucket(code));
+      const taken = () => refusal(409, `${code} already exists; set a new password instead`);
+      if ((await upstream.getJson(guarded(settingsBucket), personKey(code))).status !== 404) throw taken();
+      // RGW answers 200 to creating a bucket that is already ours, so look first.
+      if (!adoptBucket && await upstream.bucketExists(bucket)) {
+        throw refusal(409, `the bucket ${bucket} already exists; only the CLI's add --adopt-bucket takes it over`);
+      }
+      await upstream.createBucket(bucket);
+      const password = newPassword();
+      const now = new Date().toISOString();
+      const person = {
+        schemaVersion: 1,
+        code,
+        ...fields,
+        status: 'active',
+        wrappedSecret: await wrap(password),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const ok = await upstream.put(guarded(settingsBucket), personKey(code), JSON.stringify(person), { ifNoneMatch: '*' });
+      if (!ok) throw taken();
+      return password;
+    },
+
+    async password(code, allow) {
+      const password = newPassword();
+      await update(code, { wrappedSecret: await wrap(password) }, allow);
+      return password;
+    },
+
+    /** `fields` is any of name, status and admin. */
+    edit: async (code, fields, allow) => update(code, checkFields(fields), allow),
+
+    async list() {
+      const keys = (await upstream.listAll(guarded(settingsBucket), PEOPLE_PREFIX))
+        .map(({ key }) => key).filter((key) => PERSON_KEY.test(key));
+      const people = await Promise.all(keys.map((key) => upstream.getJson(settingsBucket, key)));
+      return people.filter((p) => p.status !== 404).map((p) => record(p.value))
+        .sort((a, b) => (a.code < b.code ? -1 : 1));
+    },
   };
 }

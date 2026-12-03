@@ -12,118 +12,9 @@ import { parseArgs } from 'node:util';
 import { configFromEnv, withDefaults } from './server.mjs';
 import { makeGuard } from './namespace.mjs';
 import { makeUpstream, loadDataKey, normalizeIfMatch } from './upstream.mjs';
-import { ownBucket, PERSON_CODE, RESERVED_CODES } from './rules.mjs';
-import {
-  PEOPLE_PREFIX, personKey, newPassword, loadMasterKey, wrapSecret,
-} from './people.mjs';
-
-const SETTINGS_FILES = {
-  'lab.json': 'application/json',
-  'sites.csv': 'text/csv; charset=utf-8',
-  'species.json': 'application/json',
-};
-
-/** The lab's site list exactly as given. People read `sites.csv`, rounded when lab.json asks. */
-const EXACT_SITES = 'access/sites.csv';
-/**
- * coordinateUncertainty in meters by sitePositionDecimals: half a rounding
- * step in latitude and longitude at the equator, rounded up, so 1 decimal is
- * 8000 m as in a share.
- */
-const UNCERTAINTY_M = [80000, 8000, 800, 80, 8, 1];
-
-/** RFC 4180 rows, with a leading BOM dropped since spreadsheets add one. */
-function csvRows(text) {
-  const rows = [];
-  let row = [];
-  let field = '';
-  let quoted = false;
-  const endRow = () => {
-    row.push(field);
-    if (row.length > 1 || row[0] !== '') rows.push(row);
-    row = [];
-    field = '';
-  };
-  for (let i = text.startsWith('\uFEFF') ? 1 : 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quoted) {
-      if (c !== '"') field += c;
-      else if (text[i + 1] === '"') field += text[(i += 1)];
-      else quoted = false;
-    } else if (c === '"') quoted = true;
-    else if (c === ',') {
-      row.push(field);
-      field = '';
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i += 1;
-      endRow();
-    } else field += c;
-  }
-  if (quoted) throw new Error('sites.csv has an unclosed quote');
-  if (field !== '' || row.length) endRow();
-  return rows;
-}
-
-const csvCell = (v) => (/[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
-
-/** Sites keyed by header name, after checking what the Uploader's parser and the package need. */
-function checkSites(text) {
-  const [header = [], ...body] = csvRows(text);
-  for (const column of ['locationID', 'locationName', 'latitude', 'longitude']) {
-    if (!header.includes(column)) throw new Error(`sites.csv has no ${column} column`);
-  }
-  if (new Set(header).size !== header.length) throw new Error('sites.csv repeats a column name');
-  const sites = body.map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ''])));
-  sites.forEach((site, i) => {
-    for (const [column, limit] of [['latitude', 90], ['longitude', 180]]) {
-      const value = site[column].trim();
-      if (!/^-?\d+(\.\d+)?$/.test(value) || Math.abs(Number(value)) > limit) {
-        throw new Error(`sites.csv line ${i + 2}: ${column} "${value}" is not a number from -${limit} to ${limit}`);
-      }
-    }
-    // The Uploader copies it into deployments.csv, where it is a whole number of meters.
-    const uncertainty = (site.coordinateUncertainty ?? '').trim();
-    if (uncertainty && !/^[1-9]\d*$/.test(uncertainty)) {
-      throw new Error(`sites.csv line ${i + 2}: coordinateUncertainty "${uncertainty}" is not a whole number of meters`);
-    }
-  });
-  return { header, sites };
-}
-
-function checkLab(lab) {
-  const d = lab.sitePositionDecimals;
-  if (d !== undefined && !(Number.isInteger(d) && d >= 0 && d < UNCERTAINTY_M.length)) {
-    throw new Error(`lab.json: sitePositionDecimals is a whole number from 0 to ${UNCERTAINTY_M.length - 1}`);
-  }
-  if (lab.volunteerSites !== undefined && typeof lab.volunteerSites !== 'boolean') {
-    throw new Error('lab.json: volunteerSites is true or false');
-  }
-  return lab;
-}
-
-/** The list people read: positions rounded, with how far off they may be. */
-function roundedSites({ header, sites }, decimals) {
-  const columns = header.filter((c) => c !== 'coordinateUncertainty');
-  columns.splice(columns.indexOf('longitude') + 1, 0, 'coordinateUncertainty');
-  const rows = sites.map((site) => ({
-    ...site,
-    latitude: Number(site.latitude).toFixed(decimals),
-    longitude: Number(site.longitude).toFixed(decimals),
-    coordinateUncertainty: String(UNCERTAINTY_M[decimals]),
-  }));
-  return [columns, ...rows.map((r) => columns.map((c) => r[c]))]
-    .map((cells) => `${cells.map(csvCell).join(',')}\n`).join('');
-}
-
-// Jetstream2 answers 429 to bursts; wait and try again rather than stop.
-async function patient(call) {
-  for (let attempt = 1; ; attempt += 1) {
-    const res = await call();
-    if (![429, 503].includes(res.status) || attempt === 8) return res;
-    await res.arrayBuffer();
-    await new Promise((resolve) => { setTimeout(resolve, 1000 * attempt); });
-  }
-}
+import { ownBucket } from './rules.mjs';
+import { makeRegistry, loadMasterKey, wrapSecret } from './people.mjs';
+import { makeSettings, patient } from './settings.mjs';
 
 // Headers an object keeps when encrypt-stored rewrites it.
 const KEEP_ON_REWRITE = new Set([
@@ -133,10 +24,12 @@ const KEEP_ON_REWRITE = new Set([
 const USAGE = `usage: node cli.mjs <command>
   init                       create the settings bucket if missing
   add <code> --name "Ana"    create sparcd-next-<code> and the person; prints the password once
+                             (--adopt-bucket takes over a bucket a failed add left behind)
   password <code>            set a new password; prints it once
   pause <code>               stop access (the bucket is untouched)
   resume <code>              restore access
-  list                       code, name, status
+  admin <code> on|off        make the person an admin, or not
+  list                       code, name, status, admin
   settings put <file>...     upload lab.json, sites.csv or species.json
   encrypt-stored             encrypt files stored before DATA_KEY was set (safe to repeat)`;
 
@@ -157,77 +50,22 @@ export function openAdmin(env = process.env) {
     if (!inNamespace(bucket)) throw new Error(`${bucket} is outside BUCKET_ALLOW`);
     return bucket;
   };
-  const checkCode = (code) => {
-    if (!PERSON_CODE.test(code ?? '') || RESERVED_CODES.has(code)) {
-      throw new Error('a person code is 2-20 lowercase letters and digits, starting with a letter, '
-        + `and not one of ${[...RESERVED_CODES].join(', ')}`);
-    }
-    return code;
-  };
-
-  async function readPerson(code) {
-    const got = await upstream.getJson(guarded(settings), personKey(checkCode(code)));
-    if (got.status === 404) throw new Error(`no person ${code}`);
-    return got;
-  }
-
-  async function update(code, change) {
-    const { value, etag } = await readPerson(code);
-    const next = { ...value, ...(await change(value)), updatedAt: new Date().toISOString() };
-    if (!await upstream.put(settings, personKey(code), JSON.stringify(next), { ifMatch: etag })) {
-      throw new Error(`${code} changed underneath this edit; run it again`);
-    }
-  }
-
-  const wrapped = async (password) => wrapSecret(await loadMasterKey(config.masterKey), password);
-
-  /** A settings file's bytes, or null when there is none. */
-  async function readSetting(key) {
-    const res = await patient(() => upstream.send(upstream.url(guarded(settings), key)));
-    if (res.status === 404) {
-      await res.arrayBuffer();
-      return null;
-    }
-    if (!res.ok) throw new Error(`GET ${settings}/${key} → ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
-  }
+  const registry = makeRegistry({
+    upstream,
+    settingsBucket: settings,
+    inNamespace,
+    wrap: async (password) => wrapSecret(await loadMasterKey(config.masterKey), password),
+  });
+  const settingsFiles = makeSettings({ upstream, settingsBucket: settings });
 
   return {
     init: () => upstream.createBucket(guarded(settings)),
 
-    async add(code, name) {
-      checkCode(code);
-      if (!name?.trim()) throw new Error('--name is required');
-      await upstream.createBucket(guarded(ownBucket(code)));
-      const password = newPassword();
-      const now = new Date().toISOString();
-      const person = {
-        schemaVersion: 1,
-        code,
-        name: name.trim(),
-        status: 'active',
-        wrappedSecret: await wrapped(password),
-        createdAt: now,
-        updatedAt: now,
-      };
-      const ok = await upstream.put(guarded(settings), personKey(code), JSON.stringify(person), { ifNoneMatch: '*' });
-      if (!ok) throw new Error(`${code} already exists; use \`password ${code}\` for a new password`);
-      return password;
-    },
-
-    async password(code) {
-      const password = newPassword();
-      await update(code, async () => ({ wrappedSecret: await wrapped(password) }));
-      return password;
-    },
-
-    setStatus: (code, status) => update(code, () => ({ status })),
-
-    async list() {
-      const keys = await upstream.listAll(guarded(settings), PEOPLE_PREFIX);
-      const people = await Promise.all(keys.map(({ key }) => upstream.getJson(settings, key)));
-      return people.filter((p) => p.status !== 404).map(({ value: { code, name, status } }) => ({ code, name, status }));
-    },
+    add: registry.add,
+    password: (code) => registry.password(code),
+    setStatus: (code, status) => registry.edit(code, { status }),
+    setAdmin: (code, admin) => registry.edit(code, { admin }),
+    list: registry.list,
 
     /**
      * Encrypts every object stored before DATA_KEY was set, in the settings
@@ -281,45 +119,17 @@ export function openAdmin(env = process.env) {
       }
     },
 
-    /**
-     * Checks every file before writing any. The exact site list goes to
-     * access/ and `sites.csv` is published from it, so a new lab.json
-     * re-publishes with its sitePositionDecimals and the two never disagree.
-     */
     async putSettings(files) {
       const given = new Map();
-      for (const file of files) {
-        const name = basename(file);
-        if (!SETTINGS_FILES[name]) throw new Error(`${name}: only ${Object.keys(SETTINGS_FILES).join(', ')}`);
-        const bytes = await readFile(file);
-        if (name.endsWith('.json')) JSON.parse(bytes.toString('utf8'));
-        given.set(name, bytes);
-      }
-      const lab = given.has('lab.json') ? checkLab(JSON.parse(given.get('lab.json').toString('utf8'))) : undefined;
-      // A lab whose sites were put before access/sites.csv existed has them exact in sites.csv.
-      const exact = given.get('sites.csv')
-        ?? (lab && (await readSetting(EXACT_SITES) ?? await readSetting('sites.csv')));
-      const sites = exact && checkSites(exact.toString('utf8'));
-      const decimals = sites && (lab ?? checkLab((await upstream.getJson(guarded(settings), 'lab.json')).value ?? {})).sitePositionDecimals;
-      const put = async (key, bytes) => {
-        if (!(await upstream.put(guarded(settings), key, bytes, { contentType: SETTINGS_FILES[basename(key)] }))) {
-          throw new Error(`storage refused ${key}; nothing after it was written, so run the command again`);
-        }
-      };
-      if (sites) {
-        await put(EXACT_SITES, exact);
-        await put('sites.csv', decimals === undefined ? exact : roundedSites(sites, decimals));
-      }
-      for (const [name, bytes] of given) {
-        if (name !== 'sites.csv') await put(name, bytes);
-      }
+      for (const file of files) given.set(basename(file), await readFile(file));
+      await settingsFiles.put(given);
     },
   };
 }
 
 async function main(argv) {
   const { positionals, values } = parseArgs({
-    args: argv, allowPositionals: true, options: { name: { type: 'string' } },
+    args: argv, allowPositionals: true, options: { name: { type: 'string' }, 'adopt-bucket': { type: 'boolean' } },
   });
   const [command, ...rest] = positionals;
   const say = (line) => process.stderr.write(`${line}\n`);
@@ -331,7 +141,7 @@ async function main(argv) {
       say('the settings bucket is ready');
       return;
     case 'add':
-      process.stdout.write(`${await admin.add(rest[0], values.name)}\n`);
+      process.stdout.write(`${await admin.add(rest[0], values.name, { adoptBucket: values['adopt-bucket'] })}\n`);
       say(`added ${rest[0]}; the password above is shown once`);
       return;
     case 'password':
@@ -343,8 +153,13 @@ async function main(argv) {
       await admin.setStatus(rest[0], command === 'pause' ? 'paused' : 'active');
       say(`${rest[0]} is ${command === 'pause' ? 'paused' : 'active'}; the gate sees it within a few seconds`);
       return;
+    case 'admin':
+      if (rest[1] !== 'on' && rest[1] !== 'off') break;
+      await admin.setAdmin(rest[0], rest[1] === 'on');
+      say(`${rest[0]} is ${rest[1] === 'on' ? 'an admin' : 'not an admin'}; the gate sees it within a few seconds`);
+      return;
     case 'list':
-      for (const p of await admin.list()) process.stdout.write(`${p.code}\t${p.name}\t${p.status}\n`);
+      for (const p of await admin.list()) process.stdout.write(`${p.code}\t${p.name}\t${p.status}\t${p.admin ? 'admin' : ''}\n`);
       return;
     case 'encrypt-stored':
       await admin.encryptStored(say);

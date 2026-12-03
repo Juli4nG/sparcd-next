@@ -21,8 +21,11 @@ import {
   BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES,
 } from './rules.mjs';
 import { dropTooLarge, makeDropbox, TOO_LARGE } from './dropbox.mjs';
+import { makeLabTagging } from './labtagging.mjs';
 import { buildListing, decodeListingToken, listAroundAccess } from './listing.mjs';
-import { makePeople, loadMasterKey } from './people.mjs';
+import { makePeople, makeRegistry, loadMasterKey, wrapSecret } from './people.mjs';
+import { makeSettings } from './settings.mjs';
+import { apiRoute, makeApi } from './admin.mjs';
 import { makeUpstream, normalizeIfMatch, loadDataKey, discardBody } from './upstream.mjs';
 
 // Ordinary headers that may travel upstream, and only when the caller signed
@@ -47,6 +50,7 @@ const RESPONSE_HEADERS = new Set([
   'content-type', 'content-length', 'etag', 'last-modified', 'content-range',
   'accept-ranges', 'content-disposition', 'x-amz-request-id', 'x-amz-version-id',
 ]);
+const OBJECT_CSP = "sandbox; default-src 'none'";
 const RESPONSE_PREFIXES = ['x-amz-meta-', 'x-amz-checksum-'];
 
 export function configFromEnv(env = process.env) {
@@ -110,15 +114,28 @@ export async function createGate(input) {
     dataKey: loadDataKey(config.dataKey),
     timeoutMs: config.upstreamTimeoutMs,
   });
+  const { settingsBucket } = config;
+  const masterKey = await loadMasterKey(config.masterKey);
   const people = makePeople({
     upstream,
-    settingsBucket: config.settingsBucket,
-    masterKey: await loadMasterKey(config.masterKey),
+    settingsBucket,
+    masterKey,
     pollMs: config.pollMs,
     staleMs: config.staleMs,
   });
   await people.refresh();
   const decideDrop = makeDropbox({ upstream, people });
+  const labTagging = makeLabTagging({ upstream, people, settingsBucket, log });
+  const api = makeApi({
+    settingsBucket,
+    people,
+    registry: makeRegistry({
+      upstream, settingsBucket, inNamespace, wrap: (password) => wrapSecret(masterKey, password),
+    }),
+    settings: makeSettings({ upstream, settingsBucket }),
+    labTagging,
+    log,
+  });
 
   // The ceiling on request bodies held in memory at once, charged as bytes
   // arrive rather than against a declared Content-Length, which costs the
@@ -136,10 +153,10 @@ export async function createGate(input) {
       // The detail goes to the operator, never to the caller.
       log('request failed', err);
       if (res.headersSent) return res.destroy();
-      if (err.name === 'TimeoutError') {
-        return respondXml(res, 504, 'GatewayTimeout', 'upstream request timed out');
-      }
-      return respondXml(res, 500, 'InternalError', 'the request could not be completed');
+      const [status, code, message] = err.name === 'TimeoutError'
+        ? [504, 'GatewayTimeout', 'upstream request timed out']
+        : [500, 'InternalError', 'the request could not be completed'];
+      return req.url.startsWith('/-/') ? respondJson(res, status, { error: message }) : respondXml(res, status, code, message);
     });
   });
   server.on('clientError', (err, socket) => socket.destroy());
@@ -171,10 +188,8 @@ export async function createGate(input) {
     if (isApi && url.pathname === '/-/health' && req.method === 'GET') {
       return respondJson(res, 200, { ok: true });
     }
-    if (isApi && !(url.pathname === '/-/whoami' && req.method === 'GET')) {
-      req.resume();
-      return respondJson(res, 404, { error: 'not found' });
-    }
+    const route = isApi ? apiRoute(req.method, url.pathname) : null;
+    if (isApi && !route) return refuse(404, 'NotFound', 'not found');
 
     if (!people.fresh()) return refuse(503, 'ServiceUnavailable', 'access data could not be refreshed');
 
@@ -191,8 +206,10 @@ export async function createGate(input) {
     if (!claimedPerson) return refuse(403, 'InvalidAccessKeyId', 'unknown login');
     if (claimedPerson.status !== 'active') return refuse(403, 'AccessDenied', `login is ${claimedPerson.status}`);
 
-    if (!bodyless && Number(req.headers['content-length'] ?? 0) > config.maxBodyBytes) {
-      return refuse(413, 'EntityTooLarge', 'request body exceeds MAX_BODY_BYTES');
+    const maxBody = route?.maxBody ?? config.maxBodyBytes;
+    const tooLarge = route ? `the body is over ${maxBody} bytes` : 'request body exceeds MAX_BODY_BYTES';
+    if (!bodyless && Number(req.headers['content-length'] ?? 0) > maxBody) {
+      return refuse(413, 'EntityTooLarge', tooLarge);
     }
     if (dropTooLarge(claimedPerson, {
       method: req.method,
@@ -212,6 +229,9 @@ export async function createGate(input) {
     if (verified.error) return refuse(403, 'SignatureDoesNotMatch', verified.error);
     const person = people.get(verified.accessKeyId);
     if (person?.status !== 'active') return refuse(403, 'AccessDenied', 'login is not active');
+    if (route?.admin && person.admin !== true) return refuse(403, 'AccessDenied', 'this login is not an admin');
+    // An unsigned header is one someone else added to a captured request.
+    const signedHeader = (name) => (verified.signedHeaders.has(name) ? headers.get(name) : null);
 
     // A client that leaves stops the upstream request, which may still be
     // sending its body; the body's charge is released once that has settled.
@@ -225,10 +245,15 @@ export async function createGate(input) {
       let bodyHash = EMPTY_SHA256;
       if (!bodyless) {
         account = budget.open(verified.accessKeyId, perKeyCap);
-        const read = await readBody(req, config.maxBodyBytes, account, config.bodyIdleMs);
-        if (read.error === 'too-large') return refuseBody(req, res, 413, 'EntityTooLarge', 'request body exceeds MAX_BODY_BYTES');
-        if (read.error === 'busy') return refuseBody(req, res, 503, 'SlowDown', 'too much request body in flight');
-        if (read.error === 'idle') return refuseBody(req, res, 408, 'RequestTimeout', 'the request body stalled');
+        const read = await readBody(req, maxBody, account, config.bodyIdleMs);
+        const refuseBody = (status, code, message) => {
+          res.setHeader('Connection', 'close');
+          res.on('finish', () => req.destroy());
+          return isApi ? respondJson(res, status, { error: message }) : respondXml(res, status, code, message);
+        };
+        if (read.error === 'too-large') return refuseBody(413, 'EntityTooLarge', tooLarge);
+        if (read.error === 'busy') return refuseBody(503, 'SlowDown', 'too much request body in flight');
+        if (read.error === 'idle') return refuseBody(408, 'RequestTimeout', 'the request body stalled');
         if (read.error) return undefined;
         ({ body, hash: bodyHash } = read);
       }
@@ -239,21 +264,21 @@ export async function createGate(input) {
         return refuse(403, 'SignatureDoesNotMatch', 'body does not match x-amz-content-sha256');
       }
 
-      if (isApi) {
-        return respondJson(res, 200, {
-          name: person.name,
-          code: person.code,
-          bucket: ownBucket(person.code),
-          settingsBucket: config.settingsBucket,
+      if (route) {
+        const out = await api(route, person, {
+          body: Buffer.concat(body ?? []),
+          ifMatch: signedHeader('if-match'),
+          ifNoneMatch: signedHeader('if-none-match'),
         });
+        return respond(res, out.status, out.contentType ?? 'application/json', out.bytes ?? JSON.stringify(out.json), out.headers);
       }
-      return await handleS3({ req, res, url, headers, body, person, verified, signal: left.signal });
+      return await handleS3({ req, res, url, headers, signedHeader, body, person, verified, signal: left.signal });
     } finally {
       account?.release();
     }
   }
 
-  async function handleS3({ req, res, url, headers, body, person, verified, signal }) {
+  async function handleS3({ req, res, url, headers, signedHeader, body, person, verified, signal }) {
     const bucket = bucketFromPath(url.pathname);
     const key = keyFromPath(url.pathname);
     const denied = (reason) => {
@@ -277,32 +302,45 @@ export async function createGate(input) {
         return respondXml(res, 400, 'InvalidArgument', `${name} cannot carry the entity tag "*"`);
       }
     }
-    if (verified.presigned && verified.expires > presignLimit(key)) {
-      return denied(`X-Amz-Expires exceeds ${presignLimit(key)} s for this key`);
+    const longest = presignLimit(key, bucket === ownBucket(person.code));
+    if (verified.presigned && verified.expires > longest) {
+      return denied(`X-Amz-Expires exceeds ${longest} s for this key`);
     }
 
     const op = classify({ method: req.method, bucket, key, query: url.searchParams, headers });
     let verdict = decide(person, {
       op, bucket, key,
       settingsBucket: config.settingsBucket,
-      ifNoneMatch: verified.signedHeaders.has('if-none-match') ? headers.get('if-none-match') : null,
+      ifNoneMatch: signedHeader('if-none-match'),
     });
     if (verdict.reason === NOT_YOURS) {
-      verdict = await decideDrop(person, {
+      const request = {
         op, bucket, key,
+        presigned: verified.presigned,
         query: url.searchParams,
         // Unsigned ones never go upstream, and a browser adds some itself,
         // such as Cache-Control on a no-store fetch.
         forwards: [...headers.keys()].filter((name) => verified.signedHeaders.has(name)
           && (FORWARD_HEADERS.has(name) || forwardableAmz(name))),
         bytes: body?.reduce((n, part) => n + part.length, 0) ?? 0,
-        contentType: verified.signedHeaders.has('content-type') ? headers.get('content-type') : null,
-      });
+        contentType: signedHeader('content-type'),
+        ifMatch: signedHeader('if-match'),
+        ifNoneMatch: signedHeader('if-none-match'),
+      };
+      verdict = await labTagging.decideLab(person, request);
+      if (verdict.reason === NOT_YOURS) verdict = await decideDrop(person, request);
     }
     if (!verdict.allow) return denied(verdict.reason);
 
     if (op === 'ListObjectsV2' && bucket === config.settingsBucket) {
       return handleSettingsListing({ res, url, bucket, denied, signal });
+    }
+
+    if (verdict.rebuilt) {
+      const csv = await labTagging.deployments(bucket, signal);
+      if (csv === undefined) return respondXml(res, 404, 'NoSuchKey', 'Not Found');
+      if (csv === null) return denied('deployments.csv in that bucket is unusable');
+      return respond(res, 200, 'text/csv; charset=utf-8', csv, { 'content-security-policy': OBJECT_CSP });
     }
 
     // Only the query changes on the way upstream; the path goes as signed, and
@@ -327,7 +365,11 @@ export async function createGate(input) {
       out.set(name, name === 'if-match' ? normalizeIfMatch(value) : value);
     }
     if (body) out.set('x-amz-content-sha256', verified.payloadHash);
-    const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal });
+    const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal })
+      .finally(() => {
+        // So others see new photos, and lose ones just tagged Human, at once.
+        if (op === 'PutObject' && key === 'media.csv') labTagging.forgetMedia(bucket);
+      });
 
     try {
       if (res.destroyed) return;
@@ -336,7 +378,7 @@ export async function createGate(input) {
       const responseHeaders = pickHeaders(upstreamRes);
       responseHeaders['cache-control'] = cacheControl(op, key, upstreamRes.status, verified.presigned);
       if (op === 'GetObject' || op === 'HeadObject') {
-        responseHeaders['content-security-policy'] = "sandbox; default-src 'none'";
+        responseHeaders['content-security-policy'] = OBJECT_CSP;
       }
 
       // Object bytes stream straight through. Everything else that has a body
@@ -427,13 +469,6 @@ function pickHeaders(upstreamRes) {
   return out;
 }
 
-function refuseBody(req, res, status, code, message) {
-  res.setHeader('Connection', 'close');
-  respondXml(res, status, code, message);
-  res.on('finish', () => req.destroy());
-  return undefined;
-}
-
 function respondXml(res, status, code, message) {
   const xml = `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code>`
     + `<Message>${escapeXml(message)}</Message></Error>`;
@@ -453,13 +488,17 @@ async function respondUpstreamError(res, upstreamRes) {
 }
 
 function respondJson(res, status, value) {
-  const json = JSON.stringify(value);
+  respond(res, status, 'application/json', JSON.stringify(value));
+}
+
+function respond(res, status, contentType, content, headers = {}) {
   res.writeHead(status, {
-    'content-type': 'application/json',
-    'content-length': Buffer.byteLength(json),
+    'content-type': contentType,
+    'content-length': Buffer.byteLength(content),
     'cache-control': 'no-store',
+    ...headers,
   });
-  res.end(json);
+  res.end(content);
 }
 
 // Buffered whole and hashed as it arrives, because the hash must match before

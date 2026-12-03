@@ -1,0 +1,82 @@
+// RFC 4180 rows, as packages/bucket reads them: a quote may open anywhere in a
+// field, CR, LF and CRLF all end a row, and a blank line is no row.
+
+// A row of nothing but commas would otherwise become one array as long as the file.
+const MAX_CELLS = 1000;
+
+// Quote, comma, LF or CR.
+const special = (c) => c === 34 || c === 44 || c === 10 || c === 13;
+
+/** Feeds text in pieces: `push(text)` as it comes, then `end()`. `onRow` gets each row's cells. */
+export function csvParser(onRow) {
+  let row = [];
+  let field = '';
+  let quoted = false;
+  // What the last character of a piece leaves open for the first of the next.
+  let afterQuote = false;
+  let afterCr = false;
+  const endField = () => {
+    row.push(field);
+    field = '';
+    if (row.length > MAX_CELLS) throw new Error('a row with too many columns');
+  };
+  const endRow = () => {
+    endField();
+    if (row.length > 1 || row[0] !== '') onRow(row);
+    row = [];
+  };
+  return {
+    push(text) {
+      let i = 0;
+      if (text === '') return;
+      if (afterCr && text[0] === '\n') i = 1;
+      afterCr = false;
+      while (i < text.length) {
+        if (afterQuote) {
+          afterQuote = false;
+          if (text[i] === '"') {
+            field += '"';
+            i += 1;
+          } else quoted = false;
+        } else if (quoted) {
+          const at = text.indexOf('"', i);
+          const to = at < 0 ? text.length : at;
+          field += text.slice(i, to);
+          i = to + 1;
+          afterQuote = at >= 0;
+        } else {
+          let to = i;
+          while (to < text.length && !special(text.charCodeAt(to))) to += 1;
+          field += text.slice(i, to);
+          i = to + 1;
+          const c = text[to];
+          if (c === '"') quoted = true;
+          else if (c === ',') endField();
+          else if (c === '\n') endRow();
+          else if (c === '\r') {
+            endRow();
+            if (text[i] === '\n') i += 1;
+            else afterCr = i === text.length;
+          }
+        }
+      }
+    },
+    end() {
+      if (quoted && !afterQuote) throw new Error('an unclosed quote');
+      if (field !== '' || row.length) endRow();
+    },
+  };
+}
+
+/** Every row of a whole file, with a leading BOM dropped since spreadsheets add one. */
+export function csvRows(text) {
+  const rows = [];
+  const parser = csvParser((row) => rows.push(row));
+  parser.push(text.startsWith('﻿') ? text.slice(1) : text);
+  parser.end();
+  return rows;
+}
+
+const cell = (v) => (/[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+
+export const toCsv = (rows) => rows.map((cells) => `${cells.map(cell).join(',')}\n`).join('');
