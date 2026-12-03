@@ -31,7 +31,7 @@ export function LocationsPicker() {
       rows={all.map((r) => {
         const n = counts.get(r.key) ?? 0;
         const where = r.noLocation ? 'No map position' : r.range;
-        const ids = r.noLocation ? '0000' : r.ids.join(', ');
+        const ids = r.ids.join(', ');
         return {
           key: r.key,
           name: r.noLocation ? 'No location set' : ids,

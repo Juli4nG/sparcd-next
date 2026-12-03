@@ -51,7 +51,7 @@ export function DatesPicker() {
     }
     return n;
   }, [model, without]);
-  if (!model.dateSpan) return <p className="fine">No photo in these people has a readable date.</p>;
+  if (!model.dateSpan) return <p className="fine">No photo here has a readable date.</p>;
   const { years: offered, min, max } = datesOffered(inViewOf(model, filters).dates, filters);
   const years: number[] = [];
   for (let y = Number(model.dateSpan.first.slice(0, 4)); y <= Number(model.dateSpan.last.slice(0, 4)); y++) years.push(y);

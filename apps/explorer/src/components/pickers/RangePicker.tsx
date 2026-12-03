@@ -21,8 +21,8 @@ export function RangePicker() {
   const off = new Set(filters.ranges.hidden);
   return (
     <ListPicker
-      title="Mountain range"
-      noun="mountain range"
+      title="Range"
+      noun="range"
       rows={listKeys(model, 'ranges').map((range) => {
         const n = locations.get(range)?.size ?? 0;
         return {

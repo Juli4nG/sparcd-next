@@ -221,6 +221,23 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
+  // It prints in the light theme, on paper.
+  useEffect(() => {
+    const { classList } = document.documentElement;
+    let dark = false;
+    const before = () => {
+      dark = classList.contains('dark');
+      classList.remove('dark');
+    };
+    const after = () => classList.toggle('dark', dark);
+    addEventListener('beforeprint', before);
+    addEventListener('afterprint', after);
+    return () => {
+      removeEventListener('beforeprint', before);
+      removeEventListener('afterprint', after);
+    };
+  }, []);
+
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const menuOpen = useRef(menu);

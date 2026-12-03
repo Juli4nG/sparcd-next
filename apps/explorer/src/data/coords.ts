@@ -1,4 +1,4 @@
-// Coordinates: positions, UTM, display precision and elevation units.
+// Coordinates: positions, UTM and display precision.
 // Camera positions are sensitive, so anything shown or exported goes through
 // `shownPosition` at the current display settings first.
 
