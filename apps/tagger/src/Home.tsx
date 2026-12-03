@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { sharedLine } from './cardLine';
-import { cardSummaries, loadSettings, readRows, type CardSummary } from './data/card';
-import { helperNote, readHelpers, type Helper } from './data/helpers';
-import { tagState, tagsFromRows } from './data/tags';
-import { linkEnded, sharedSummaries, type SharedSummary } from './data/share';
-import { hashOf, matches, queueOf, rangeOfCard, siteOf, type Filters } from './queue';
+import type { CardSummary } from './data/card';
+import { linkEnded } from './data/share';
+import { useUploads } from './data/useUploads';
+import { hashOf, matches, queueOf, rangeOfCard, routeTo, siteOf, type Filters } from './queue';
 import { itemCount, kindsOf } from './tag/view';
 
 const ALL = '';
@@ -23,33 +22,19 @@ const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ==
 const sum = (list: CardSummary[], n: 'photos' | 'videos') => list.reduce((t, c) => t + c[n], 0);
 const EVERY = { photo: 'photo', video: 'video', both: 'photo and video' };
 
+const names = new Intl.ListFormat('en');
+
 // Date, site, photos, progress, the way in. Below 640px a row folds into two lines.
 const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_6rem_9.5rem_5.5rem] sm:gap-x-6';
 
 /** The filters live in the hash, so they hold through the queue and back. */
 export function Home({ session, filters, onFilters }: { session: Session; filters: Filters; onFilters: (f: Filters) => void }) {
-  const [cards, setCards] = useState<CardSummary[] | null>(null);
-  const [shared, setShared] = useState<SharedSummary[]>([]);
-  const [helpers, setHelpers] = useState(new Map<string, string>());
-  const [failed, setFailed] = useState(false);
+  const { own, notes, lab, failed, labFailed } = useUploads(session);
   const [tab, setTab] = useState<Tab>('left');
-
-  useEffect(() => {
-    readRows(session.bucket).then(
-      (rows) => {
-        // An upload still being written has its deployment before any of its photos.
-        setCards(cardSummaries(rows).filter((c) => c.photos > 0));
-        setShared(sharedSummaries(rows, session.code));
-        const tags = tagsFromRows(rows.observations);
-        const untagged = (id: string) => tagState(tags.get(id)) === 'untagged';
-        const notes = (found: Map<string, Helper[]>) => new Map([...found].map(([id, list]) => [id, list.map((h) => helperNote(h, untagged)).join(' · ')]));
-        loadSettings(session)
-          .then(({ species }) => readHelpers(session.bucket, rows.media, species, rows.observations))
-          .then((found) => setHelpers(notes(found)), () => {});
-      },
-      () => setFailed(true),
-    );
-  }, [session]);
+  // With no upload of their own, whether there's anything to tag is known once the lab's are read.
+  const cards = useMemo(() => (own && (own.cards.length || lab || labFailed) ? [...own.cards, ...(lab?.cards ?? [])] : null), [own, lab, labFailed]);
+  const shared = own?.shared ?? [];
+  const missing = labFailed ? ['the lab'] : (lab?.failed.map((p) => p.name) ?? []);
 
   const sites = useMemo(() => [...new Set((cards ?? []).map(siteOf))].filter(Boolean).sort(), [cards]);
   const ranges = useMemo(() => [...new Set((cards ?? []).map(rangeOfCard))].filter(Boolean).sort(), [cards]);
@@ -112,7 +97,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
           </div>
         )}
 
-        {failed ? (
+        {failed && !own ? (
           <p role="alert" className="text-body text-warn">
             We couldn't load your photos. Check your internet connection, then reload the page.
           </p>
@@ -140,13 +125,22 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
               <span>Progress</span>
             </div>
             <ul className="divide-y divide-rule">
-              {shown.map((c) => (
-                <li key={c.deployment.deploymentID} data-testid="card-row">
-                  <Row card={c} helpers={helpers.get(c.deployment.deploymentID)} href={hashOf({ view: 'card', card: c.deployment.deploymentID, filters })} />
-                </li>
-              ))}
+              {shown.map((c) => {
+                const href = hashOf(routeTo(c, filters));
+                return (
+                  <li key={href} data-testid={c.by ? 'lab-row' : 'card-row'}>
+                    <Row card={c} helpers={c.by ? undefined : notes.get(c.deployment.deploymentID)} href={href} />
+                  </li>
+                );
+              })}
             </ul>
           </div>
+        )}
+
+        {missing.length > 0 && (
+          <p role="alert" className="text-body text-warn">
+            We couldn't load {names.format(missing.map((name) => `${name}'s`))} uploads. This page keeps trying.
+          </p>
         )}
 
         {shared.length > 0 && (
@@ -202,6 +196,11 @@ function Row({ card: c, helpers, href }: { card: CardSummary; helpers?: string; 
           {range && d.locationID && ' · '}
           <span className="font-mono">{d.locationID}</span>
         </span>
+        {c.by && (
+          <span className="max-sm:col-span-2 max-sm:row-start-3 block truncate text-small font-[600] text-ink">
+            Uploaded by {c.by.name}
+          </span>
+        )}
         {helpers && (
           <span data-testid="helpers" className="max-sm:col-span-2 max-sm:row-start-3 block truncate text-small font-[600] text-ink">
             {helpers}

@@ -66,8 +66,8 @@ type Props = {
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
   const { species, card, session } = props;
-  // A shared card, or one with no site, has no history of the person's own to rank by.
-  const site = card.own ? card.deployment.locationID : '';
+  // A shared card, or one with no site, has no history to rank by.
+  const site = card.own || card.lab ? card.deployment.locationID : '';
   const keysAt = `${FAVORITE_KEYS}.${session.code}.${site}`;
   const favorites = useMemo(
     () => siteFavorites(species, card.site.observations, site ? card.site.cards : new Set(), FAVORITES, site ? keptKeys(keysAt) : []),

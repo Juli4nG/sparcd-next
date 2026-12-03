@@ -43,7 +43,7 @@ function fakeSession() {
   };
   const bucket = {
     name: 'sparcd-next-ana',
-    getText: vi.fn(async (key: string) => files[key] ?? null),
+    getCached: vi.fn(async (key: string, parse: (text: string) => unknown) => (key in files ? parse(files[key]) : null)),
     putText: vi.fn(),
     putObject: vi.fn(),
     listKeys: vi.fn(),
@@ -54,7 +54,7 @@ function fakeSession() {
 }
 
 const readOnlyTheThreeTables = ({ bucket, settings }: ReturnType<typeof fakeSession>) => {
-  expect(bucket.getText.mock.calls.map((c) => c[0]).sort()).toEqual(['deployments.csv', 'media.csv', 'observations.csv']);
+  expect(bucket.getCached.mock.calls.map((c) => c[0]).sort()).toEqual(['deployments.csv', 'media.csv', 'observations.csv']);
   for (const fn of [bucket.putText, bucket.putObject, bucket.listKeys, bucket.presignGet, settings.getText, settings.listKeys]) expect(fn).not.toHaveBeenCalled();
 };
 

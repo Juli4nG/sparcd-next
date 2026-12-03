@@ -27,7 +27,7 @@ export async function saveEverything(): Promise<boolean> {
  * draft, so closing the page loses nothing; reopening the card saves them.
  */
 export function useTagging(session: Session, about: About, card: Card) {
-  const key = draftKey(session.code, card.deployment.deploymentID);
+  const key = draftKey(session.code, card.deployment.deploymentID, card.lab?.code);
   const [start] = useState(() => {
     // Only photos this card shows: one a share now leaves out can't be saved from here.
     const shown = new Set(card.photos.map((p) => p.mediaID));

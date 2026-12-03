@@ -3,16 +3,19 @@ import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-u
 import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
 import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
+import { loadLabCard, readLabCards } from './data/lab';
 import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
-import { hashOf, queueOf, routeOf, type Filters } from './queue';
+import { hashOf, queueOf, routeOf, routeTo, type Filters } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
-/** The hash keeps the place on reload: Home, the queue, one upload, or a shared one, each with Home's filters (see routeOf). */
+const NO_FILTERS: Filters = { site: '', range: '' };
+
+/** The hash keeps the place on reload: Home, the queue, one upload, another lab member's, or a shared one, each with Home's filters (see routeOf). */
 export function App() {
   const [route, setRoute] = useState(() => routeOf(location.hash));
   const [leaving, setLeaving] = useState<{ go: () => void; failed: boolean } | null>(null);
@@ -38,7 +41,7 @@ export function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  const place = route.view === 'card' ? `card:${route.card}` : route.view === 'share' ? `share:${route.url}` : route.view;
+  const place = route.view === 'home' || route.view === 'queue' ? route.view : hashOf({ ...route, filters: NO_FILTERS });
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [place]);
@@ -59,8 +62,8 @@ export function App() {
         signInNote={route.view === 'share' ? 'Sign in to open the upload shared with you.' : undefined}
       >
         {(session) =>
-          route.view === 'card' ? (
-            <CardPage key={place} session={session} cardId={route.card} back={back} />
+          route.view === 'card' || route.view === 'lab' ? (
+            <CardPage key={place} session={session} cardId={route.card} owner={route.view === 'lab' ? route.owner : undefined} back={back} />
           ) : route.view === 'share' ? (
             <SharePage key={place} session={session} url={route.url} back={back} />
           ) : route.view === 'queue' ? (
@@ -95,15 +98,20 @@ function PanelSideSetting() {
 }
 
 /**
- * Every upload with photos left to tag, one after another, in Home's order. The list is read once on the way in;
+ * Every upload with photos left to tag, the person's own and then the lab's, one after another, in Home's order. The list is read once on the way in;
  * a reload reads it again and so opens the first upload still not done, which is where the person was.
  */
 function QueuePage({ session, filters, back, leave }: { session: Session; filters: Filters; back: string; leave: (go: () => void) => void }) {
   const [queue, setQueue] = useState<CardSummary[] | 'failed' | null>(null);
   const [at, setAt] = useState(0);
   useEffect(() => {
-    readCards(session.bucket).then(
-      (cards) => setQueue(queueOf(cards, filters)),
+    const lab = loadSettings(session).then(({ species }) => readLabCards(session, species));
+    // The person's own uploads can be tagged without the lab's.
+    Promise.all([readCards(session.bucket), lab.catch(() => null)]).then(
+      ([own, others]) => {
+        const left = queueOf([...own, ...(others?.cards ?? [])], filters);
+        setQueue(left.length || (others && !others.failed.length) ? left : 'failed');
+      },
       () => setQueue('failed'),
     );
   }, [session, filters.site, filters.range]);
@@ -121,15 +129,18 @@ function QueuePage({ session, filters, back, leave }: { session: Session; filter
     );
   const next = queue[at + 1];
   const step: QueueStep = { at, total: queue.length, next: next ? shortLine(next.deployment) : null, onNext: () => leave(() => setAt(at + 1)) };
-  const id = queue[at].deployment.deploymentID;
-  return <CardPage key={id} session={session} cardId={id} back={back} queue={step} />;
+  const { by, deployment } = queue[at];
+  return <CardPage key={hashOf(routeTo(queue[at], NO_FILTERS))} session={session} cardId={deployment.deploymentID} owner={by?.code} back={back} queue={step} />;
 }
 
-function CardPage({ session, cardId, back, queue }: { session: Session; cardId: string; back: string; queue?: QueueStep }) {
+/** One upload: the person's own, or the lab member's with this `owner` code. */
+function CardPage({ session, cardId, owner, back, queue }: { session: Session; cardId: string; owner?: string; back: string; queue?: QueueStep }) {
   const [state, setState] = useState<{ card: Card | null; about: About; species: Species[] } | 'failed' | null>(null);
   const [helpers, setHelpers] = useState<Helper[]>([]);
   useEffect(() => {
-    Promise.all([loadSettings(session), loadCard(session, cardId)]).then(
+    const load = loadSettings(session);
+    const loadingCard = owner ? load.then(({ species }) => loadLabCard(session, owner, cardId, species)) : loadCard(session, cardId);
+    Promise.all([load, loadingCard]).then(
       ([settings, card]) => {
         setState({ ...settings, card });
         // Others' tags come after the photos; the screen works without them.
@@ -141,10 +152,25 @@ function CardPage({ session, cardId, back, queue }: { session: Session; cardId: 
       },
       () => setState('failed'),
     );
-  }, [session, cardId]);
+  }, [session, cardId, owner]);
 
   if (!state) return <Message>Loading the photos…</Message>;
   if (state === 'failed') return <Message warn>We couldn't open these photos. Check your internet connection, then reload the page.</Message>;
+  if (!state.card && owner)
+    return (
+      <Message>
+        Nothing is left for you to tag in this upload.{' '}
+        {queue?.next ? (
+          <button className="text-accent underline" onClick={queue.onNext}>
+            Next: {queue.next}
+          </button>
+        ) : (
+          <a className="text-accent underline" href={back}>
+            Back to uploads
+          </a>
+        )}
+      </Message>
+    );
   if (!state.card)
     return (
       <Message warn>
@@ -205,7 +231,7 @@ function CardScreen({ session, about, species, card, back, queue, helpers }: {
       queue={queue}
       helpers={helpers}
       actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
-      note={card.share && <ShareNote share={card.share} />}
+      note={card.share ? <ShareNote share={card.share} /> : card.lab && `Uploaded by ${card.lab.name}. Your tags are saved with ${card.lab.name}'s upload.`}
     />
   );
 }

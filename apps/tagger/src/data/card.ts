@@ -5,8 +5,9 @@ import {
   mergeMedia,
   parseLab,
   parseSpecies,
-  readTable,
+  readPackageCached,
   replaceObservations,
+  saveLabTags,
   savePackage,
   tagRows,
   thumbKey,
@@ -15,6 +16,7 @@ import {
   type Bucket,
   type Changes,
   type Deployment,
+  type LabMember,
   type Media,
   type Observation,
   type PackageRows,
@@ -28,11 +30,13 @@ export type ImageSize = 'thumb' | 'view' | 'original';
 
 /**
  * One card's photos and tags, as any tagging screen needs them. `own` is false
- * for a card copied in from a share: those photos aren't the person's, so the
- * owner's filePublic rule doesn't apply. `imageUrl` is where each photo's
+ * for a card copied in from a share or another lab member's: those photos
+ * aren't the person's, so the owner's filePublic rule doesn't apply. `imageUrl` is where each photo's
  * derived images come from, so a share can sign its own; `fresh` signs anew
  * after an image failed to load. `share` is set on an upload opened from a
  * share link: who shared it, when the link ends, and where its tags go back to.
+ * `lab` is who uploaded another lab member's upload; tags on it are saved only
+ * in their bucket.
  */
 export type Card = {
   deployment: Deployment;
@@ -43,10 +47,11 @@ export type Card = {
   /** Every card at this card's site and their tags, to rank the species buttons. */
   site: { cards: Set<string>; observations: Observation[] };
   share?: { bucket: string; id: string; by: string; ends: number };
+  lab?: LabMember;
 };
 
-/** `photos` counts photos and videos together; `videos` is how many of them are videos. */
-export type CardSummary = { deployment: Deployment; photos: number; videos: number; tagged: number; untagged: number };
+/** `photos` counts photos and videos together; `videos` is how many of them are videos. `by` is whose upload it is, when not the person's own. */
+export type CardSummary = { deployment: Deployment; photos: number; videos: number; tagged: number; untagged: number; by?: LabMember };
 
 export const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.deploymentGroups ?? '');
 
@@ -56,33 +61,29 @@ export async function loadSettings(session: Session): Promise<{ about: About; sp
   return { about: { personName: session.name, lab: parseLab(lab!) }, species: parseSpecies(species ?? '[]') };
 }
 
+export const newestFirst = (a: Deployment, b: Deployment) => instant(b.deploymentEnd) - instant(a.deploymentEnd);
+
 /** The person's own cards, newest first. */
 export const ownCards = (deployments: Deployment[]): Deployment[] =>
-  deployments.filter((d) => !isShared(d)).sort((a, b) => instant(b.deploymentEnd) - instant(a.deploymentEnd));
+  deployments.filter((d) => !isShared(d)).sort(newestFirst);
+
+export function summaryOf(deployment: Deployment, photos: Media[], tags: Map<string, PhotoTag[]>, by?: LabMember): CardSummary {
+  const untagged = photos.filter((m) => tagState(tags.get(m.mediaID)) === 'untagged').length;
+  const videos = photos.filter((m) => m.fileMediatype.startsWith('video/')).length;
+  return { deployment, photos: photos.length, videos, tagged: photos.length - untagged, untagged, by };
+}
 
 /** The person's own cards with their counts, newest first. */
 export function cardSummaries(rows: PackageRows): CardSummary[] {
   const tags = tagsFromRows(rows.observations);
-  const byCard = new Map<string, CardSummary>();
-  for (const d of ownCards(rows.deployments)) byCard.set(d.deploymentID, { deployment: d, photos: 0, videos: 0, tagged: 0, untagged: 0 });
-  for (const m of rows.media) {
-    const card = byCard.get(m.deploymentID);
-    if (!card) continue;
-    card.photos++;
-    if (m.fileMediatype.startsWith('video/')) card.videos++;
-    if (tagState(tags.get(m.mediaID)) === 'untagged') card.untagged++;
-    else card.tagged++;
-  }
-  return [...byCard.values()];
+  const own = ownCards(rows.deployments);
+  const photos = new Map(own.map((d) => [d.deploymentID, [] as Media[]]));
+  for (const m of rows.media) photos.get(m.deploymentID)?.push(m);
+  return own.map((d) => summaryOf(d, photos.get(d.deploymentID)!, tags));
 }
 
-export const readRows = async (bucket: Bucket): Promise<PackageRows> => {
-  const [deployments, media, observations] = await Promise.all([readTable(bucket, 'deployments'), readTable(bucket, 'media'), readTable(bucket, 'observations')]);
-  return { deployments, media, observations };
-};
-
 /** Each upload's counts, for the list of photos to tag. */
-export const readCards = (bucket: Bucket): Promise<CardSummary[]> => readRows(bucket).then(cardSummaries);
+export const readCards = (bucket: Bucket): Promise<CardSummary[]> => readPackageCached(bucket).then(cardSummaries);
 
 export const byTime = (a: Media, b: Media) =>
   instant(a.timestamp) - instant(b.timestamp) || (a.fileName ?? '').localeCompare(b.fileName ?? '', 'en', { numeric: true });
@@ -109,7 +110,7 @@ export function bucketImages(bucket: Bucket, originals: Map<string, string>): Ca
 
 /** Null when the person has no such card. */
 export async function loadCard(session: Session, deploymentID: string): Promise<Card | null> {
-  const rows = await readRows(session.bucket);
+  const rows = await readPackageCached(session.bucket);
   const deployment = rows.deployments.find((d) => d.deploymentID === deploymentID);
   if (!deployment) return null;
   const photos = rows.media.filter((m) => m.deploymentID === deploymentID).sort(byTime);
@@ -135,7 +136,8 @@ const isOwnRow = (m: Media) => !/^https?:\/\//.test(m.filePath);
  * One package write for every photo in `ids`: re-read, replace those photos'
  * rows, then datapackage.json. Ownership is decided per photo: the person's own
  * photos get the filePublic rule, and tagged photos from a share get their card
- * and photo rows copied in, insert-only.
+ * and photo rows copied in, insert-only. Tags on another lab member's upload go
+ * to the person's tags file in that member's bucket instead.
  */
 export async function saveTags(
   session: Session,
@@ -154,6 +156,7 @@ export async function saveTags(
       classifiedBy: tags[i].by ?? session.code,
     }));
   });
+  if (card.lab) return saveLabTags(card.lab.bucket, card.deployment.deploymentID, session.code, ids, rows);
   const copies = ids.map((id) => media.get(id)!).filter((m) => !isOwnRow(m) && tagsOf(m.mediaID).length);
   const rowChanges: Changes = {
     ...(copies.length && { deployments: (d: Deployment[]) => mergeDeployments(d, [card.deployment], 'insert') }),

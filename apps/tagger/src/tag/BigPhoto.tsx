@@ -23,7 +23,7 @@ export function BigPhoto({ card, photo, alt, brighten, onShown }: { card: Card; 
   const { url, failed, retry, onError } = useImageUrl(card, photo.mediaID, 'view');
   const video = isVideo(photo);
   // A share copies only the still, so a shared video has nothing to play.
-  const [cantPlay, setCantPlay] = useState(!card.own);
+  const [cantPlay, setCantPlay] = useState(!card.own && !card.lab);
   const [loaded, setLoaded] = useState<string>();
   const [image, setImage] = useState<Size>();
   const [zoom, setZoomState] = useState(NO_ZOOM);
@@ -173,7 +173,7 @@ export function BigPhoto({ card, photo, alt, brighten, onShown }: { card: Card; 
           {video && url && !cantPlay && <Playback card={card} mediaID={photo.mediaID} poster={url} onError={() => setCantPlay(true)} />}
         </div>
       </div>
-      {video && cantPlay && card.own && (
+      {video && cantPlay && (card.own || card.lab) && (
         <p className="absolute bottom-3 inset-x-3 mx-auto w-fit max-w-full px-3 py-1.5 bg-frame/85 border border-frameInk/30 text-center text-detail text-frameInk">
           This video can't play in this browser.
         </p>

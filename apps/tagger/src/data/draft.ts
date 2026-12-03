@@ -3,7 +3,9 @@ import { sameTags, type PhotoTag } from './tags';
 /** Edits not yet saved, kept in the browser so closing the page loses nothing: photo ID → tags and edit time. */
 export type Draft = Record<string, { tags: PhotoTag[]; at: string }>;
 
-export const draftKey = (code: string, deploymentID: string) => `sparcd-next.tagger.draft.${code}.${deploymentID}`;
+/** `owner` is whose upload it is when it's another lab member's: both may have uploads with the same ID. */
+export const draftKey = (code: string, deploymentID: string, owner?: string) =>
+  `sparcd-next.tagger.draft.${code}.${owner ? `${owner}/` : ''}${deploymentID}`;
 
 export function readDraft(key: string): Draft {
   try {
