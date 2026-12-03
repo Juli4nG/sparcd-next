@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import type { Species } from '@sparcd/bucket';
+import { formOfLab, labProblem, mergeLab } from '../src/lab';
+import { formOf, putSite, readSites, removeSite, siteId, siteProblem, splitPosition, withRange, writeSites } from '../src/siteList';
+import { indexOfSpecies, putSpecies, readSpecies, speciesOf, speciesProblem, writeSpecies } from '../src/speciesEntries';
+
+describe('species', () => {
+  const entries = readSpecies(
+    JSON.stringify([
+      { name: 'Bobcat', scientificName: 'Lynx rufus ', keyBinding: 'L', note: 'kept' },
+      { name: 'Ghost', scientificName: 'Casper', speciesIconURL: 'http://old/x.png', keyBinding: '1', observationType: 'blank' },
+    ]),
+  );
+  const bobcat = speciesOf(entries[0]);
+  const puma: Species = { name: 'Puma', scientificName: 'Puma concolor', speciesIconURL: '', keyBinding: 'P', observationType: 'animal' };
+
+  it('changes only what was edited and keeps unknown fields', () => {
+    expect(putSpecies(entries, { ...bobcat, name: 'Wildcat' }, 0)[0]).toEqual({ name: 'Wildcat', scientificName: 'Lynx rufus ', keyBinding: 'L', note: 'kept' });
+    expect(putSpecies(entries, bobcat, 0)).toEqual(entries);
+    expect(putSpecies(entries, puma)[2]).toEqual(puma);
+    expect(writeSpecies([]).endsWith('\n')).toBe(true);
+    expect(indexOfSpecies(entries, 'Lynx rufus')).toBe(0);
+    expect(indexOfSpecies(entries, 'Gone')).toBe(-1);
+  });
+
+  it('refuses duplicates, taken keys and bad values', () => {
+    expect(speciesProblem(entries, puma)).toBeNull();
+    expect(speciesProblem(entries, bobcat, 0)).toBeNull();
+    expect(speciesProblem(entries, { ...puma, name: 'bobcat' })).toMatch('already on the list');
+    expect(speciesProblem(entries, { ...puma, scientificName: 'lynx RUFUS' })).toMatch('as Bobcat');
+    expect(speciesProblem(entries, { ...puma, keyBinding: 'l' })).toMatch('belongs to Bobcat');
+    expect(speciesProblem(entries, { ...puma, keyBinding: '7' })).toMatch('one letter');
+    expect(speciesProblem(entries, { ...puma, speciesIconURL: 'javascript:x' })).toMatch('https://');
+    expect(speciesProblem(entries, { ...puma, scientificName: '' })).toMatch('scientific name');
+  });
+
+  it('lets an old value that breaks a rule stay while something else is edited', () => {
+    expect(speciesProblem(entries, { ...speciesOf(entries[1]), name: 'False trigger' }, 1)).toBeNull();
+  });
+});
+
+describe('sites', () => {
+  const text = 'locationID,locationName,latitude,longitude,elevation,deploymentGroups\na,"Draw, East",31.84210,-110.6,1200,area:East | team:2\n';
+  const list = readSites(text);
+  const form = formOf(list.rows[0]);
+
+  it('round-trips with extra columns and positions as typed', () => {
+    expect(writeSites(list)).toBe(text);
+    expect(writeSites(putSite(list, form, 'a'))).toBe(text);
+    expect(writeSites(putSite(list, { ...form, latitude: '31.9', range: 'West' }, 'a'))).toBe(text.replace('31.84210', '31.9').replace('area:East', 'area:West'));
+  });
+
+  it('adds, removes, and keeps the columns of an emptied list', () => {
+    const added = putSite(list, { locationID: 'b', locationName: 'B', latitude: '1', longitude: '2', range: '' });
+    expect(writeSites(added)).toBe(`${text}b,B,1,2,,\n`);
+    const none = writeSites(removeSite(list, 'a'));
+    expect(readSites(none)).toEqual({ columns: list.columns, rows: [] });
+    expect(readSites(null).columns).toContain('deploymentGroups');
+  });
+
+  it('adds the groups column only when a range needs it', () => {
+    const bare = readSites('locationID,locationName,latitude,longitude\na,A,1,2\n');
+    expect(putSite(bare, formOf(bare.rows[0]), 'a').columns).toEqual(bare.columns);
+    expect(writeSites(putSite(bare, { ...formOf(bare.rows[0]), range: 'East' }, 'a'))).toMatch('area:East');
+  });
+
+  it('checks names, IDs and positions', () => {
+    const next = { locationID: 'creek-bend', locationName: 'Creek Bend', latitude: '31.8', longitude: '-110.6', range: '' };
+    expect(siteProblem(list, next)).toBeNull();
+    expect(siteProblem(list, { ...next, locationID: 'a' })).toMatch('already');
+    expect(siteProblem(list, { ...next, locationID: 'Creek Bend' })).toMatch('lowercase');
+    expect(siteProblem(list, { ...next, locationName: 'draw, east' })).toMatch('already');
+    expect(siteProblem(list, { ...next, latitude: '91' })).toMatch('Latitude');
+    expect(siteProblem(list, { ...next, longitude: '110,6' })).toMatch('Longitude');
+    expect(siteProblem(list, { ...next, range: 'a|b' })).toMatch('range');
+    expect(siteProblem(list, { ...form, latitude: '0' }, 'a')).toBeNull();
+  });
+
+  it('reads what people type', () => {
+    expect(siteId(' Cañón  Bend #2 ')).toBe('canon-bend-2');
+    expect(splitPosition('31.8, -110.6')).toEqual({ latitude: '31.8', longitude: '-110.6' });
+    expect(withRange('team:2', 'East')).toBe('area:East | team:2');
+    expect(withRange('area: East | team:2', '')).toBe('team:2');
+  });
+});
+
+describe('lab.json', () => {
+  const text = '{"title":"Lab","timeZone":"America/Phoenix","shareLicenses":[{"scope":"data"}],"sitePositionDecimals":2,"other":1}';
+  const form = formOfLab(JSON.parse(text));
+
+  it('keeps every other field, and the same bytes when nothing changed', () => {
+    expect(mergeLab(text, form)).toBe(text);
+    expect(JSON.parse(mergeLab(text, { ...form, labTagging: true }))).toEqual({ ...JSON.parse(text), labTagging: true });
+  });
+
+  it('adds, changes and drops rounding', () => {
+    expect(JSON.parse(mergeLab(text, { ...form, decimals: 0 })).sitePositionDecimals).toBe(0);
+    const exact = mergeLab(text, { ...form, decimals: null });
+    expect(JSON.parse(exact)).not.toHaveProperty('sitePositionDecimals');
+    expect(JSON.parse(mergeLab(exact, { ...form, decimals: 1 })).sitePositionDecimals).toBe(1);
+  });
+
+  it('needs a name and a real time zone', () => {
+    expect(labProblem(form)).toBeNull();
+    expect(labProblem({ ...form, title: ' ' })).toMatch('name');
+    expect(labProblem({ ...form, timeZone: 'Mars/Base' })).toMatch('time zone');
+  });
+});
