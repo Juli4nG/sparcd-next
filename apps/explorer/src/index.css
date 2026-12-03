@@ -45,7 +45,9 @@
 
 html {
   scroll-padding-top: calc(var(--stickyH, 56px) + env(safe-area-inset-top, 0px));
-  /* The detail view stops page scrolling without the page shifting sideways. */
+}
+/* The detail view stops page scrolling without the page shifting sideways. */
+html:has(.app) {
   scrollbar-gutter: stable;
 }
 
@@ -100,14 +102,14 @@ button {
 .btn:hover { background: var(--softHover); }
 .btn.quiet { background: transparent; color: var(--inkSoft); }
 .btn.quiet:hover { background: var(--soft); color: var(--ink); }
-.btn.primary { background: var(--accent); color: var(--onAccent); }
-.btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
+.btn.primary { background: var(--ink); color: var(--paper); }
+.btn.primary:hover { opacity: 0.9; background: var(--ink); }
 .btn.sm { padding: 6px 12px; }
 .btn[aria-pressed='true'], .btn[aria-expanded='true'] { background: var(--softHover); color: var(--ink); }
-.btn.primary[aria-expanded='true'] { background: var(--accent); color: var(--onAccent); }
+.btn.primary[aria-expanded='true'] { background: var(--ink); color: var(--paper); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
 .btn:disabled:hover { background: var(--soft); }
-.btn.primary:disabled:hover { background: var(--accent); }
+.btn.primary:disabled:hover { background: var(--ink); }
 .btn.quiet:disabled:hover { background: transparent; }
 .btn svg { width: 16px; height: 16px; flex: none; }
 .caret { width: 0; height: 0; margin-left: 2px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid currentColor; opacity: 0.6; }
@@ -663,8 +665,8 @@ table.data { border-collapse: separate; border-spacing: 0; min-width: 100%; font
   border-radius: 0; background: var(--panel); font: 500 14px/1.5 var(--ui); color: var(--ink);
 }
 .play::before { content: ''; border-left: 7px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
-.tile .cap { display: grid; align-content: start; height: 70px; padding: 8px 10px; min-width: 0; }
-.tile .cap b { font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .cap { display: grid; align-content: start; height: 80px; padding: 8px 10px; min-width: 0; }
+.tile .cap b { font-weight: 500; font-size: 15px; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .cap b.untag { font-weight: 400; }
 .tile .cap span { font: 400 14px/1.5 var(--mono); color: var(--inkMute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

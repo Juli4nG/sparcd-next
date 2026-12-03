@@ -5,7 +5,7 @@ import { thumbJob, useThumb } from '@/lib/thumbs';
 
 // Tiles at least 165px wide (150px on phones), 3:2 pictures over a fixed caption.
 const GAP = 12;
-const CAPTION = 70;
+const CAPTION = 80;
 
 const panel = () => document.querySelector<HTMLElement>('#table .tbl-wrap');
 
