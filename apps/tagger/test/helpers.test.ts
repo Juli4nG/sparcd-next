@@ -185,7 +185,10 @@ it("keeps an animal the lab renamed or dropped when the owner has tagged it, mat
 
 it("helperNote says how many of a helper's photos the owner hasn't tagged yet, and why the counts differ", () => {
   const ben = { code: 'ben', tags: new Map([a, b, c].map((m) => [m.mediaID, [NOTHING]])) };
-  expect(helperNote(ben, () => true)).toBe('ben tagged 3, all waiting for you');
-  expect(helperNote(ben, (id) => id !== a.mediaID)).toBe("ben tagged 3: 2 waiting for you, 1 you'd tagged already");
-  expect(helperNote(ben, () => false)).toBe("ben tagged 3, all of them you'd tagged already");
+  const used = [{ ...NOTHING, by: 'ben' }];
+  expect(helperNote(ben, () => undefined)).toBe('ben tagged 3, all waiting for you');
+  expect(helperNote(ben, (id) => (id === a.mediaID ? [NOTHING] : []))).toBe("ben tagged 3: 2 waiting for you, 1 you'd tagged already");
+  expect(helperNote(ben, () => [NOTHING])).toBe("ben tagged 3, all of them you'd tagged already");
+  expect(helperNote(ben, () => used)).toBe('ben tagged 3, and you used them all');
+  expect(helperNote(ben, (id) => (id === a.mediaID ? used : id === b.mediaID ? [NOTHING] : undefined))).toBe("ben tagged 3: 1 waiting for you, 1 you used, 1 you'd tagged already");
 });

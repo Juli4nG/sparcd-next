@@ -9,7 +9,7 @@ import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
-import { hashOf, queueOf, routeOf, routeTo, type Filters } from './queue';
+import { hashOf, inOrder, queueOf, routeOf, routeTo, type Filters } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
@@ -98,7 +98,7 @@ function PanelSideSetting() {
 }
 
 /**
- * Every upload with photos left to tag, the person's own and then the lab's, one after another, in Home's order. The list is read once on the way in;
+ * Every upload with photos left to tag, the person's own and the lab's, one after another, in Home's order. The list is read once on the way in;
  * a reload reads it again and so opens the first upload still not done, which is where the person was.
  */
 function QueuePage({ session, filters, back, leave }: { session: Session; filters: Filters; back: string; leave: (go: () => void) => void }) {
@@ -109,7 +109,7 @@ function QueuePage({ session, filters, back, leave }: { session: Session; filter
     // The person's own uploads can be tagged without the lab's.
     Promise.all([readCards(session.bucket), lab.catch(() => null)]).then(
       ([own, others]) => {
-        const left = queueOf([...own, ...(others?.cards ?? [])], filters);
+        const left = queueOf(inOrder(own, others?.cards), filters);
         setQueue(left.length || (others && !others.failed.length) ? left : 'failed');
       },
       () => setQueue('failed'),

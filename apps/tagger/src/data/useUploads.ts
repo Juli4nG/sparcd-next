@@ -4,7 +4,7 @@ import { cardSummaries, loadSettings, type CardSummary } from './card';
 import { helperNote, readHelpers, type Helper } from './helpers';
 import { keepShown, readLabCards, type LabCards } from './lab';
 import { sharedSummaries, type SharedSummary } from './share';
-import { tagState, tagsFromRows } from './tags';
+import { tagsFromRows } from './tags';
 
 const EVERY_MS = 20_000;
 
@@ -57,8 +57,7 @@ export function useUploads(session: Session) {
   };
   const readNotes = async (rows: Awaited<ReturnType<typeof readOwn>>, species: Species[]) => {
     const tags = tagsFromRows(rows.observations);
-    const untagged = (id: string) => tagState(tags.get(id)) === 'untagged';
-    const note = (list: Helper[]) => list.map((h) => helperNote(h, untagged)).join(' · ');
+    const note = (list: Helper[]) => list.map((h) => helperNote(h, (id) => tags.get(id))).join(' · ');
     const found = await readHelpers(session.bucket, rows.media, species, rows.observations);
     setNotes(new Map([...found].map(([id, list]) => [id, note(list)])));
   };

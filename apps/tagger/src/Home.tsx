@@ -5,7 +5,7 @@ import { sharedLine } from './cardLine';
 import type { CardSummary } from './data/card';
 import { linkEnded } from './data/share';
 import { useUploads } from './data/useUploads';
-import { hashOf, matches, queueOf, rangeOfCard, routeTo, siteOf, type Filters } from './queue';
+import { hashOf, inOrder, matches, queueOf, rangeOfCard, routeTo, siteOf, type Filters } from './queue';
 import { itemCount, kindsOf } from './tag/view';
 
 const ALL = '';
@@ -32,7 +32,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   const { own, notes, lab, failed, labFailed } = useUploads(session);
   const [tab, setTab] = useState<Tab>('left');
   // With no upload of their own, whether there's anything to tag is known once the lab's are read.
-  const cards = useMemo(() => (own && (own.cards.length || lab || labFailed) ? [...own.cards, ...(lab?.cards ?? [])] : null), [own, lab, labFailed]);
+  const cards = useMemo(() => (own && (own.cards.length || lab || labFailed) ? inOrder(own.cards, lab?.cards) : null), [own, lab, labFailed]);
   const shared = own?.shared ?? [];
   const missing = labFailed ? ['the lab'] : (lab?.failed.map((p) => p.name) ?? []);
 

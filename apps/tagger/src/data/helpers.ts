@@ -7,14 +7,24 @@ export type Helper = { code: string; tags: Map<string, PhotoTag[]> };
 /**
  * What one helper did on an upload, for Home: the owner's own tags win, so only
  * photos the owner hasn't tagged are waiting, and the line says why the numbers differ.
+ * `stored` is the owner's tags on a photo; those taken from the helper carry their code.
  */
-export function helperNote({ code, tags }: Helper, untagged: (mediaID: string) => boolean): string {
+export function helperNote({ code, tags }: Helper, stored: (mediaID: string) => PhotoTag[] | undefined): string {
   const n = tags.size;
-  const waiting = [...tags.keys()].filter(untagged).length;
+  const own = [...tags.keys()].map(stored).filter((list) => list?.length);
+  const waiting = n - own.length;
+  const used = own.filter((list) => list!.some((t) => t.by === code)).length;
+  const already = own.length - used;
   const done = `${code} tagged ${n.toLocaleString()}`;
   if (waiting === n) return `${done}, all waiting for you`;
-  if (!waiting) return `${done}, all of them you'd tagged already`;
-  return `${done}: ${waiting.toLocaleString()} waiting for you, ${(n - waiting).toLocaleString()} you'd tagged already`;
+  if (used === n) return `${done}, and you used them all`;
+  if (already === n) return `${done}, all of them you'd tagged already`;
+  const parts = [
+    waiting && `${waiting.toLocaleString()} waiting for you`,
+    used && `${used.toLocaleString()} you used`,
+    already && `${already.toLocaleString()} you'd tagged already`,
+  ];
+  return `${done}: ${parts.filter(Boolean).join(', ')}`;
 }
 
 /** Tags helpers made on the owner's photos, by the owner's deploymentID (see helperObservations). */

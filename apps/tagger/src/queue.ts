@@ -1,3 +1,4 @@
+import { newestFirst, uploadDay } from '@sparcd/bucket';
 import { rangeOf } from './cardLine';
 import type { CardSummary } from './data/card';
 
@@ -12,6 +13,10 @@ export const siteOf = (c: CardSummary) => c.deployment.locationName || c.deploym
 export const rangeOfCard = (c: CardSummary) => rangeOf(c.deployment.deploymentGroups);
 
 export const matches = (c: CardSummary, f: Filters) => (!f.site || siteOf(c) === f.site) && (!f.range || rangeOfCard(c) === f.range);
+
+/** Home's order: the person's own uploads and the lab's together, newest first, their own first on the same day. */
+export const inOrder = (own: CardSummary[], lab: CardSummary[] = []): CardSummary[] =>
+  [...own, ...lab].sort((a, b) => uploadDay(b.deployment).localeCompare(uploadDay(a.deployment)) || Number(!!a.by) - Number(!!b.by) || newestFirst(a.deployment, b.deployment));
 
 /** The uploads with photos left to tag that the filters let through, in Home's order, so the queue starts at the top of Home's list. */
 export const queueOf = (cards: CardSummary[], f: Filters): CardSummary[] => cards.filter((c) => c.untagged > 0 && matches(c, f));
