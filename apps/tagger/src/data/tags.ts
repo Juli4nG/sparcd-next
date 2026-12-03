@@ -1,4 +1,4 @@
-import type { Observation, ObservationType, Species, Tag } from '@sparcd/bucket';
+import { observationNumber, type Observation, type ObservationType, type Species, type Tag } from '@sparcd/bucket';
 
 /**
  * One species on one photo. `key` identifies it within the photo and in the
@@ -24,7 +24,6 @@ export const speciesTag = (s: Species, count = 1): PhotoTag => ({
 
 export const NOTHING: PhotoTag = { key: 'blank', observationType: 'blank', scientificName: '', count: 1 };
 
-const rowNumber = (o: Observation) => Number(o.observationID.slice(o.observationID.lastIndexOf('-') + 1));
 /** The writer's code, from `<mediaID>-<code>-<n>`: an adopted row names someone else in `classifiedBy`. */
 const writer = (o: Observation) => o.observationID.split('-')[1];
 
@@ -41,7 +40,7 @@ export function tagsFromRows(observations: Observation[]): Map<string, PhotoTag[
     tags.set(
       id,
       rows
-        .sort((a, b) => rowNumber(a) - rowNumber(b))
+        .sort((a, b) => observationNumber(a.observationID) - observationNumber(b.observationID))
         .map((o) => {
           const type = o.observationType as ObservationType;
           const scientificName = named(type) ? (o.scientificName ?? '') : '';
