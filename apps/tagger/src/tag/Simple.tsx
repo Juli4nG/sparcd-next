@@ -10,12 +10,15 @@ import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
 import { bigPrimary, dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
 import { AdjustPanel } from './AdjustPanel';
+import { BatchDialog } from './BatchDialog';
 import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { letterKeys, letterOf } from './keys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, type GridFilter } from './view';
+import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
+import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import { siteFavorites } from './favorites';
 import './simple.css';
 
@@ -24,7 +27,6 @@ const STRIP = 9;
 const UNDO_LIMIT = 50;
 const NONE: PhotoTag[] = [];
 const NO_HELPERS: Helper[] = [];
-const MAX_COUNT = 999;
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
 const MOVE_ON = 'sparcd-tagger-move-on';
@@ -127,6 +129,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done') => setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1 }));
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
+  const [selected, setSelected] = useState<Set<number> | null>(null);
+  const [batching, setBatching] = useState(false);
   const [brighten, setBrighten] = useState(0);
   const [adjust, setAdjust] = useState(NO_ADJUST);
   const [adjusting, setAdjusting] = useState(false);
@@ -189,6 +193,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const go = (i: number) => moveTo(Math.min(photos.length - 1, Math.max(0, i)));
   const openGrid = () => {
     setGrid(true);
+    setSelected(null);
+    setReceiptState(null);
     // Back from the grid, the photo counts as shown only once it has loaded again.
     setLoaded(undefined);
   };
@@ -228,6 +234,36 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const adoptAll = ({ helper, ids }: (typeof adoptable)[number]) =>
     record(ids, (list, id) => (tagState(list) === 'untagged' ? helper.tags.get(id)! : list), `Used ${helper.code}'s tags on ${photoCount(ids.length)}`);
 
+  const batch = useMemo(() => {
+    if (!batching || !selected?.size) return null;
+    const ids = [...selected].sort((a, b) => a - b).map((i) => photos[i].mediaID);
+    return {
+      ids,
+      what: itemCount(ids.length, kindsOf([...selected].filter((i) => isVideo(photos[i])).length, ids.length)),
+      counts: batchCounts(ids.map((id) => tags.get(id))),
+      event: burstEvent(selected, photos, burstStarts(photos)),
+    };
+  }, [batching, selected, photos, tags]);
+  const applyBatch = (tag: PhotoTag) => {
+    if (!batch) return;
+    const { ids, what, counts } = batch;
+    const isBlank = tag.observationType === 'blank';
+    const had = isBlank ? counts.all - counts.untagged : ids.filter((id) => tags.get(id)?.some((t) => t.key === tag.key)).length;
+    // Blank left off some of the burst isn't one answer for the whole event.
+    const event = isBlank && had ? undefined : batch.event;
+    const name = `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)}`;
+    const note = isBlank
+      ? `${counts.untagged.toLocaleString()} marked blank${had ? `, ${had.toLocaleString()} kept as tagged` : ''}`
+      : had === ids.length
+        ? `${nameOf(tag)} was on ${what} already`
+        : had
+          ? `${name} added to ${(ids.length - had).toLocaleString()}, ${had.toLocaleString()} had it already`
+          : `${name} on ${what}`;
+    record(ids, (list) => batchTag(list, tag, event), note) ?? setReceipt(`Nothing changed: ${what} had ${nameOf(tag)} already.`, 'early');
+    setBatching(false);
+    setSelected(new Set());
+  };
+
   const undo = () => {
     if (!tagging.canUndo) return;
     tagging.undo();
@@ -241,7 +277,13 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     // Keys pressed in the header, like the app menu, aren't meant for the photo.
     if (dialogOpen() || (e.target instanceof Element && e.target !== document.body && !screen.current?.contains(e.target))) return;
     if (grid) {
-      if (e.key === 'Escape') setGrid(false);
+      if (e.key === 'Escape') {
+        if (selected) setSelected(null);
+        else setGrid(false);
+      } else if (selected && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undo();
+      }
       return;
     }
     // The filter handles its own Enter and Escape; everything else typed there is the query.
@@ -388,7 +430,33 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           tags={tags}
           focus={focus}
           filter={filter}
-          onFilter={setFilter}
+          onFilter={(f) => {
+            setFilter(f);
+            // Photos a filter hides never get tagged unseen.
+            if (selected) setSelected(new Set());
+          }}
+          selected={selected}
+          onSelect={setSelected}
+          onTagSelected={() => setBatching(true)}
+          receipt={
+            receipt && (
+              <>
+                <span key={receipt.n} data-testid="grid-receipt" className={`fn-rise min-w-0 ${receipt.kind === 'early' ? 'text-warn' : ''}`}>
+                  {receipt.kind === 'done' && (
+                    <span className="text-ok" aria-hidden>
+                      ✓{' '}
+                    </span>
+                  )}
+                  {receipt.text}
+                </span>
+                {receipt.kind === 'done' && (
+                  <button onClick={undo} title="Undo (Ctrl+Z)" className={`${quietLink} shrink-0`}>
+                    Undo
+                  </button>
+                )}
+              </>
+            )
+          }
           nameOf={nameOf}
           onPick={(i) => {
             moveTo(i);
@@ -541,143 +609,24 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ) : (
         <p className="p-8 text-body text-inkSoft">This upload has no photos.</p>
       )}
+      {batch && (
+        <BatchDialog
+          what={batch.what}
+          counts={batch.counts}
+          oneBurst={!!batch.event}
+          pickable={pickable}
+          favorites={favorites}
+          letters={letters}
+          blank={blankLetter}
+          onPick={applyBatch}
+          onClose={() => setBatching(false)}
+        />
+      )}
     </div>
   );
 }
 
 const photoCount = (n: number, kind = '') => `${n.toLocaleString()}${kind} photo${n === 1 ? '' : 's'}`;
-const fullName = (s: Species) => (s.scientificName ? `${s.name} (${s.scientificName})` : s.name);
-const chosen = (on: boolean) => (on ? 'bg-accentSoft border-accent' : 'bg-panel border-rule hover:border-ink');
-
-function Kicker({ children }: { children: ReactNode }) {
-  return <h2 className="text-kicker uppercase font-[600] tracking-[0.16em] text-inkSoft">{children}</h2>;
-}
-
-/** A shortcut key, shown only where there's a keyboard and a mouse to go with it. */
-function Keycap({ children }: { children: ReactNode }) {
-  return (
-    <kbd aria-hidden className="hidden [@media(hover:hover)]:inline-block shrink-0 min-w-[1.25rem] px-1 border border-ruleSoft text-center font-mono text-small leading-snug text-inkMute">
-      {children}
-    </kbd>
-  );
-}
-
-/**
- * Always there: `/` focuses it, typing narrows every species by common and scientific name,
- * Enter tags the top match, Escape lets go. While it holds a query its matches stand in for the buttons.
- */
-function SpeciesFilter({ inputRef, query, onQuery, top, onPick }: {
-  inputRef: React.RefObject<HTMLInputElement>;
-  query: string;
-  onQuery: (q: string) => void;
-  top: Species | undefined;
-  onPick: (s: Species) => boolean;
-}) {
-  const [focused, setFocused] = useState(false);
-  return (
-    <div className="bg-paper min-[900px]:sticky min-[900px]:top-0 min-[900px]:z-10 min-[900px]:pt-3 min-[900px]:pb-1">
-      <div className="relative">
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          onChange={(e) => onQuery(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              onQuery('');
-              e.currentTarget.blur();
-            } else if (e.key === 'Enter' && top) {
-              e.preventDefault();
-              if (onPick(top)) e.currentTarget.blur();
-            }
-          }}
-          aria-label="Filter species"
-          placeholder="Filter species"
-          autoComplete="off"
-          spellCheck={false}
-          enterKeyHint="done"
-          className={`w-full h-10 pl-3 pr-10 border border-rule bg-panel text-body text-ink placeholder:text-inkMute hover:border-ink ${focusRing}`}
-        />
-        {!query && !focused && (
-          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 flex">
-            <Keycap>/</Keycap>
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function SpeciesRows({ species, applied, letters, onPick, empty }: {
-  species: Species[];
-  applied: Set<string>;
-  letters: Map<string, Species>;
-  onPick: (s: Species) => void;
-  empty?: string;
-}) {
-  if (!species.length) return <p className="py-2 text-body text-inkSoft">{empty}</p>;
-  return (
-    <ul className="border-y border-rule divide-y divide-ruleSoft">
-      {species.map((s) => {
-        const on = applied.has(speciesTag(s).key);
-        const letter = letterOf(s, letters);
-        return (
-          <li key={s.scientificName + s.name}>
-            <button
-              onClick={() => onPick(s)}
-              aria-pressed={on}
-              title={fullName(s)}
-              className={`w-full h-11 flex items-center gap-2 px-2 text-left ${on ? 'bg-accentSoft' : 'hover:bg-panelHover'} ${focusRing}`}
-            >
-              <span className="flex-1 min-w-0 truncate">
-                <span className="text-body text-ink">{s.name}</span> <span className="font-display italic text-small text-inkSoft">{s.scientificName}</span>
-              </span>
-              {on && (
-                <span aria-hidden className="text-body text-ok">
-                  ✓
-                </span>
-              )}
-              {letter && <Keycap>{letter}</Keycap>}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Favorite({ species: s, on, keycap, onClick }: { species: Species; on: boolean; keycap: string; onClick: () => void }) {
-  const [picture, setPicture] = useState<'loading' | 'ok' | 'none'>(s.speciesIconURL ? 'loading' : 'none');
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={on}
-      title={fullName(s)}
-      className={`min-w-0 h-12 flex items-center gap-2 pl-2 pr-1.5 border text-left ${chosen(on)} ${press} ${focusRing}`}
-    >
-      {picture !== 'none' && (
-        <img
-          src={s.speciesIconURL}
-          alt=""
-          onLoad={() => setPicture('ok')}
-          onError={() => setPicture('none')}
-          className={picture === 'ok' ? 'shrink-0 w-8 h-8 object-cover' : 'hidden'}
-        />
-      )}
-      <span className="flex-1 min-w-0 flex flex-col">
-        <span className="truncate text-body font-[600] leading-tight text-ink">{s.name}</span>
-        <span className="truncate font-display italic text-small leading-tight text-inkSoft">{s.scientificName}</span>
-      </span>
-      <span className="self-start pt-0.5">
-        <Keycap>{keycap}</Keycap>
-      </span>
-    </button>
-  );
-}
-
 function ViewButton({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: ReactNode; label: string }) {
   return (
     <button
@@ -808,46 +757,5 @@ function Strip({ card, photos, tags, focus, onPick }: {
         );
       })}
     </ol>
-  );
-}
-
-/**
- * − and + a step at a time, or a whole number from 1 to 999 typed in. A typed number counts once,
- * on Enter or leaving the box, so typing 25 is one change; Escape puts the old number back.
- */
-function Stepper({ value, onChange, label, inChip }: { value: number; onChange: (n: number) => void; label: string; inChip?: boolean }) {
-  const [typed, setTyped] = useState<string | null>(null);
-  // Escape blurs too, and the blur must not count what was typed.
-  const escaped = useRef(false);
-  const step = `${inChip ? 'w-7' : 'w-9 h-9'} grid place-items-center text-body text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
-  return (
-    <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-ruleSoft' : 'items-center border border-rule bg-panel'}`}>
-      <button onClick={() => onChange(value - 1)} disabled={value <= 1} aria-label="One fewer" className={step}>
-        −
-      </button>
-      <input
-        type="text"
-        inputMode="numeric"
-        maxLength={3}
-        value={typed ?? String(value)}
-        aria-label={label}
-        onFocus={(e) => e.currentTarget.select()}
-        onChange={(e) => setTyped(e.target.value.replace(/\D/g, ''))}
-        onBlur={() => {
-          const n = Number(typed);
-          if (!escaped.current && n >= 1 && n !== value) onChange(n);
-          escaped.current = false;
-          setTyped(null);
-        }}
-        onKeyDown={(e) => {
-          escaped.current = e.key === 'Escape';
-          if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
-        }}
-        className={`${inChip ? 'w-9' : 'w-10 h-9'} bg-transparent text-center text-body font-[600] tabular-nums text-ink ${focusRing}`}
-      />
-      <button onClick={() => onChange(value + 1)} disabled={value >= MAX_COUNT} aria-label="One more" className={step}>
-        +
-      </button>
-    </div>
   );
 }
