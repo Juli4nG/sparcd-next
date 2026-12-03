@@ -49,7 +49,7 @@ describe("a location's flags", () => {
   it('leave out "2 people", which the Person column says', () => {
     expect(row('AB01').people).toHaveLength(2);
     expect(flags(row('AB01')).filter((f) => /person/.test(f.label))).toEqual([]);
-    const coll = locationColumns({ model, display: { coords: 'latlon', precision: { method: 'round', digits: 3 }, elevation: 'm' }, totalDetections: 0 }).find(
+    const coll = locationColumns({ model, display: { coords: 'latlon', precision: { method: 'round', digits: 3 } }, totalDetections: 0 }).find(
       (c) => c.id === 'coll',
     )!;
     expect(coll.value(row('AB01'))).toBe('2 people');

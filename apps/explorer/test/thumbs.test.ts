@@ -1,200 +1,63 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  FRAME_JOB,
-  HEAD_BYTES,
-  IMAGES_IN_FLIGHT,
-  ORIGINAL_JOB,
-  ORIGINAL_REUSE_MS,
-  ThumbCache,
-  ThumbQueue,
-  ThumbSessions,
-  FileNotFoundError,
-  extractThumbnail,
-  keepSigned,
-  loadJob,
-  loadThumb,
-  type Thumb,
-  type ThumbIo,
-} from '../src/data';
-import { encodeJpeg, withExifThumbnail } from './support/jpeg';
+import { IMAGES_IN_FLIGHT, RETRY_MS, SIGNED_REUSE_MS, ThumbCache, ThumbQueue, keepSigned, loadPicture, type Thumb, type ThumbIo } from '../src/data';
 
-const thumb = encodeJpeg(160, 120, (x, y) => [40 + x * 8, 90 + y * 6, 120]);
-const main = encodeJpeg(640, 480, (x, y) => [x * 3, y * 4, 128]);
-const withThumb = withExifThumbnail(main, thumb);
+const picture = (url: string): Thumb => ({ url, expires: Infinity });
 
-describe('the embedded EXIF thumbnail', () => {
-  it('comes out of the first bytes of a camera JPEG exactly as stored', async () => {
-    expect(await extractThumbnail(withThumb)).toEqual(thumb);
-    expect(withThumb.length).toBeGreaterThan(thumb.length);
-    expect(await extractThumbnail(withThumb.slice(0, HEAD_BYTES))).toEqual(thumb);
-  });
-
-  it('is missing from a JPEG without EXIF', async () => {
-    expect(await extractThumbnail(main)).toBeUndefined();
-  });
-});
-
-function fakeIo(head: () => Promise<Uint8Array>): ThumbIo & { calls: string[] } {
+/** Fails its first `failures` fetches. */
+function fakeIo(failures = 0): ThumbIo & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    readHead: async (key) => {
-      calls.push(`head ${key}`);
-      return head();
-    },
-    extract: extractThumbnail,
-    presign: async (key) => {
-      calls.push(`presign ${key}`);
-      return `https://server.example.org/${key}?signed`;
-    },
+    presign: async (key) => `https://server.example.org/${key}?signed`,
     preload: async (url) => {
       calls.push(`preload ${url}`);
+      if (failures-- > 0) throw new Error('429');
     },
-    preloadVideo: async (url) => {
-      calls.push(`video ${url}`);
-      return { url } as unknown as HTMLVideoElement;
-    },
-    releaseVideo: (video) => {
-      calls.push(`release ${(video as unknown as { url: string }).url}`);
-    },
-    objectUrl: (bytes) => {
-      calls.push(`object ${bytes.length}`);
-      return 'blob:thumb';
-    },
-    now: () => 1000,
+    wait: async (ms) => void calls.push(`wait ${ms}`),
+    now: () => 0,
   };
 }
 
-describe('which picture a tile shows', () => {
-  const signal = () => new AbortController().signal;
+describe('a picture', () => {
+  const { signal } = new AbortController();
+  const URL_A = 'https://server.example.org/a?signed';
 
-  it('the embedded thumbnail when the first bytes hold one', async () => {
-    const io = fakeIo(async () => withThumb.slice(0, HEAD_BYTES));
-    expect(await loadThumb(io, 'a.jpg', signal())).toEqual({ url: 'blob:thumb', kind: 'embedded' });
-    expect(io.calls).toEqual(['head a.jpg', `object ${thumb.length}`]);
+  it('is signed, fetched, and reused until the link nears its end', async () => {
+    expect(await loadPicture(fakeIo(), 'a', signal)).toEqual({ url: URL_A, expires: SIGNED_REUSE_MS });
   });
 
-  it('the original when the photo has no thumbnail', async () => {
-    const io = fakeIo(async () => main);
-    expect(await loadThumb(io, 'b.jpg', signal())).toEqual({
-      url: 'https://server.example.org/b.jpg?signed',
-      kind: 'original',
-      expires: 1000 + ORIGINAL_REUSE_MS,
-    });
-    expect(io.calls).toEqual(['head b.jpg', 'presign b.jpg', 'preload https://server.example.org/b.jpg?signed']);
+  it('waits and tries again when storage is busy, then gives up', async () => {
+    const busy = fakeIo(1);
+    await loadPicture(busy, 'a', signal);
+    expect(busy.calls).toEqual([`preload ${URL_A}`, `wait ${RETRY_MS[0]}`, `preload ${URL_A}`]);
+    const down = fakeIo(Infinity);
+    await expect(loadPicture(down, 'a', signal)).rejects.toThrow('429');
+    expect(down.calls.filter((c) => c.startsWith('preload'))).toHaveLength(1 + RETRY_MS.length);
   });
 
-  it('the original when the ranged read fails, as when the server refuses ranges', async () => {
-    const io = fakeIo(async () => Promise.reject(new TypeError('Failed to fetch')));
-    expect((await loadThumb(io, 'c.jpg', signal())).kind).toBe('original');
-  });
-
-  it('no second request when the server has no such file', async () => {
-    const noSuchKey = Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
-    const io = fakeIo(async () => Promise.reject(noSuchKey));
-    await expect(loadThumb(io, 'gone.jpg', signal())).rejects.toEqual(new FileNotFoundError('gone.jpg'));
-    expect(io.calls).toEqual(['head gone.jpg']);
-    // A bare 404, as some servers send without an error code.
-    const bare = fakeIo(async () => Promise.reject(Object.assign(new Error('UnknownError'), { $metadata: { httpStatusCode: 404 } })));
-    await expect(loadThumb(bare, 'gone.jpg', signal())).rejects.toBeInstanceOf(FileNotFoundError);
-    expect(bare.calls).toEqual(['head gone.jpg']);
-  });
-
-  it('the original when the ranged read is refused for another reason', async () => {
-    const denied = Object.assign(new Error('AccessDenied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
-    const io = fakeIo(async () => Promise.reject(denied));
-    expect((await loadThumb(io, 'e.jpg', signal())).kind).toBe('original');
-  });
-
-  it('the original when the bytes are not a JPEG at all', async () => {
-    const io = fakeIo(async () => new Uint8Array([1, 2, 3, 4]));
-    expect((await loadThumb(io, 'd.jpg', signal())).kind).toBe('original');
-  });
-
-  it('nothing fetched when cancelled while the URL was being signed', async () => {
-    const controller = new AbortController();
-    const io = fakeIo(async () => main);
-    const presign = io.presign;
-    io.presign = async (key) => {
-      const url = await presign(key);
-      controller.abort();
-      return url;
-    };
-    await expect(loadThumb(io, 'f.jpg', controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
-    expect(io.calls).toEqual(['head f.jpg', 'presign f.jpg']);
-  });
-
-  it('nothing at all once cancelled', async () => {
-    const controller = new AbortController();
-    const io = fakeIo(async () => {
-      controller.abort();
-      throw new DOMException('aborted', 'AbortError');
-    });
-    await expect(loadThumb(io, 'e.jpg', controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
-    expect(io.calls).toEqual(['head e.jpg']);
+  it('is not fetched once cancelled', async () => {
+    const io = fakeIo();
+    await expect(loadPicture(io, 'a', AbortSignal.abort())).rejects.toThrow();
+    expect(io.calls).toEqual([]);
   });
 });
-
-describe('the other pictures a photo key loads', () => {
-  const signal = () => new AbortController().signal;
-
-  it('the original for the detail view, signed then fetched', async () => {
-    const io = fakeIo(async () => withThumb);
-    expect(await loadJob(io, `${ORIGINAL_JOB}g.jpg`, signal())).toEqual({
-      url: 'https://server.example.org/g.jpg?signed',
-      kind: 'original',
-      expires: 1000 + ORIGINAL_REUSE_MS,
-    });
-    expect(io.calls).toEqual(['presign g.jpg', 'preload https://server.example.org/g.jpg?signed']);
-  });
-
-  it("a video's first frame, from 0.1 s so Safari paints one, let go of when it leaves the cache", async () => {
-    const io = fakeIo(async () => main);
-    const frame = await loadJob(io, `${FRAME_JOB}clip.mp4`, signal());
-    expect(frame).toMatchObject({ kind: 'frame', url: 'https://server.example.org/clip.mp4?signed' });
-    expect(io.calls).toEqual(['presign clip.mp4', 'video https://server.example.org/clip.mp4?signed#t=0.1']);
-    const cache = new ThumbCache(1, () => {});
-    cache.set('frame', frame);
-    cache.set('other', { url: 'blob:other', kind: 'embedded' });
-    expect(io.calls.at(-1)).toBe('release https://server.example.org/clip.mp4?signed#t=0.1');
-  });
-
-  it('a plain key is still a thumbnail', async () => {
-    const io = fakeIo(async () => withThumb.slice(0, HEAD_BYTES));
-    expect((await loadJob(io, 'h.jpg', signal())).kind).toBe('embedded');
-  });
-});
-
-const embedded = (url: string): Thumb => ({ url, kind: 'embedded' });
 
 describe('the thumbnail cache', () => {
-  it('evicts the least recently used and revokes its object URL', () => {
-    const revoked: string[] = [];
-    const cache = new ThumbCache(2, (url) => revoked.push(url));
-    cache.set('a', embedded('blob:a'));
-    cache.set('b', embedded('blob:b'));
-    expect(cache.get('a')?.url).toBe('blob:a');
-    cache.set('c', embedded('blob:c'));
-    expect(revoked).toEqual(['blob:b']);
-    expect([cache.peek('a'), cache.peek('b'), cache.peek('c')].map((t) => t?.url)).toEqual(['blob:a', undefined, 'blob:c']);
-  });
-
-  it('revokes everything on clear, but never a presigned URL', () => {
-    const revoked: string[] = [];
-    const cache = new ThumbCache(5, (url) => revoked.push(url));
-    cache.set('a', embedded('blob:a'));
-    cache.set('b', { url: 'https://server.example.org/b', kind: 'original' });
-    cache.set('a', embedded('blob:a2'));
-    expect(revoked).toEqual(['blob:a']);
+  it('evicts the least recently used', () => {
+    const cache = new ThumbCache(2);
+    cache.set('a', picture('a'));
+    cache.set('b', picture('b'));
+    expect(cache.get('a')?.url).toBe('a');
+    cache.set('c', picture('c'));
+    expect([cache.peek('a'), cache.peek('b'), cache.peek('c')].map((t) => t?.url)).toEqual(['a', undefined, 'c']);
     cache.clear();
-    expect(revoked).toEqual(['blob:a', 'blob:a2']);
     expect(cache.size).toBe(0);
   });
 
-  it('stops reusing a presigned original before it expires', () => {
+  it('stops reusing a signed link before it expires', () => {
     let now = 0;
-    const cache = new ThumbCache(5, () => {}, () => now);
-    cache.set('a', { url: 'https://server.example.org/a', kind: 'original', expires: 100 });
+    const cache = new ThumbCache(5, () => now);
+    cache.set('a', { url: 'https://server.example.org/a', expires: 100 });
     expect(cache.get('a')).toBeDefined();
     now = 100;
     expect(cache.get('a')).toBeUndefined();
@@ -205,17 +68,16 @@ type Pending = { key: string; signal: AbortSignal; resolve: (t: Thumb) => void; 
 
 function queue(limit = IMAGES_IN_FLIGHT) {
   const pending: Pending[] = [];
-  const revoked: string[] = [];
   const q = new ThumbQueue(
     (key, signal) =>
       new Promise<Thumb>((resolve, reject) => {
         pending.push({ key, signal, resolve, reject });
         signal.addEventListener('abort', () => reject(signal.reason));
       }),
-    new ThumbCache(100, (url) => revoked.push(url)),
+    new ThumbCache(100),
     limit,
   );
-  return { q, pending, revoked };
+  return { q, pending };
 }
 const settle = () => new Promise((r) => setTimeout(r));
 
@@ -226,7 +88,7 @@ describe('loading thumbnails', () => {
     q.want('inView', 0, () => {});
     expect(pending.map((p) => p.key)).toEqual(['far0', 'far1', 'far2', 'far3', 'far4', 'far5']);
     expect(q.running).toBe(IMAGES_IN_FLIGHT);
-    pending[0].resolve(embedded('blob:far0'));
+    pending[0].resolve(picture('blob:far0'));
     await settle();
     expect(pending.map((p) => p.key).slice(6)).toEqual(['inView']);
     expect(q.running).toBe(IMAGES_IN_FLIGHT);
@@ -238,7 +100,7 @@ describe('loading thumbnails', () => {
     q.want('near', 2, () => {});
     const later = q.want('later', 3, () => {});
     later.setPriority(0);
-    pending[0].resolve(embedded('blob:first'));
+    pending[0].resolve(picture('blob:first'));
     await settle();
     expect(pending.map((p) => p.key)).toEqual(['first', 'later']);
   });
@@ -249,7 +111,7 @@ describe('loading thumbnails', () => {
     q.want('a', 1, (t) => heard.push(t));
     q.want('a', 0, (t) => heard.push(t));
     expect(pending).toHaveLength(1);
-    pending[0].resolve(embedded('blob:a'));
+    pending[0].resolve(picture('blob:a'));
     await settle();
     expect(heard.map((t) => t?.url)).toEqual(['blob:a', 'blob:a']);
     expect(q.want('a', 0, () => {}).thumb?.url).toBe('blob:a');
@@ -285,15 +147,15 @@ describe('loading thumbnails', () => {
     expect(heard).toEqual([null]);
   });
 
-  it('lets everything go when other people open, and starts nothing after', async () => {
-    const { q, pending, revoked } = queue();
+  it('lets everything go when someone signs out, and starts nothing after', async () => {
+    const { q, pending } = queue();
     const listener = vi.fn();
     q.want('a', 0, () => {});
     q.want('late', 0, listener);
-    pending[0].resolve(embedded('blob:a'));
+    pending[0].resolve(picture('blob:a'));
     await settle();
     q.dispose();
-    expect(revoked).toEqual(['blob:a']);
+    expect(q.cache.size).toBe(0);
     expect(pending[1].signal.aborted).toBe(true);
     q.want('after', 0, () => {});
     expect(pending).toHaveLength(2);
@@ -302,66 +164,21 @@ describe('loading thumbnails', () => {
 });
 
 describe('a slot taken by a load cancelled mid-signing', () => {
-  it('frees as soon as the tile scrolls away, and the original is never fetched', async () => {
+  it('frees as soon as the tile scrolls away, and the picture is never fetched', async () => {
     let signed!: (url: string) => void;
-    let signing!: () => void;
-    const started = new Promise<void>((resolve) => (signing = resolve));
-    const io = fakeIo(async () => main);
+    const io = fakeIo();
     io.presign = (key) => {
       io.calls.push(`presign ${key}`);
-      signing();
       return new Promise((resolve) => (signed = resolve));
     };
-    const q = new ThumbQueue((job, s) => loadJob(io, job, s), new ThumbCache(10, () => {}), 1);
-    const tile = q.want('slow.jpg', 0, () => {});
-    await started;
-    expect(io.calls).toEqual(['head slow.jpg', 'presign slow.jpg']);
+    const q = new ThumbQueue((key, s) => loadPicture(io, key, s), new ThumbCache(10), 1);
+    const tile = q.want('slow', 0, () => {});
     tile.release();
-    signed('https://server.example.org/slow.jpg?signed');
+    signed('https://server.example.org/slow?signed');
     await settle();
-    expect(io.calls.some((c) => c.startsWith('preload'))).toBe(false);
     expect(q.running).toBe(0);
-    q.want('next.jpg', 0, () => {});
-    expect(io.calls.at(-1)).toBe('head next.jpg');
-  });
-});
-
-describe('thumbnail sessions', () => {
-  function session() {
-    const revoked: string[] = [];
-    const signals: AbortSignal[] = [];
-    const queue = new ThumbQueue(
-      (_key, signal) => {
-        signals.push(signal);
-        return new Promise<Thumb>(() => {});
-      },
-      new ThumbCache(10, (url) => revoked.push(url)),
-    );
-    return { queue, revoked, signals };
-  }
-
-  it('let the last session go, URLs and loads, when another account or set of people opens', () => {
-    const sessions = new ThumbSessions<ReturnType<typeof session>>();
-    const a = sessions.get('alice\nalpha', session);
-    a.queue.cache.set('k', embedded('blob:k'));
-    a.queue.want('loading', 0, () => {});
-    expect(sessions.get('alice\nalpha', session)).toBe(a);
-    const b = sessions.get('alice\nbravo', session);
-    expect(b).not.toBe(a);
-    expect(a.revoked).toEqual(['blob:k']);
-    expect(a.signals[0].aborted).toBe(true);
-    expect(sessions.peek('alice\nalpha')).toBeUndefined();
-    expect(sessions.peek('alice\nbravo')).toBe(b);
-  });
-
-  it('let everything go when the workspace closes, and start fresh after', () => {
-    const sessions = new ThumbSessions<ReturnType<typeof session>>();
-    const a = sessions.get('alice\nalpha', session);
-    a.queue.cache.set('k', embedded('blob:k'));
-    sessions.dispose();
-    expect(a.revoked).toEqual(['blob:k']);
-    expect(sessions.peek('alice\nalpha')).toBeUndefined();
-    expect(sessions.get('alice\nalpha', session)).not.toBe(a);
+    q.want('next', 0, () => {});
+    expect(io.calls).toEqual(['presign slow', 'presign next']);
   });
 });
 
@@ -382,15 +199,15 @@ describe('a link kept signed while it is shown', () => {
       wake();
       await vi.advanceTimersByTimeAsync(0);
       expect(urls).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(ORIGINAL_REUSE_MS);
+      await vi.advanceTimersByTimeAsync(SIGNED_REUSE_MS);
       expect(urls).toEqual(['https://server.example.org/a?sig=1', 'https://server.example.org/a?sig=2']);
       // A hidden tab's timers sleep: coming back past the due time signs at once.
-      vi.setSystemTime(Date.now() + ORIGINAL_REUSE_MS + 1);
+      vi.setSystemTime(Date.now() + SIGNED_REUSE_MS + 1);
       wake();
       await vi.advanceTimersByTimeAsync(0);
       expect(urls.at(-1)).toBe('https://server.example.org/a?sig=3');
       stop();
-      await vi.advanceTimersByTimeAsync(2 * ORIGINAL_REUSE_MS);
+      await vi.advanceTimersByTimeAsync(2 * SIGNED_REUSE_MS);
       expect(urls).toHaveLength(3);
     } finally {
       vi.useRealTimers();

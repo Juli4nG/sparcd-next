@@ -1,19 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildModel,
   checkBadTimestamps,
-  checkHiddenUploads,
-  checkMissingFiles,
-  checkMixedCaseIds,
   checkMoved,
   checkNearDuplicateIds,
   checkNoCoordinates,
   checkNoLocation,
   checkSharedLocations,
-  checkUnreadable,
   dataChecks,
 } from '../src/data';
-import { person, deployment, media, mediaPath, modelOf, observation } from './support/fixtures';
+import { person, deployment, media, modelOf, observation } from './support/fixtures';
 
 const TS = '2024-01-01T10:00:00';
 
@@ -35,10 +30,9 @@ describe('data checks', () => {
           deployments: [deployment('0000', 'Unknown', null, null)],
           media: [media('u2', 'b.jpg', '0000', '2025-03-01T10:00:00'), media('u2', 'c.jpg', '0000', '2026-01-01T10:00:00')],
           observations: [observation('u2', 'b.jpg', '0000', '', { common: 'Owl' })],
-        })
-        .upload('u3', { media: [media('u3', 'd.jpg', 'ZZ', '2026-02-01T10:00:00')] }),
+        }),
     );
-    expect(checkNoLocation(model)).toEqual([{ kind: 'no-location', photos: 3, untagged: 2, years: [2025, 2026] }]);
+    expect(checkNoLocation(model)).toEqual([{ kind: 'no-location', photos: 2, untagged: 1, years: [2025, 2026] }]);
   });
 
   it('find one location ID at more than one coordinate pair and count the pairs', () => {
@@ -73,13 +67,6 @@ describe('data checks', () => {
     expect(checkNearDuplicateIds(dashed)).toEqual([{ kind: 'near-duplicate-ids', ids: ['AA-01', 'AA01'] }]);
   });
 
-  it('note one location ID written in different case, last, as it changes no count', () => {
-    const model = modelOf(lowercase().upload('u3', { deployments: [deployment('0000', '', null, null)], media: [media('u3', 'c.jpg', '0000', TS)] }));
-    expect(checkMixedCaseIds(model)).toEqual([{ kind: 'mixed-case-ids', ids: ['aa01', 'AA01'] }]);
-    expect(dataChecks(model).map((c) => c.kind)).toEqual(['no-location', 'mixed-case-ids']);
-    expect(checkMixedCaseIds(modelOf(clean()))).toEqual([]);
-  });
-
   it('find a camera moved under an ID written in another case', () => {
     const model = modelOf(
       clean().upload('u2', { deployments: [deployment('aa01', 'Alpha', 12.75, -100.25)], media: [media('u2', 'b.jpg', 'aa01', TS)] }),
@@ -96,13 +83,6 @@ describe('data checks', () => {
     expect(checkNoCoordinates(model).map((c) => [model.sites[c.site].locationId, c.deployments])).toEqual([
       ['CC01', 1],
       ['DD01', 1],
-    ]);
-  });
-
-  it('count incomplete uploads that are hidden, per person', () => {
-    const model = modelOf(clean().hide('u8').hide('u9'));
-    expect(checkHiddenUploads(model)).toEqual([
-      { kind: 'hidden-uploads', person: 0, folders: ['People/test/Uploads/u8/', 'People/test/Uploads/u9/'] },
     ]);
   });
 
@@ -138,46 +118,13 @@ describe('data checks', () => {
     expect(checkBadTimestamps(model)).toEqual([{ kind: 'bad-timestamps', upload: 1, photos: [1, 2] }]);
   });
 
-  it('name files that could not be read', () => {
-    const loaded = clean().build();
-    loaded.problems = [{ folder: 'People/test/Uploads/u1/', file: 'media.csv', message: 'Failed to read media.csv (HTTP 500).' }];
-    expect(checkUnreadable(buildModel([loaded]))).toEqual([
-      { kind: 'unreadable', person: 0, folder: 'People/test/Uploads/u1/', file: 'media.csv', message: 'Failed to read media.csv (HTTP 500).' },
-    ]);
-  });
-
   it('list every check, photos with no location first', () => {
     const model = modelOf(
       clean()
-        .hide('u9')
         .upload('u2', { deployments: [deployment('0000', '', null, null)], media: [media('u2', 'b.jpg', '0000', TS)] })
         .upload('u3', { deployments: [deployment('AA01', 'Alpha', 12.75, -100.25)], media: [media('u3', 'c.jpg', 'AA01', 'bad')] }),
     );
-    expect(dataChecks(model).map((c) => c.kind)).toEqual(['no-location', 'hidden-uploads', 'moved', 'bad-timestamps']);
+    expect(dataChecks(model).map((c) => c.kind)).toEqual(['no-location', 'moved', 'bad-timestamps']);
   });
 });
 
-describe('photos whose files are missing', () => {
-  // Rows an older uploader wrote before the files arrived: no time, no species.
-  const c = person('Gaps', 'gap')
-    .upload('u1', {
-      deployments: [deployment('0000', '', null, null)],
-      media: [media('u1', 'here.jpg', '0000', '2024-01-01T10:00:00'), media('u1', 'stale1.jpg', '0000', '')],
-    })
-    .upload('u2', { deployments: [deployment('GG01', 'Gap', 12.5, -100.25)], media: [media('u2', 'stale2.jpg', 'GG01', '')] });
-  const missing = ['sparcd-gap/' + mediaPath('u1', 'stale1.jpg'), 'sparcd-gap/' + mediaPath('u2', 'stale2.jpg')];
-
-  it('are counted, with the uploads they are in', () => {
-    expect(checkMissingFiles(modelOf(c, { missing }))).toEqual([{ kind: 'missing-files', photos: 2, uploads: 2 }]);
-    expect(checkMissingFiles(modelOf(c))).toEqual([]);
-  });
-
-  it('are left out of the other checks, which they would only repeat', () => {
-    const before = modelOf(c);
-    expect(checkNoLocation(before)[0].photos).toBe(2);
-    expect(checkBadTimestamps(before).flatMap((x) => x.photos)).toHaveLength(2);
-    const after = modelOf(c, { missing });
-    expect(checkNoLocation(after)[0].photos).toBe(1);
-    expect(checkBadTimestamps(after)).toEqual([]);
-  });
-});

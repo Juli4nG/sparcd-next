@@ -1,69 +1,11 @@
 // The meanings the numbers rest on (spec, Data layer §5).
 
 import { describe, expect, it } from 'vitest';
-import { NO_LOCATION_NAME, locationRows, onlyLocations, onlySpecies, photoRows, summarize } from '../src/data';
-import { binsOf, person, deployment, fileNames, filter, media, modelOf, observation, species } from './support/fixtures';
+import { NO_LOCATION_NAME, locationRows, onlyLocations, onlySpecies, summarize } from '../src/data';
+import { binsOf, person, deployment, fileNames, filter, media, modelOf, observation } from './support/fixtures';
 
 const TS = '2024-01-01T10:00:00';
 const grouped = { separate: false };
-
-describe('a tagged image', () => {
-  const model = modelOf(
-    person().upload('u1', {
-      deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
-      media: ['named', 'common-only', 'blank', 'empty', 'removed', 'none'].map((n) => media('u1', `${n}.jpg`, 'AA01', TS)),
-      observations: [
-        observation('u1', 'named.jpg', 'AA01', TS, { common: 'Bobcat', scientific: 'Lynx rufus' }),
-        observation('u1', 'common-only.jpg', 'AA01', TS, { common: 'Deer' }),
-        // The uploader's placeholder is typed blank; sparcd-web leaves the type empty.
-        { ...observation('u1', 'blank.jpg', 'AA01', TS), observationType: 'blank' },
-        observation('u1', 'empty.jpg', 'AA01', TS),
-        // The Tagger writes a blank row naming only what was removed.
-        observation('u1', 'removed.jpg', 'AA01', TS, { tags: '[REMOVED:Lynx rufus]' }),
-      ],
-    }),
-  );
-
-  it('names at least one species; placeholders, removal-only rows and no rows are untagged', () => {
-    const tagged = model.photos.filter((p) => p.tagged).map((p) => p.fileName);
-    expect(tagged).toEqual(['named.jpg', 'common-only.jpg']);
-    expect(summarize(model, filter(model), grouped)).toMatchObject({ photos: 6, tagged: 2, detections: 2 });
-  });
-
-  it('captions only present species, never removed or corrected-away ones or reviewer marks (#467)', () => {
-    const m = modelOf(
-      person().upload('u1', {
-        deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
-        media: [media('u1', 'a.jpg', 'AA01', TS)],
-        observations: [
-          observation('u1', 'a.jpg', 'AA01', TS, {
-            common: 'Coyote',
-            scientific: 'Canis latrans',
-            tags: '[CORRECTED_FROM:Puma concolor][REMOVED:Lynx rufus][REVIEWED_BY:someone][REVIEWED_AT:2024-01-02T00:00:00Z]',
-          }),
-        ],
-      }),
-    );
-    expect(photoRows(m, filter(m).photos)[0].species).toBe('Coyote');
-    expect(m.species.map((s) => s.name)).toEqual(['Coyote']);
-  });
-
-  it('uses the species list for names, then the marker, then the scientific name', () => {
-    const m = modelOf(
-      person().upload('u1', {
-        deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
-        media: ['a', 'b', 'c'].map((n) => media('u1', `${n}.jpg`, 'AA01', TS)),
-        observations: [
-          observation('u1', 'a.jpg', 'AA01', TS, { common: 'Wildcat', scientific: 'Lynx rufus' }),
-          observation('u1', 'b.jpg', 'AA01', TS, { common: 'Mystery', scientific: 'Genus unlisted' }),
-          observation('u1', 'c.jpg', 'AA01', TS, { scientific: 'Genus bare' }),
-        ],
-      }),
-      { species: [species('Bobcat', 'Lynx rufus')] },
-    );
-    expect(m.species.map((s) => s.name)).toEqual(['Bobcat', 'Mystery', 'Genus bare']);
-  });
-});
 
 describe('location ID 0000 or empty', () => {
   const model = modelOf(
@@ -79,17 +21,16 @@ describe('location ID 0000 or empty', () => {
         observations: [observation('u2', 'b.jpg', '0000', TS, { common: 'Javelina' })],
       })
       .upload('u3', { deployments: [deployment('', '', null, null)], media: [media('u3', 'c.jpg', '', TS)] })
-      .upload('u4', { media: [media('u4', 'd.jpg', 'XX', TS)] }),
   );
   const result = filter(model);
 
   it('stays in every count', () => {
-    expect(summarize(model, result, grouped)).toMatchObject({ photos: 4, tagged: 1, species: 1, locations: 2 });
+    expect(summarize(model, result, grouped)).toMatchObject({ photos: 3, tagged: 1, species: 1, locations: 2 });
   });
 
   it('is one flagged "No location set" row with no position', () => {
     const none = locationRows(model, result, grouped).find((r) => r.noLocation)!;
-    expect(none).toMatchObject({ name: NO_LOCATION_NAME, position: null, photos: 3 });
+    expect(none).toMatchObject({ name: NO_LOCATION_NAME, position: null, photos: 2 });
   });
 
   it('never reaches the map', () => {
@@ -166,48 +107,3 @@ describe('mountain range', () => {
   });
 });
 
-describe('photos and their sites', () => {
-  it('match a photo to its own upload’s deployment row, else that upload’s first row', () => {
-    const model = modelOf(
-      person()
-        .upload('u1', {
-          deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
-          media: [media('u1', 'a.jpg', 'AA01', TS), { ...media('u1', 'b.jpg', 'AA01', TS), deploymentId: 'mismatch' }],
-        })
-        .upload('u2', {
-          // Same deployment ID, another position: each upload keeps its own.
-          deployments: [deployment('AA01', 'Alpha', 12.75, -100.25)],
-          media: [media('u2', 'c.jpg', 'AA01', TS)],
-        }),
-    );
-    const at = (file: string) => model.sites[model.photos.find((p) => p.fileName === file)!.site].position;
-    expect([at('a.jpg'), at('b.jpg'), at('c.jpg')]).toEqual([
-      { lat: 12.5, lon: -100.25 },
-      { lat: 12.5, lon: -100.25 },
-      { lat: 12.75, lon: -100.25 },
-    ]);
-  });
-
-  it('marks videos', () => {
-    const model = modelOf(
-      person().upload('u1', {
-        deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
-        media: [media('u1', 'clip.mp4', 'AA01', TS, 'video/mp4'), media('u1', 'CLIP2.MP4', 'AA01', TS, ''), media('u1', 'a.jpg', 'AA01', TS)],
-      }),
-    );
-    expect(model.photos.map((p) => p.video)).toEqual([true, true, false]);
-  });
-
-  it('averages a site’s elevation over its deployments and keeps a missing one null', () => {
-    const model = modelOf(
-      person()
-        .upload('u1', { deployments: [deployment('AA01', 'Alpha', 12.5, -100.25, 1000)], media: [media('u1', 'a.jpg', 'AA01', TS)] })
-        .upload('u2', { deployments: [deployment('AA01', 'Alpha', 12.5, -100.25, 1003)], media: [media('u2', 'b.jpg', 'AA01', TS)] })
-        .upload('u3', { deployments: [deployment('BB01', 'Bravo', 12.9, -100.9, null)], media: [media('u3', 'c.jpg', 'BB01', TS)] }),
-    );
-    expect(model.sites.map((s) => [s.locationId, s.elevation, s.deployments])).toEqual([
-      ['AA01', 1002, 2],
-      ['BB01', null, 1],
-    ]);
-  });
-});

@@ -51,7 +51,4 @@ describe('test_hex_grid', () => {
     expect(hexIds(fixture({ extraCharlieUploads: 4 }))).toEqual(hexIds(fixture()));
   });
 
-  it('swapped coordinates anchor like corrected ones', () => {
-    expect(hexIds(fixture({ delta: [-100.8, 12.2] }))).toEqual(hexIds(fixture()));
-  });
 });

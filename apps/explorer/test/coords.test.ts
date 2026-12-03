@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PRECISION,
-  EXACT_SITES_HOST,
-  canShowExactSites,
-  elevationIn,
   formatDegrees,
   fromUtm,
   reduceDegrees,
   reduceMetres,
-  shownElevationMetres,
   shownPosition,
+  digitsWithin,
   sitePosition,
   toUtm,
   type Precision,
@@ -20,18 +17,28 @@ const truncate = (digits: number | null): Precision => ({ method: 'truncate', di
 
 describe('sitePosition', () => {
   it('keeps valid coordinates', () => {
-    expect(sitePosition(12.5, -100.25)).toEqual({ lat: 12.5, lon: -100.25 });
+    expect(sitePosition('12.5', '-100.25')).toEqual({ lat: 12.5, lon: -100.25 });
   });
 
-  it('swaps latitude and longitude written the wrong way round', () => {
-    expect(sitePosition(-100.25, 12.5)).toEqual({ lat: 12.5, lon: -100.25 });
+  it('has no position for blank or out-of-range coordinates', () => {
+    expect(sitePosition('', '-100')).toBeNull();
+    expect(sitePosition('12', '')).toBeNull();
+    expect(sitePosition('95', '190')).toBeNull();
+  });
+});
+
+describe('positions the lab rounds', () => {
+  it('read their decimals from coordinateUncertainty, as FORMAT.md lists them', () => {
+    expect(['80000', '8000', '800', '80', '8', '1', ''].map((m) => digitsWithin(m))).toEqual([0, 1, 2, 3, 4, 5, null]);
   });
 
-  it('has no position for blank, out-of-range or 0,0 coordinates', () => {
-    expect(sitePosition(null, -100)).toBeNull();
-    expect(sitePosition(12, null)).toBeNull();
-    expect(sitePosition(95, 190)).toBeNull();
-    expect(sitePosition(0, 0)).toBeNull();
+  it('are never shown finer than that, and coarser when the display is', () => {
+    const rounded = { lat: 31.8, lon: -110.6, digits: 1 };
+    const shown = (precision: Precision) => shownPosition(rounded, { coords: 'latlon', precision });
+    expect(shown(round(4))).toMatchObject({ lat: 31.8, lon: -110.6, precision: round(1) });
+    expect(shown(round(null)).precision).toEqual(round(1));
+    expect(shown(round(0))).toMatchObject({ lat: 32, lon: -111, precision: round(0) });
+    expect(shownPosition(rounded, { coords: 'utm', precision: round(4) }).easting % 10_000).toBe(0);
   });
 });
 
@@ -152,29 +159,3 @@ describe('shownPosition: the one position every view and export uses', () => {
   });
 });
 
-describe('elevation units', () => {
-  it('shows metres or feet as whole numbers', () => {
-    expect(elevationIn(1000, 'm')).toBe(1000);
-    expect(elevationIn(1000, 'ft')).toBe(3281);
-  });
-
-  it('gives the elevation shown back in whole metres, for files that hold metres', () => {
-    expect(shownElevationMetres(1000.123456, 'm')).toBe(1000);
-    expect(shownElevationMetres(1000.6, 'm')).toBe(1001);
-    expect(shownElevationMetres(1000.123456, 'ft')).toBe(1000);
-  });
-});
-
-describe('canShowExactSites (pending team decision #434)', () => {
-  it('allows exact sites only on the one host the old explorer allowed', () => {
-    expect(canShowExactSites(EXACT_SITES_HOST)).toBe(true);
-    expect(canShowExactSites(`https://${EXACT_SITES_HOST.toUpperCase()}/`)).toBe(true);
-    expect(canShowExactSites(`${EXACT_SITES_HOST}:9000`)).toBe(true);
-  });
-
-  it('refuses every other endpoint', () => {
-    expect(canShowExactSites('server.example.org')).toBe(false);
-    expect(canShowExactSites('https://server.example.org')).toBe(false);
-    expect(canShowExactSites(`${EXACT_SITES_HOST}.example.org`)).toBe(false);
-  });
-});

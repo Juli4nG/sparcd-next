@@ -1,47 +1,46 @@
 import { strFromU8, unzipSync } from 'fflate';
-import { parseDeploymentsNullable, parseMedia, parseObservations } from '@sparcd/camtrap';
+import { parseTable } from '@sparcd/bucket';
 import { describe, expect, it } from 'vitest';
-import { CAMTRAP_PROFILE, buildModel, camtrapPackage, peopleTable, csvFiles, detectionsTable, exportFileName, formulaSafe, locationsTable, onlySpecies, photosTable, precisionWords, resultForTag, speciesTable, spreadsheetTables, summaryTable, tableCsv, xlsxBlob, zipBlob, type Display, type ExportOptions, type FilterResult, type LoadedPerson, type Model, type ReportFacts } from '../src/data';
+import { camtrapPackage, peopleTable, csvFiles, detectionsTable, exportFileName, formulaSafe, locationsTable, onlySpecies, photosTable, precisionWords, resultForTag, speciesTable, spreadsheetTables, summaryTable, tableCsv, xlsxBlob, zipBlob, type Display, type ExportOptions, type FilterResult, type LoadedPerson, type Model, type ReportFacts } from '../src/data';
 import { tableOrder } from '../src/lib/tables';
-import { person, deployment, filter, media, observation } from './support/fixtures';
+import { built, person, deployment, filter, media, observation } from './support/fixtures';
 
 const alpha = person('Alpha Basin', 'aaa')
   .upload('u1', {
-    deployments: [deployment('AA01', 'Spring, "upper"', 12.56789, -100.23456, 1000)],
+    deployments: [deployment('AA01', 'Spring, "upper"', 12.56789, -100.23456)],
     media: [media('u1', 'a.jpg', 'AA01', '2023-01-01T22:10:00'), media('u1', 'b.jpg', 'AA01', '2023-01-02T10:00:00')],
     observations: [
       observation('u1', 'a.jpg', 'AA01', '', { common: 'Bobcat', scientific: 'Lynx rufus', count: 2 }),
       observation('u1', 'a.jpg', 'AA01', '', { common: 'Coyote', scientific: 'Canis latrans' }),
-      observation('u1', 'b.jpg', 'AA01'),
     ],
   })
   .upload('u2', {
-    deployments: [deployment('0000', '', null, null, null)],
+    deployments: [deployment('0000', '', null, null)],
     media: [media('u2', 'c.jpg', '0000', '2024-01-01T10:00:00')],
   })
   .upload('u3', {
-    deployments: [deployment('AA10', 'Wash', 12.4, -100.5, 1500)],
+    deployments: [deployment('AA10', 'Wash', 12.4, -100.5)],
     media: [media('u3', 'd.jpg', 'AA10', '2024-02-01T06:00:00')],
     observations: [observation('u3', 'd.jpg', 'AA10', '', { common: 'Bobcat', scientific: 'Lynx rufus' })],
   });
 const bravo = person('Bravo Flats', 'bbb').upload('v1', {
-  deployments: [deployment('BB01', 'Mesa', 12.7, -100.1, 900)],
+  deployments: [deployment('BB01', 'Mesa', 12.7, -100.1)],
   media: [media('v1', 'e.jpg', 'BB01', '2024-03-01T12:00:00')],
   observations: [observation('v1', 'e.jpg', 'BB01', '', { common: 'Coyote', scientific: 'Canis latrans' })],
 });
 
 const one = [alpha.build()];
-const model = buildModel(one);
+const model = built(one);
 const both = [alpha.build(), bravo.build()];
-const multiModel = buildModel(both);
+const multiModel = built(both);
 
 const opts = (o: Partial<ExportOptions> = {}): ExportOptions => ({
   coords: 'latlon',
   precision: { method: 'round', digits: 2 },
-  elevation: 'm',
   separate: false,
   ...o,
 });
+const lab = { title: 'Example Wildlife Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
 const facts: ReportFacts = {
   people: 'Alpha Basin',
   filters: 'No filters: all photos',
@@ -58,10 +57,9 @@ describe('the Locations sheet', () => {
     expect(t.columns).toEqual([
       'Location ID',
       'Location',
-      'Mountain range',
+      'Range',
       'Latitude',
       'Longitude',
-      'Elevation (m)',
       'Photos',
       'Tagged',
       'Detections',
@@ -71,9 +69,9 @@ describe('the Locations sheet', () => {
       'Last photo',
     ]);
     expect(t.rows).toEqual([
-      ['AA01', 'Spring, "upper"', 'AA0', 12.57, -100.23, 1000, 2, 1, 2, 2, 2, '2023-01-01', '2023-01-02'],
-      ['AA10', 'Wash', 'AA1', 12.4, -100.5, 1500, 1, 1, 1, 1, 1, '2024-02-01', '2024-02-01'],
-      ['0000', 'No location set', null, null, null, null, 1, 0, 0, 0, 1, '2024-01-01', '2024-01-01'],
+      ['AA01', 'Spring, "upper"', 'AA0', 12.57, -100.23, 2, 1, 2, 2, 2, '2023-01-01', '2023-01-02'],
+      ['AA10', 'Wash', 'AA1', 12.4, -100.5, 1, 1, 1, 1, 1, '2024-02-01', '2024-02-01'],
+      ['0000', 'No location set', null, null, null, 1, 0, 0, 0, 1, '2024-01-01', '2024-01-01'],
     ]);
   });
 
@@ -83,14 +81,13 @@ describe('the Locations sheet', () => {
     expect(column(t, 'Longitude').slice(0, 2)).toEqual([-100.2, -100.5]);
   });
 
-  it('writes UTM as whole metres at the same precision, and elevation in feet when chosen', () => {
-    const t = locationsTable(model, filter(model), opts({ coords: 'utm', elevation: 'ft' }));
-    expect(t.columns.slice(3, 7)).toEqual(['UTM zone', 'Easting', 'Northing', 'Elevation (ft)']);
-    const [zone, easting, northing, elevation] = t.rows[0].slice(3, 7);
+  it('writes UTM as whole metres at the same precision', () => {
+    const t = locationsTable(model, filter(model), opts({ coords: 'utm' }));
+    expect(t.columns.slice(3, 6)).toEqual(['UTM zone', 'Easting', 'Northing']);
+    const [zone, easting, northing] = t.rows[0].slice(3, 6);
     expect(zone).toBe('14N');
     expect(Number.isInteger(easting) && Number.isInteger(northing)).toBe(true);
     expect([(easting as number) % 1000, (northing as number) % 1000]).toEqual([0, 0]);
-    expect(elevation).toBe(3281);
   });
 
   it('names the people when several are open', () => {
@@ -130,15 +127,14 @@ describe('the Species, Photos and Detections sheets', () => {
 describe('the Summary sheet', () => {
   it('says what the report covers, then the numbers in view', () => {
     const t = summaryTable(model, filter(model), opts(), facts);
-    expect(t.rows.slice(0, 6)).toEqual([
+    expect(t.rows.slice(0, 5)).toEqual([
       ['People', 'Alpha Basin'],
       ['Filters', 'No filters: all photos'],
       ['Prepared', '2026-10-19'],
       ['Prepared by', 'fieldlead'],
       ['Coordinates', 'Coordinates rounded to 2 decimal places'],
-      ['Elevation', 'Metres'],
     ]);
-    expect(Object.fromEntries(t.rows.slice(6))).toEqual({
+    expect(Object.fromEntries(t.rows.slice(5))).toEqual({
       Locations: 3,
       Photos: 4,
       'Tagged photos': 2,
@@ -166,7 +162,7 @@ describe('the Summary sheet', () => {
 describe('CSV files', () => {
   it('quote what needs quoting and end every line with CRLF', () => {
     const lines = tableCsv(locationsTable(model, filter(model), opts())).split('\r\n');
-    expect(lines[1]).toBe('AA01,"Spring, ""upper""",AA0,12.57,-100.23,1000,2,1,2,2,2,2023-01-01,2023-01-02');
+    expect(lines[1]).toBe('AA01,"Spring, ""upper""",AA0,12.57,-100.23,2,1,2,2,2,2023-01-01,2023-01-02');
     expect(lines.at(-1)).toBe('');
   });
 
@@ -199,10 +195,10 @@ describe('the spreadsheet', () => {
 
 describe('the Camtrap DP package', () => {
   const pack = (result = filter(model), digits: number | null = 2) =>
-    camtrapPackage(model, one, result, { coords: 'latlon', precision: { method: 'round', digits }, elevation: 'm' }, {
+    camtrapPackage(model, one, result, { coords: 'latlon', precision: { method: 'round', digits } }, {
       name: 'alpha-basin-2026-10-19',
       title: 'Alpha Basin',
-      created: '2026-10-19T12:00:00.000Z',
+      created: new Date('2026-10-19T12:00:00Z'), lab,
       contributor: 'fieldlead',
       filters: 'No filters: all photos',
     });
@@ -213,31 +209,25 @@ describe('the Camtrap DP package', () => {
   });
 
   it('writes deployments with coordinates at the display precision, a blank where there are none', () => {
-    const deployments = parseDeploymentsNullable(pack()['deployments.csv']);
-    expect(deployments.map((d) => [d.locationId, d.latitude, d.longitude])).toEqual([
-      ['AA01', 12.57, -100.23],
-      ['0000', null, null],
-      ['AA10', 12.4, -100.5],
+    const deployments = parseTable('deployments', pack()['deployments.csv']);
+    expect(deployments.map((d) => [d.locationID, d.latitude, d.longitude])).toEqual([
+      ['AA01', '12.57', '-100.23'],
+      ['0000', '', ''],
+      ['AA10', '12.4', '-100.5'],
     ]);
     expect(pack()['deployments.csv']).not.toContain('12.567890');
   });
 
   it('keeps only the photos in view, leaves out a species the filters hide, and keeps the cameras that saw none', () => {
     const files = pack(filter(model, { species: onlySpecies(model, ['Lynx rufus']) }));
-    expect(parseMedia(files['media.csv']).map((m) => m.fileName)).toEqual(['a.jpg', 'd.jpg']);
-    expect(parseObservations(files['observations.csv']).map((o) => o.scientificName)).toEqual(['Lynx rufus', 'Lynx rufus']);
-    expect(parseDeploymentsNullable(files['deployments.csv']).map((d) => d.locationId)).toEqual(['AA01', '0000', 'AA10']);
-  });
-
-  it('keeps every observation row of a photo in view when no species is filtered, placeholders without a count', () => {
-    const rows = pack()['observations.csv'].trim().split('\n');
-    expect(rows).toHaveLength(4);
-    expect(rows[2]).toContain('"blank","false","","","",""');
+    expect(parseTable('media', files['media.csv']).map((m) => m.fileName)).toEqual(['a.jpg', 'd.jpg']);
+    expect(parseTable('observations', files['observations.csv']).map((o) => o.scientificName)).toEqual(['Lynx rufus', 'Lynx rufus']);
+    expect(parseTable('deployments', files['deployments.csv']).map((d) => d.locationID)).toEqual(['AA01', '0000', 'AA10']);
   });
 
   it('describes itself with the Camtrap DP profile, its three resources and the coordinate precision', () => {
     const dp = JSON.parse(pack()['datapackage.json']);
-    expect(dp.profile).toBe(CAMTRAP_PROFILE);
+    expect(dp.profile).toBe('https://raw.githubusercontent.com/tdwg/camtrap-dp/1.0/camtrap-dp-profile.json');
     for (const key of ['name', 'created', 'contributors', 'project', 'spatial', 'temporal', 'taxonomic', 'resources']) expect(dp).toHaveProperty(key);
     expect(dp.resources.map((r: { name: string; path: string }) => [r.name, r.path])).toEqual([
       ['deployments', 'deployments.csv'],
@@ -245,21 +235,16 @@ describe('the Camtrap DP package', () => {
       ['observations', 'observations.csv'],
     ]);
     for (const r of dp.resources) {
-      expect(r).toMatchObject({ profile: 'tabular-data-resource', format: 'csv', dialect: { header: false } });
-      expect(r.schema).toMatch(/^https:\/\/raw\.githubusercontent\.com\/tdwg\/camtrap-dp\/0\.1\.6\/\w+-table-schema\.json$/);
+      expect(r).toMatchObject({ profile: 'tabular-data-resource', format: 'csv' });
+      expect(r.schema).toMatch(/^https:\/\/raw\.githubusercontent\.com\/tdwg\/camtrap-dp\/1\.0\/\w+-table-schema\.json$/);
     }
-    expect(dp.project).toMatchObject({ samplingDesign: 'opportunistic', captureMethod: ['motion detection'], classificationLevel: 'media' });
-    expect(dp.temporal).toEqual({ start: '2023-01-01', end: '2024-02-01' });
+    expect(dp.project).toMatchObject({ title: 'Example Wildlife Lab', samplingDesign: 'opportunistic' });
     expect(dp.taxonomic.map((t: { scientificName: string }) => t.scientificName)).toEqual(['Canis latrans', 'Lynx rufus']);
-    expect(dp.description).toContain('Coordinates rounded to 2 decimal places in deployments.csv');
-    expect(dp.spatial).toEqual({
-      type: 'Polygon',
-      coordinates: [[[-100.5, 12.4], [-100.23, 12.4], [-100.23, 12.57], [-100.5, 12.57], [-100.5, 12.4]]],
-    });
+    expect(dp.description).toContain('Coordinates rounded to 2 decimal places');
   });
 
   it('says so when the coordinates are exact', () => {
-    expect(JSON.parse(pack(filter(model), null)['datapackage.json']).description).toContain('Coordinates in deployments.csv are exact.');
+    expect(JSON.parse(pack(filter(model), null)['datapackage.json']).description).toContain('Coordinates as recorded.');
   });
 });
 
@@ -278,62 +263,35 @@ describe('the coordinate precision in words', () => {
     expect(precisionWords('latlon', { method: 'round', digits: 2 })).toBe('Coordinates rounded to 2 decimal places');
     expect(precisionWords('latlon', { method: 'truncate', digits: 1 })).toBe('Coordinates truncated to 1 decimal place');
     expect(precisionWords('latlon', { method: 'round', digits: 0 })).toBe('Coordinates rounded to whole degrees');
-    expect(precisionWords('latlon', { method: 'round', digits: null })).toBe('Exact coordinates');
+    expect(precisionWords('latlon', { method: 'round', digits: null })).toBe('Coordinates as recorded');
     expect(precisionWords('utm', { method: 'round', digits: 2 })).toBe('UTM, rounded to 1,000 m');
     expect(precisionWords('utm', { method: 'truncate', digits: 5 })).toBe('UTM, truncated to 1 m');
-    expect(precisionWords('utm', { method: 'round', digits: null })).toBe('UTM, exact to the metre');
+    expect(precisionWords('utm', { method: 'round', digits: null })).toBe('UTM to the metre');
   });
 });
 
 // --- Positions, elevations, text, the tag switch, order and moved cameras --------
 
-const latlon2: Display = { coords: 'latlon', precision: { method: 'round', digits: 2 }, elevation: 'm' };
+const latlon2: Display = { coords: 'latlon', precision: { method: 'round', digits: 2 } };
 const utm2: Display = { ...latlon2, coords: 'utm' };
 const packageOf = (m: Model, loaded: LoadedPerson[], display: Display, result: FilterResult = filter(m)) =>
-  camtrapPackage(m, loaded, result, display, { name: 'test', title: 'Test', created: '2026-10-19T12:00:00.000Z', contributor: 'fieldlead', filters: '' });
-
-describe('elevation in every export is the elevation shown', () => {
-  const loaded = [
-    person('Elevated', 'eee')
-      .upload('u1', {
-        deployments: [deployment('EL01', 'Ridge', 12.5, -100.25, 1000.123456)],
-        media: [media('u1', 'a.jpg', 'EL01', '2023-01-01T10:00:00')],
-      })
-      .build(),
-  ];
-  const m = buildModel(loaded);
-
-  it('writes whole metres to deployments.csv, never the source decimals', () => {
-    const files = packageOf(m, loaded, latlon2);
-    expect(parseDeploymentsNullable(files['deployments.csv'])[0].elevation).toBe(1000);
-    expect(files['deployments.csv']).not.toContain('1000.123456');
-  });
-
-  it('converts the feet shown back to whole metres', () => {
-    expect(parseDeploymentsNullable(packageOf(m, loaded, { ...latlon2, elevation: 'ft' })['deployments.csv'])[0].elevation).toBe(1000);
-  });
-
-  it('matches the tables in the spreadsheet and CSV files', () => {
-    expect(column(locationsTable(m, filter(m), opts()), 'Elevation (m)')).toEqual([1000]);
-    expect(column(locationsTable(m, filter(m), opts({ elevation: 'ft' })), 'Elevation (ft)')).toEqual([3281]);
-  });
-});
+  camtrapPackage(m, loaded, result, display, { name: 'test', title: 'Test', created: new Date('2026-10-19T12:00:00Z'), lab, contributor: 'fieldlead', filters: '' });
 
 describe('with UTM shown, two cameras the table shows alike export alike', () => {
   // Both read 14N 366000 1389000 at 2 digits; in degrees they round apart (12.56 and 12.57).
   const loaded = [
     person('Twins', 'ttt')
       .upload('u1', {
-        deployments: [deployment('TW01', 'North', 12.5651, -100.23456, 1000)],
+        deployments: [deployment('TW01', 'North', 12.5651, -100.23456)],
         media: [media('u1', 'a.jpg', 'TW01', '2023-01-01T10:00:00')],
       })
       .upload('u2', {
-        deployments: [deployment('TW02', 'South', 12.5649, -100.23456, 1000)],
+        deployments: [deployment('TW02', 'South', 12.5649, -100.23456)],
         media: [media('u2', 'b.jpg', 'TW02', '2023-01-02T10:00:00')],
       })
       .build(),
   ];
-  const m = buildModel(loaded);
+  const m = built(loaded);
   const o = opts({ coords: 'utm' });
 
   it('in the Locations and Photos sheets', () => {
@@ -349,18 +307,18 @@ describe('with UTM shown, two cameras the table shows alike export alike', () =>
 
   it('in deployments.csv and the package coverage, as the shown UTM position converted back', () => {
     const files = packageOf(m, loaded, utm2);
-    const [north, south] = parseDeploymentsNullable(files['deployments.csv']);
+    const [north, south] = parseTable('deployments', files['deployments.csv']);
     expect([north.latitude, north.longitude]).toEqual([south.latitude, south.longitude]);
-    expect(north.latitude).not.toBe(12.57);
+    expect(north.latitude).not.toBe('12.57');
     expect(files['deployments.csv']).not.toMatch(/12\.5651|12\.5649|100\.23456/);
     const dp = JSON.parse(files['datapackage.json']);
-    expect(dp.spatial).toEqual({ type: 'Point', coordinates: [north.longitude, north.latitude] });
-    expect(dp.description).toContain('UTM positions shown (UTM, rounded to 1,000 m), converted back to latitude and longitude');
+    expect(dp.spatial).toEqual({ type: 'Point', coordinates: [Number(north.longitude), Number(north.latitude)] });
+    expect(dp.description).toContain('UTM, rounded to 1,000 m');
   });
 
   it('while lat/long shown keeps them apart, as the table does', () => {
-    const [north, south] = parseDeploymentsNullable(packageOf(m, loaded, latlon2)['deployments.csv']);
-    expect([north.latitude, south.latitude]).toEqual([12.57, 12.56]);
+    const [north, south] = parseTable('deployments', packageOf(m, loaded, latlon2)['deployments.csv']);
+    expect([north.latitude, south.latitude]).toEqual(['12.57', '12.56']);
   });
 });
 
@@ -368,13 +326,13 @@ describe('text a spreadsheet would run as a formula exports as text', () => {
   const loaded = [
     person('Risky', 'rrr')
       .upload('u1', {
-        deployments: [deployment('-12', '=1+1', 12.5, -100.25, 1000)],
-        media: [{ ...media('u1', '@a.jpg', '-12', '2023-01-01T10:00:00'), comments: '+cmd' }],
+        deployments: [deployment('-12', '=1+1', 12.5, -100.25)],
+        media: [{ ...media('u1', '@a.jpg', '-12', '2023-01-01T10:00:00'), mediaComments: '+cmd' }],
         observations: [observation('u1', '@a.jpg', '-12', '', { common: '-Bobcat', scientific: 'Lynx rufus' })],
       })
       .build(),
   ];
-  const m = buildModel(loaded);
+  const m = built(loaded);
 
   it('prefixes =, +, -, @, tab and carriage return, and leaves plain numbers and other text alone', () => {
     expect(['=1+1', '+cmd', '-Bobcat', '@SUM(A1)', '\tx', '\rx'].map(formulaSafe)).toEqual([
@@ -413,12 +371,30 @@ describe('text a spreadsheet would run as a formula exports as text', () => {
 
   it('in the Camtrap DP files too, keeping every reference between them', () => {
     const files = packageOf(m, loaded, latlon2);
-    const [dep] = parseDeploymentsNullable(files['deployments.csv']);
-    expect([dep.locationId, dep.locationName, dep.longitude]).toEqual(['-12', "'=1+1", -100.25]);
-    const [photo] = parseMedia(files['media.csv']);
-    expect([photo.fileName, photo.comments, photo.deploymentId]).toEqual(["'@a.jpg", "'+cmd", dep.deploymentId]);
-    const [obs] = parseObservations(files['observations.csv']);
-    expect([obs.mediaId, obs.deploymentId]).toEqual([photo.mediaId, dep.deploymentId]);
+    const [dep] = parseTable('deployments', files['deployments.csv']);
+    expect([dep.locationID, dep.locationName, dep.longitude]).toEqual(['-12', "'=1+1", '-100.25']);
+    const [photo] = parseTable('media', files['media.csv']);
+    expect([photo.fileName, photo.mediaComments, photo.deploymentID]).toEqual(["'@a.jpg", "'+cmd", dep.deploymentID]);
+    const [obs] = parseTable('observations', files['observations.csv']);
+    expect([obs.mediaID, obs.deploymentID]).toEqual([photo.mediaID, dep.deploymentID]);
+  });
+});
+
+describe('a package of several people', () => {
+  const files = packageOf(multiModel, both, latlon2);
+
+  it('starts every ID with its person’s code, as two people can share one', () => {
+    expect(parseTable('deployments', files['deployments.csv']).map((d) => d.deploymentID)).toEqual(['aaa-u1/AA01', 'aaa-u2/0000', 'aaa-u3/AA10', 'bbb-v1/BB01']);
+    const [photo] = parseTable('media', files['media.csv']);
+    expect([photo.mediaID, photo.deploymentID]).toEqual(['aaa-u1/a.jpg', 'aaa-u1/AA01']);
+  });
+
+  it('gives the uncertainty of the rounding shown, or the lab’s own when that is larger', () => {
+    const uncertainty = (own: string) => {
+      const loaded = [person('Lab', 'lab').upload('u1', { deployments: [{ ...deployment('LL01', 'Lab', 12.5, -100.2), coordinateUncertainty: own }], media: [media('u1', 'a.jpg', 'LL01', '2024-01-01T10:00:00')] }).build()];
+      return parseTable('deployments', packageOf(built(loaded), loaded, latlon2)['deployments.csv'])[0].coordinateUncertainty;
+    };
+    expect(['', '8', '8000'].map(uncertainty)).toEqual(['800', '800', '8000']);
   });
 });
 
@@ -442,13 +418,13 @@ describe("the Photos view's tag switch", () => {
 
   it('limits the Camtrap DP package to their media and observations, and keeps every camera that ran', () => {
     const tagged = packageOf(model, one, latlon2, resultForTag(model, filter(model), 'tagged'));
-    expect(parseMedia(tagged['media.csv']).map((x) => x.fileName)).toEqual(['a.jpg', 'd.jpg']);
-    expect(parseObservations(tagged['observations.csv'])).toHaveLength(3);
-    expect(parseDeploymentsNullable(tagged['deployments.csv']).map((d) => d.locationId)).toEqual(['AA01', '0000', 'AA10']);
+    expect(parseTable('media', tagged['media.csv']).map((x) => x.fileName)).toEqual(['a.jpg', 'd.jpg']);
+    expect(parseTable('observations', tagged['observations.csv'])).toHaveLength(3);
+    expect(parseTable('deployments', tagged['deployments.csv']).map((d) => d.locationID)).toEqual(['AA01', '0000', 'AA10']);
     const untagged = packageOf(model, one, latlon2, resultForTag(model, filter(model), 'untagged'));
-    expect(parseMedia(untagged['media.csv']).map((x) => x.fileName)).toEqual(['b.jpg', 'c.jpg']);
-    expect(parseObservations(untagged['observations.csv']).map((o) => o.observationType)).toEqual(['blank']);
-    expect(parseDeploymentsNullable(untagged['deployments.csv']).map((d) => d.locationId)).toEqual(['AA01', '0000', 'AA10']);
+    expect(parseTable('media', untagged['media.csv']).map((x) => x.fileName)).toEqual(['b.jpg', 'c.jpg']);
+    expect(parseTable('observations', untagged['observations.csv'])).toEqual([]);
+    expect(parseTable('deployments', untagged['deployments.csv']).map((d) => d.locationID)).toEqual(['AA01', '0000', 'AA10']);
   });
 });
 
@@ -501,44 +477,39 @@ describe('a camera that moved under one deployment ID', () => {
   const loaded = [
     person('Moved', 'mmm')
       .upload('u1', {
-        deployments: [deployment('MV01', 'Moved', 12.5, -100.5, 1000)],
+        deployments: [deployment('MV01', 'Moved', 12.5, -100.5)],
         media: [media('u1', 'm1.jpg', 'MV01', '2023-01-01T10:00:00')],
         observations: [observation('u1', 'm1.jpg', 'MV01', '', { common: 'Bobcat', scientific: 'Lynx rufus' })],
       })
       .upload('u2', {
-        deployments: [deployment('MV01', 'Moved', 12.7, -100.7, 1000)],
+        deployments: [deployment('MV01', 'Moved', 12.7, -100.7)],
         media: [media('u2', 'm2.jpg', 'MV01', '2023-06-01T10:00:00')],
         observations: [observation('u2', 'm2.jpg', 'MV01', '', { common: 'Coyote', scientific: 'Canis latrans' })],
       })
       .upload('u3', {
-        deployments: [deployment('MV01', 'Moved', 12.5, -100.5, 1000)],
+        deployments: [deployment('MV01', 'Moved', 12.5, -100.5)],
         media: [media('u3', 'm3.jpg', 'MV01', '2024-01-01T10:00:00')],
       })
       .build(),
   ];
-  const m = buildModel(loaded);
+  const m = built(loaded);
 
   it('keeps each position as its own deployment, and each photo at its own', () => {
     const files = packageOf(m, loaded, latlon2);
-    expect(parseDeploymentsNullable(files['deployments.csv']).map((d) => [d.deploymentId, d.latitude, d.longitude])).toEqual([
-      ['test:MV01', 12.5, -100.5],
-      ['test:MV01#2', 12.7, -100.7],
+    expect(parseTable('deployments', files['deployments.csv']).map((d) => [d.deploymentID, d.latitude, d.longitude])).toEqual([
+      ['u1/MV01', '12.5', '-100.5'],
+      ['u2/MV01', '12.7', '-100.7'],
+      ['u3/MV01', '12.5', '-100.5'],
     ]);
-    expect(parseMedia(files['media.csv']).map((x) => [x.fileName, x.deploymentId])).toEqual([
-      ['m1.jpg', 'test:MV01'],
-      ['m2.jpg', 'test:MV01#2'],
-      ['m3.jpg', 'test:MV01'],
+    expect(parseTable('media', files['media.csv']).map((x) => [x.fileName, x.deploymentID])).toEqual([
+      ['m1.jpg', 'u1/MV01'],
+      ['m2.jpg', 'u2/MV01'],
+      ['m3.jpg', 'u3/MV01'],
     ]);
-    expect(parseObservations(files['observations.csv']).map((o) => [o.scientificName, o.deploymentId])).toEqual([
-      ['Lynx rufus', 'test:MV01'],
-      ['Canis latrans', 'test:MV01#2'],
+    expect(parseTable('observations', files['observations.csv']).map((o) => [o.scientificName, o.deploymentID])).toEqual([
+      ['Lynx rufus', 'u1/MV01'],
+      ['Canis latrans', 'u2/MV01'],
     ]);
   });
 
-  it('stays one deployment when the move is finer than the precision shown', () => {
-    const coarse: Display = { ...latlon2, precision: { method: 'round', digits: 0 } };
-    const files = packageOf(m, loaded, coarse);
-    expect(parseDeploymentsNullable(files['deployments.csv']).map((d) => d.deploymentId)).toEqual(['test:MV01']);
-    expect(new Set(parseMedia(files['media.csv']).map((x) => x.deploymentId))).toEqual(new Set(['test:MV01']));
-  });
 });

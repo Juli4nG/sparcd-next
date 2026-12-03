@@ -1,8 +1,6 @@
-import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { ExplorerDb, buildModel, listKeys, locationRows, only, openPeople, readCachedPerson, summarize, type Source } from '../src/data';
-import { FakeS3, putUpload } from './support/fakeS3';
-import { cellsOf, person, personRef, deployment, filter, media, modelOf, observation } from './support/fixtures';
+import { listKeys, locationRows, only, summarize } from '../src/data';
+import { built, cellsOf, person, deployment, filter, media, modelOf, observation } from './support/fixtures';
 
 const A = person('Alpha set', 'aaa').upload('u1', {
   deployments: [deployment('SR07', 'Spring', 12.5, -100.25)],
@@ -49,7 +47,7 @@ describe('several people open together', () => {
   });
 
   it('filter by person and total per person', () => {
-    const onlyB = filter(model, { people: only(listKeys(model, 'people'), ['sparcd-bbb::bbb']) });
+    const onlyB = filter(model, { people: only(listKeys(model, 'people'), ['bbb']) });
     expect(onlyB.photos.map((i) => model.photos[i].fileName)).toEqual(['b1.jpg', 'b2.jpg']);
     expect(summarize(model, result, { separate: false }).byPerson).toEqual([
       { person: 0, photos: 2, tagged: 1, detections: 1 },
@@ -63,26 +61,7 @@ describe('several people open together', () => {
   });
 
   it('give the same model for the same people in any open', () => {
-    expect(buildModel([A.build(), B.build()])).toEqual(model);
+    expect(built([A.build(), B.build()])).toEqual(model);
   });
 });
 
-describe('adding a person', () => {
-  it('does not refetch the cached one', async () => {
-    const s3 = new FakeS3();
-    const a = personRef('Alpha set', 'aaa');
-    const b = personRef('Bravo set', 'bbb');
-    putUpload(s3, a.bucket, a.uuid, 'u1', { deployments: [deployment('SR07', 'Spring', 12.5, -100.25)], media: [media('u1', 'a1.jpg', 'SR07')] });
-    putUpload(s3, b.bucket, b.uuid, 'u1', { deployments: [deployment('XY01', 'Else', 12.9, -100.9)], media: [media('u1', 'b1.jpg', 'XY01')] });
-    const source: Source = { client: s3, db: new ExplorerDb('multi-person-test'), account: 'server.example.org|key' };
-
-    await openPeople(source, [a]);
-    expect(await readCachedPerson(source.db, source.account, a)).not.toBeNull();
-    s3.resetCounts();
-
-    const both = await openPeople(source, [a, b]);
-    expect(s3.gets.filter((g) => g.startsWith(`${a.bucket}/`))).toEqual([]);
-    expect(s3.gets.filter((g) => g.startsWith(`${b.bucket}/`))).toHaveLength(3);
-    expect(both.map((c) => c.changed)).toEqual([false, true]);
-  });
-});

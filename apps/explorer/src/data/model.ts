@@ -133,9 +133,9 @@ export function buildModel(people: LoadedPerson[], species: Species[]): Model {
     const owner = m.people[pi].key;
     if (isNoLocation(id)) {
       return addSite({
-        key: `${owner}|`,
+        key: `${owner}|0000`,
         person: pi,
-        locationId: '',
+        locationId: '0000',
         noLocation: true,
         name: NO_LOCATION_NAME,
         position: null,

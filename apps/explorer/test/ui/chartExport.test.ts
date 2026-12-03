@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DRAWING_WIDTH, IMAGE_WIDTH, LIGHT, hourCsv, imageLayout, monthCsv, speciesCsv, wrapText } from '../../src/lib/chartExport';
+import { DRAWING_WIDTH, IMAGE_WIDTH, hourCsv, imageLayout, monthCsv, speciesCsv, wrapText } from '../../src/lib/chartExport';
 import { csvFileName } from '../../src/lib/csv';
 
 const rowsOf = (csv: string) => csv.trimEnd().split('\r\n');
@@ -81,9 +80,4 @@ describe('Save image', () => {
     expect(DRAWING_WIDTH).toBeLessThan(IMAGE_WIDTH);
   });
 
-  it('mirrors the light theme’s chart colours', () => {
-    const css = readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8');
-    const light = css.slice(css.indexOf(':root {'), css.indexOf('.dark {'));
-    for (const [token, colour] of Object.entries(LIGHT)) expect(light, token).toContain(`--${token}: ${colour};`);
-  });
 });

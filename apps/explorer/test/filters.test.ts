@@ -24,11 +24,11 @@ import {
   toggleSpecies,
   type FilterState,
 } from '../src/data';
-import { person, deployment, fileNames, filter, media, mediaPath, modelOf, observation, siteNamed } from './support/fixtures';
+import { person, deployment, fileNames, filter, media, modelOf, observation, siteNamed } from './support/fixtures';
 
 const a = person('A', 'aaa')
   .upload('u1', {
-    deployments: [deployment('AA01', 'Alpha', 12.5, -100.25, 1000)],
+    deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
     media: [
       media('u1', 'a1.jpg', 'AA01', '2023-05-10T06:00:00'),
       media('u1', 'a2.jpg', 'AA01', '2023-05-11T22:00:00'),
@@ -41,7 +41,7 @@ const a = person('A', 'aaa')
     ],
   })
   .upload('u2', {
-    deployments: [deployment('AB02', 'Bravo', 12.9, -100.9, 2000)],
+    deployments: [deployment('AB02', 'Bravo', 12.9, -100.9)],
     media: [media('u2', 'b1.jpg', 'AB02', '2024-07-04T03:00:00'), media('u2', 'b2.jpg', 'AB02', '')],
     observations: [
       observation('u2', 'b1.jpg', 'AB02', '', { common: 'Bobcat', scientific: 'Lynx rufus' }),
@@ -54,7 +54,7 @@ const a = person('A', 'aaa')
     observations: [observation('u3', 'n1.jpg', '0000', '', { common: 'Owl', scientific: 'Strigiformes' })],
   });
 const b = person('B', 'bbb').upload('u1', {
-  deployments: [deployment('CD01', 'Charlie', 13.5, -101.5, null)],
+  deployments: [deployment('CD01', 'Charlie', 13.5, -101.5)],
   media: [media('u1', 'c1.jpg', 'CD01', '2024-07-05T04:00:00')],
   observations: [observation('u1', 'c1.jpg', 'CD01', '', { common: 'Deer', scientific: 'Odocoileus hemionus' })],
 });
@@ -70,9 +70,9 @@ describe('applyFilters, one dimension at a time', () => {
   });
 
   it('people, only while more than one is open', () => {
-    expect(files({ people: { hidden: ['sparcd-aaa::aaa'] } })).toEqual(['c1.jpg']);
+    expect(files({ people: { hidden: ['aaa'] } })).toEqual(['c1.jpg']);
     const single = modelOf(a);
-    expect(filter(single, { people: { hidden: ['sparcd-aaa::aaa'] } }).photos).toHaveLength(single.photos.length);
+    expect(filter(single, { people: { hidden: ['aaa'] } }).photos).toHaveLength(single.photos.length);
   });
 
   it('species: a photo with a ticked species passes, with only the ticked detections', () => {
@@ -132,11 +132,6 @@ describe('applyFilters, one dimension at a time', () => {
     expect(files({ hours: [22, 4] })).toEqual(['a2.jpg', 'b1.jpg', 'c1.jpg']);
   });
 
-  it('elevation, inclusive; unknown elevation is outside the range', () => {
-    expect(files({ elevation: [1500, 2500] })).toEqual(['b1.jpg', 'b2.jpg']);
-    expect(files({ elevation: [1000, 2000] })).toEqual(['a1.jpg', 'a2.jpg', 'a3.jpg', 'b1.jpg', 'b2.jpg']);
-  });
-
   it('mountain range; "no location set" is an item of its own, listed last', () => {
     const ranges = (keep: string[]) => files({ ranges: only(listKeys(model, 'ranges'), keep) });
     expect(listKeys(model, 'ranges')).toEqual(['AA0', 'AB0', 'CD0', '']);
@@ -160,11 +155,11 @@ describe('applyFilters, one dimension at a time', () => {
 describe('applyFilters, combined', () => {
   it('ANDs dimensions together', () => {
     expect(files({ species: onlySpecies(model, ['Odocoileus hemionus']), years: [2024] })).toEqual(['a3.jpg', 'b1.jpg', 'c1.jpg']);
-    expect(files({ people: { hidden: ['sparcd-bbb::bbb'] }, months: [7] })).toEqual(['b1.jpg']);
+    expect(files({ people: { hidden: ['bbb'] }, months: [7] })).toEqual(['b1.jpg']);
     expect(
       files({ locations: onlyLocations(model, ['id:AA01']), species: { hidden: ['Lynx rufus'], hideUntagged: false } }),
     ).toEqual(['a2.jpg', 'a3.jpg']);
-    expect(files({ elevation: [0, 5000], dateFrom: '2024-01-01', hours: [0, 12] })).toEqual(['b1.jpg']);
+    expect(files({ dateFrom: '2024-01-01', hours: [0, 12] })).toEqual(['b1.jpg', 'c1.jpg', 'n1.jpg']);
     expect(files({ ranges: only(listKeys(model, 'ranges'), ['AA0']), species: onlySpecies(model, ['Strigiformes']) })).toEqual([]);
   });
 
@@ -179,41 +174,6 @@ describe('applyFilters, combined', () => {
     const frozen = JSON.stringify(state);
     expect(filter(model, state)).toEqual(filter(model, state));
     expect(JSON.stringify(state)).toBe(frozen);
-  });
-});
-
-describe('photos whose files are missing', () => {
-  // b1 and n1 are listed in media.csv, but their files aren't in storage.
-  const gone = modelOf([a, b], { missing: ['sparcd-aaa/' + mediaPath('u2', 'b1.jpg'), 'sparcd-aaa/' + mediaPath('u3', 'n1.jpg')] });
-  const names = (state: Partial<FilterState>) => fileNames(gone, filter(gone, state).photos);
-
-  it('are kept in the model, flagged', () => {
-    expect(gone.photos.filter((p) => p.missing).map((p) => p.fileName)).toEqual(['b1.jpg', 'n1.jpg']);
-  });
-
-  it('are left out of everything by default, counts and camera effort too', () => {
-    const result = filter(gone);
-    expect(names({})).toEqual(['a1.jpg', 'a2.jpg', 'a3.jpg', 'b2.jpg', 'c1.jpg']);
-    expect(result.total).toBe(5);
-    expect(fileNames(gone, result.effort)).toEqual(names({}));
-    expect(result.detections).toHaveLength(3);
-    expect(isFiltered(NO_FILTERS)).toBe(false);
-  });
-
-  it('count with the rest while the Data checks switch shows them', () => {
-    const result = filter(gone, { missing: 'show' });
-    expect(fileNames(gone, result.photos)).toEqual(ALL);
-    expect(result.total).toBe(7);
-    expect(isFiltered({ ...NO_FILTERS, missing: 'show' })).toBe(false);
-  });
-
-  it('show alone as a filter, which Reset and its × clear back to the switch', () => {
-    expect(names({ missing: 'only' })).toEqual(['b1.jpg', 'n1.jpg']);
-    expect(filter(gone, { missing: 'only' }).total).toBe(7);
-    const only: FilterState = { ...NO_FILTERS, missing: 'only', years: [2024] };
-    expect(resetFilters(only).state.missing).toBe('show');
-    expect(clearFilter(only, 'files').missing).toBe('show');
-    expect(resetFilters({ ...NO_FILTERS, missing: 'hide', years: [2024] }).state.missing).toBe('hide');
   });
 });
 
@@ -261,11 +221,11 @@ describe('the list pickers', () => {
   });
 
   it('a By person row shows that person alone, and lets it go on a second click', () => {
-    const one = togglePerson(model, NO_FILTERS, 'sparcd-bbb::bbb');
+    const one = togglePerson(model, NO_FILTERS, 'bbb');
     expect(files(one)).toEqual(['c1.jpg']);
-    expect(solePerson(model, one.people)).toBe('sparcd-bbb::bbb');
-    expect(togglePerson(model, one, 'sparcd-aaa::aaa').people).toEqual({ hidden: ['sparcd-bbb::bbb'] });
-    expect(togglePerson(model, one, 'sparcd-bbb::bbb').people).toEqual(NO_FILTERS.people);
+    expect(solePerson(model, one.people)).toBe('bbb');
+    expect(togglePerson(model, one, 'aaa').people).toEqual({ hidden: ['bbb'] });
+    expect(togglePerson(model, one, 'bbb').people).toEqual(NO_FILTERS.people);
     expect(solePerson(model, NO_FILTERS.people)).toBeNull();
   });
 
@@ -282,7 +242,7 @@ describe('reset and undo', () => {
     ...NO_FILTERS,
     species: { hidden: ['Lynx rufus'], hideUntagged: true },
     years: [2024],
-    area: ['sparcd-aaa::aaa|AA01|Alpha|12.5,-100.25'],
+    area: ['aaa|AA01|Alpha|12.5,-100.25'],
     photoTag: 'untagged',
   };
 
@@ -316,23 +276,21 @@ describe('reset and undo', () => {
 
 describe('each filter button', () => {
   const everything: FilterState = {
-    people: { hidden: ['sparcd-bbb::bbb'] },
+    people: { hidden: ['bbb'] },
     species: { hidden: ['Lynx rufus'], hideUntagged: false },
-    locations: { hidden: ['sparcd-aaa::aaa|AA01|Alpha|12.5,-100.25'] },
-    area: ['sparcd-aaa::aaa|AA01|Alpha|12.5,-100.25'],
+    locations: { hidden: ['aaa|AA01|Alpha|12.5,-100.25'] },
+    area: ['aaa|AA01|Alpha|12.5,-100.25'],
     dateFrom: '2024-01-01',
     dateTo: '2024-12-31',
     years: [2024],
     months: [1],
     hours: [1, 2],
-    elevation: [0, 10],
     ranges: { hidden: ['AA0'] },
     photoTag: 'all',
-    missing: 'only',
   };
 
   it('shows which filters are active', () => {
-    expect(activeFilters(everything)).toEqual(['people', 'species', 'locations', 'area', 'files', 'dates', 'elevation', 'ranges']);
+    expect(activeFilters(everything)).toEqual(['people', 'species', 'locations', 'area', 'dates', 'ranges']);
     expect(activeFilters({ ...NO_FILTERS, hours: [1, 2] })).toEqual(['dates']);
   });
 
@@ -377,7 +335,6 @@ describe('carrying filters to another set of people', () => {
       locations: onlyLocations(both, ['id:AA01']),
       area: [both.sites[0].key],
       dateFrom: '2024-01-01',
-      elevation: [0, 3000],
       photoTag: 'untagged',
     };
     const { state: next, dropped } = carryFilters(both, onlyB, state);
@@ -489,8 +446,7 @@ describe('carrying the Locations filter across case', () => {
 });
 
 describe('what is in view per filter, in one pass', () => {
-  const missing = modelOf([a, b], { missing: [`sparcd-aaa/${mediaPath('u2', 'b1.jpg')}`] });
-  const SITE_DIMS = ['people', 'locations', 'area', 'elevation', 'ranges'] as const;
+  const SITE_DIMS = ['people', 'locations', 'area', 'ranges'] as const;
   const marked = (marks: Uint8Array) => [...marks].flatMap((v, i) => (v ? [i] : []));
   const sorted = (items: Iterable<number>) => [...new Set(items)].sort((x, y) => x - y);
 
@@ -517,15 +473,15 @@ describe('what is in view per filter, in one pass', () => {
     ['no filter', {}],
     ['one list', { species: onlySpecies(model, ['Lynx rufus']) }],
     ['species and dates', { species: onlySpecies(model, ['Odocoileus hemionus']), years: [2024] }],
-    ['untagged unticked', { species: { hidden: [], hideUntagged: true }, elevation: [1500, 2500] }],
+    ['untagged unticked', { species: { hidden: [], hideUntagged: true } }],
     ['every species unticked', { species: { hidden: listKeys(model, 'species'), hideUntagged: true } }],
     ['area and range', { area: [northSite], ranges: { hidden: ['AB0'] } }],
-    ['person and hours', { people: only(listKeys(model, 'people'), ['sparcd-bbb::bbb']), hours: [22, 6] }],
-    ['location and elevation', { locations: onlyLocations(model, ['id:AA01', 'id:CD01']), elevation: [900, 1100] }],
+    ['person and hours', { people: only(listKeys(model, 'people'), ['bbb']), hours: [22, 6] }],
+    ['locations', { locations: onlyLocations(model, ['id:AA01', 'id:CD01']) }],
     [
       'everything at once',
       {
-        people: only(listKeys(model, 'people'), ['sparcd-aaa::aaa']),
+        people: only(listKeys(model, 'people'), ['aaa']),
         species: onlySpecies(model, ['Lynx rufus']),
         locations: onlyLocations(model, ['id:AA01']),
         area: [northSite],
@@ -534,7 +490,6 @@ describe('what is in view per filter, in one pass', () => {
         years: [2023],
         months: [5],
         hours: [0, 12],
-        elevation: [500, 1500],
         ranges: only(listKeys(model, 'ranges'), ['AA0']),
       },
     ],
@@ -543,10 +498,6 @@ describe('what is in view per filter, in one pass', () => {
 
   it.each(states)('equals the slow form: %s', (_, partial) => {
     expectSameAsSlowForm(model, { ...NO_FILTERS, ...partial });
-  });
-
-  it.each(states)('equals the slow form with missing files left out, shown and alone: %s', (_, partial) => {
-    for (const files of ['hide', 'show', 'only'] as const) expectSameAsSlowForm(missing, { ...NO_FILTERS, ...partial, missing: files });
   });
 
   it('counts a photo failing exactly one filter only for that filter', () => {

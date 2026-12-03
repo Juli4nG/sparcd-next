@@ -1,8 +1,7 @@
-// Synthetic people for model, filter and check tests. Every ID, name and
+// Synthetic packages for model, filter and check tests. Every ID, name and
 // coordinate here is made up.
 
-import type { Media, NullableDeployment, Observation } from '@sparcd/camtrap';
-import type { PersonRef } from '@sparcd/s3-safe';
+import type { Deployment, Media, Observation, Species } from '@sparcd/bucket';
 import {
   NO_FILTERS,
   applyFilters,
@@ -12,107 +11,94 @@ import {
   type FilterResult,
   type FilterState,
   type LoadedPerson,
-  type LoadedUpload,
   type Model,
   type Precision,
-  type Species,
 } from '../../src/data';
 import { sitesInHexes } from '../../src/lib/mapData';
 
-export function personRef(name = 'Test', uuid = 'test'): PersonRef {
-  return { key: `sparcd-${uuid}::${uuid}`, bucket: `sparcd-${uuid}`, uuid, name, organization: null, contact: null, description: null };
-}
+export const mediaID = (upload: string, file: string) => `${upload}/${file}`;
 
-const PREFIX = 'People/test/Uploads/';
-export const mediaPath = (upload: string, file: string) => `${PREFIX}${upload}/${file}`;
-
-export function deployment(
-  site: string,
-  name: string,
-  lat: number | null,
-  lon: number | null,
-  elevation: number | null = 1000,
-): NullableDeployment {
+export function deployment(site: string, name: string, lat: number | null, lon: number | null, area = site.slice(0, 3).toUpperCase()): Deployment {
   return {
-    deploymentId: `test:${site}`,
-    locationId: site,
+    deploymentID: site,
+    locationID: site,
     locationName: name,
-    latitude: lat,
-    longitude: lon,
-    elevation,
-    timestampIssues: false,
+    latitude: lat === null ? '' : String(lat),
+    longitude: lon === null ? '' : String(lon),
+    deploymentStart: '',
+    deploymentEnd: '',
+    deploymentGroups: `area:${area}`,
   };
 }
 
-export function media(upload: string, file: string, site: string, timestamp = '', mimeType = 'image/jpeg'): Media {
-  const path = mediaPath(upload, file);
-  return { mediaId: path, deploymentId: `test:${site}`, mediaPath: path, fileName: file, timestamp, mimeType, comments: '' };
+export function media(upload: string, file: string, site: string, timestamp = '', fileMediatype = 'image/jpeg'): Media {
+  const id = mediaID(upload, file);
+  return { mediaID: id, deploymentID: site, timestamp, filePath: `Media/${id}/${file}`, filePublic: 'true', fileName: file, fileMediatype };
 }
 
-/** An identification when `common` or `scientific` is set, else a placeholder row. */
+const named = new Map<string, Species>();
+
+export function species(name: string, scientificName: string): Species {
+  return { name, scientificName, speciesIconURL: '', keyBinding: null, observationType: 'animal' };
+}
+
+/** An animal, whose common name joins the species list. */
 export function observation(
   upload: string,
   file: string,
   site: string,
   timestamp = '',
-  opts: { common?: string; scientific?: string; count?: number; tags?: string } = {},
+  opts: { common?: string; scientific?: string; count?: number; comments?: string } = {},
 ): Observation {
-  const named = Boolean(opts.common || opts.scientific);
+  const scientificName = opts.scientific ?? opts.common ?? '';
+  if (opts.common) named.set(scientificName, species(opts.common, scientificName));
   return {
-    observationId: `${upload}/${file}:${opts.scientific ?? opts.common ?? ''}`,
-    mediaId: mediaPath(upload, file),
-    deploymentId: `test:${site}`,
-    timestamp,
-    observationType: named ? 'animal' : 'blank',
-    scientificName: opts.scientific ?? '',
-    count: opts.count ?? (named ? 1 : 0),
-    tags: (opts.common ? `[COMMONNAME:${opts.common}]` : '') + (opts.tags ?? ''),
+    observationID: `${upload}/${file}:${scientificName}`,
+    mediaID: mediaID(upload, file),
+    deploymentID: site,
+    eventStart: timestamp,
+    eventEnd: timestamp,
+    observationLevel: 'media',
+    observationType: 'animal',
+    scientificName,
+    count: String(opts.count ?? 1),
+    observationComments: opts.comments ?? '',
   };
 }
 
-type Rows = { deployments?: NullableDeployment[]; media?: Media[]; observations?: Observation[] };
+type Rows = { deployments?: Deployment[]; media?: Media[]; observations?: Observation[] };
 
-/** Builds a `LoadedPerson` the way the opener returns one. */
+/** Builds a `LoadedPerson` the way the reader returns one. */
 export class PersonBuilder {
-  private uploads: LoadedUpload[] = [];
-  private hidden: string[] = [];
+  readonly rows: LoadedPerson['rows'] = { deployments: [], media: [], observations: [] };
 
-  constructor(readonly ref: PersonRef = personRef()) {}
+  constructor(
+    readonly name: string,
+    readonly code: string,
+  ) {}
 
-  upload(name: string, rows: Rows = {}): this {
-    this.uploads.push({
-      folder: `People/${this.ref.uuid}/Uploads/${name}/`,
-      etags: {},
-      meta: null,
-      deployments: rows.deployments ?? [],
-      media: rows.media ?? [],
-      observations: rows.observations ?? [],
-    });
-    return this;
-  }
-
-  hide(name: string): this {
-    this.hidden.push(`People/${this.ref.uuid}/Uploads/${name}/`);
+  /** Rows of one camera visit. Each site in it is a deployment of its own. An observation of nothing is no row. */
+  upload(upload: string, rows: Rows = {}): this {
+    const own = <T extends { deploymentID: string }>(row: T): T => ({ ...row, deploymentID: `${upload}/${row.deploymentID}` });
+    this.rows.deployments.push(...(rows.deployments ?? []).map(own));
+    this.rows.media.push(...(rows.media ?? []).map(own));
+    this.rows.observations.push(...(rows.observations ?? []).filter((o) => o.scientificName).map(own));
     return this;
   }
 
   build(): LoadedPerson {
-    return { ref: this.ref, uploads: this.uploads, hiddenUploads: this.hidden, problems: [], changed: true, checkedAt: 0 };
+    return { code: this.code, name: this.name, bucket: `sparcd-next-${this.code}`, rows: this.rows, checkedAt: 0 };
   }
 }
 
-export const person = (name?: string, uuid?: string) => new PersonBuilder(personRef(name, uuid));
+export const person = (name = 'Test', code = 'test') => new PersonBuilder(name, code);
 
-/** `missing`: photo files storage lacks, as `bucket/key`. */
-export function modelOf(
-  people: PersonBuilder | PersonBuilder[],
-  opts: { species?: Species[]; missing?: string[] } = {},
-): Model {
+/** The model of packages already read, named by every species a fixture has tagged. */
+export const built = (people: LoadedPerson[], species = [...named.values()]): Model => buildModel(people, species);
+
+export function modelOf(people: PersonBuilder | PersonBuilder[], opts: { species?: Species[] } = {}): Model {
   const list = Array.isArray(people) ? people : [people];
-  return buildModel(
-    list.map((c) => c.build()),
-    { species: opts.species ? [opts.species] : [], missing: new Set(opts.missing) },
-  );
+  return built(list.map((p) => p.build()), opts.species);
 }
 
 export function filter(model: Model, state: Partial<FilterState> = {}) {
@@ -130,7 +116,3 @@ export const hexOfSite = (model: Model, site: number) => cellsOf(model).cells[si
 /** The Area filter a click on one cell sets. */
 export const areaOfHex = (model: Model, hex: string) => sitesInHexes(model, cellsOf(model), [hex]);
 export const binsOf = (model: Model, result: FilterResult) => hexBins(model, result, cellsOf(model));
-
-export function species(commonName: string, scientificName: string): Species {
-  return { key: scientificName, commonName, scientificName, iconUrl: '', keyBinding: null };
-}

@@ -28,9 +28,9 @@ export type CamtrapFacts = {
   filters: string;
 };
 
-/** Every field formula-safe, apart from the numbers, whose minus sign is no formula. */
+/** Every field formula-safe. */
 const safe = <T extends object>(row: T): T =>
-  Object.fromEntries(Object.entries(row).map(([k, v]) => [k, /^-?\d+(\.\d+)?$/.test(v) ? v : formulaSafe(v)])) as T;
+  Object.fromEntries(Object.entries(row).map(([k, v]) => [k, formulaSafe(v)])) as T;
 
 /**
  * Half a rounding step each way at the equator, rounded up to one digit, as

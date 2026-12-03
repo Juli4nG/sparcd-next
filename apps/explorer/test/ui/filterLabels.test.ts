@@ -14,10 +14,8 @@ import {
   type Model,
 } from '../../src/data';
 import {
-  elevationSpan,
   filterWords,
   matchLegend,
-  noElevationLocations,
   noneTicked,
   nothingTicked,
   photoCountLabel,
@@ -27,7 +25,7 @@ import {
 import { person, deployment, media, modelOf, observation } from '../support/fixtures';
 
 const alpha = person('Alpha', 'aaa').upload('u1', {
-  deployments: [deployment('AA01', 'Spring', 12.5, -100.25, 1000)],
+  deployments: [deployment('AA01', 'Spring', 12.5, -100.25)],
   media: [media('u1', 'a.jpg', 'AA01', '2023-01-01T10:00:00')],
   observations: [
     observation('u1', 'a.jpg', 'AA01', '', { common: 'Bobcat', scientific: 'Lynx rufus' }),
@@ -41,7 +39,7 @@ const bravo = person('Bravo', 'bbb').upload('u1', {
 const single = modelOf(alpha);
 const both = modelOf([alpha, bravo]);
 
-// Seven locations in seven mountain ranges, one species each, and one untagged photo.
+// Seven locations in seven ranges, one species each, and one untagged photo.
 const SEVEN = [
   ['AA01', 'Bobcat', 'Lynx rufus'],
   ['BB01', 'Coyote', 'Canis latrans'],
@@ -62,30 +60,30 @@ const sci = (...names: string[]) => names.map((n) => SEVEN.find((r) => r[1] === 
 const hiding = (...names: string[]) => ({ hidden: sci(...names), hideUntagged: false });
 
 /** Each filter's words as its sidebar row gives them, with the row's name first while it's on. */
-const rows = (model: Model, f: FilterState, unit: 'm' | 'ft', separate = false) => {
+const rows = (model: Model, f: FilterState, separate = false) => {
   const on = activeFilters(f);
   const inView = inViewWithout(model, f);
-  const dims: FilterDimension[] = ['people', 'species', 'locations', 'area', 'files', 'dates', 'elevation', 'ranges'];
+  const dims: FilterDimension[] = ['people', 'species', 'locations', 'area', 'dates', 'ranges'];
   return dims
-    .filter((dim) => (dim === 'people' ? model.people.length > 1 : dim === 'area' || dim === 'files' ? on.includes(dim) : true))
+    .filter((dim) => (dim === 'people' ? model.people.length > 1 : dim === 'area' ? on.includes(dim) : true))
     .map((dim) => ({
       active: on.includes(dim),
-      label: on.includes(dim) ? `${SECTION_NAMES[dim]}: ${sectionValue(model, f, dim, unit, separate, inView)}` : SECTION_NAMES[dim],
+      label: on.includes(dim) ? `${SECTION_NAMES[dim]}: ${sectionValue(model, f, dim, separate, inView)}` : SECTION_NAMES[dim],
     }));
 };
-const labels = (f: Partial<FilterState>, model = single, unit: 'm' | 'ft' = 'm') => rows(model, { ...NO_FILTERS, ...f }, unit).map((b) => b.label);
+const labels = (f: Partial<FilterState>, model = single) => rows(model, { ...NO_FILTERS, ...f }).map((b) => b.label);
 const section = (model: Model, f: FilterState, dim: FilterDimension, separate = false) =>
-  sectionValue(model, f, dim, 'm', separate, inViewWithout(model, f));
+  sectionValue(model, f, dim, separate, inViewWithout(model, f));
 
 describe('filter row labels', () => {
   it('read the filter names while nothing is filtered', () => {
-    expect(labels({})).toEqual(['Species', 'Locations', 'Dates', 'Elevation', 'Mountain range']);
-    expect(rows(single, NO_FILTERS, 'm').every((b) => !b.active)).toBe(true);
+    expect(labels({})).toEqual(['Species', 'Locations', 'Dates', 'Range']);
+    expect(rows(single, NO_FILTERS).every((b) => !b.active)).toBe(true);
   });
 
   it('show People only with several people open, and Area only while one is selected', () => {
     expect(labels({}, both)[0]).toBe('People');
-    expect(labels({ people: only(listKeys(both, 'people'), ['sparcd-bbb::bbb']) }, both)[0]).toBe('People: Bravo');
+    expect(labels({ people: only(listKeys(both, 'people'), ['bbb']) }, both)[0]).toBe('People: Bravo');
     expect(labels({ area: [single.sites[0].key] })).toContain('Map area: 1 location');
   });
 });
@@ -130,7 +128,7 @@ describe('list filter labels', () => {
       }),
     );
     const cleared = { ...NO_FILTERS, species: { hidden: [], hideUntagged: true } };
-    expect(rows(bare, cleared, 'm')[0].label).toBe('Species: No untagged photos');
+    expect(rows(bare, cleared)[0].label).toBe('Species: No untagged photos');
     expect(noneTicked(bare, cleared)).toBe('species');
     expect(noneTicked(bare, NO_FILTERS)).toBeNull();
   });
@@ -148,7 +146,7 @@ describe('list filter labels', () => {
   });
 
   it('read the filter name again once everything is ticked', () => {
-    const b = rows(wide, { ...NO_FILTERS, species: { hidden: [], hideUntagged: false } }, 'm')[0];
+    const b = rows(wide, { ...NO_FILTERS, species: { hidden: [], hideUntagged: false } })[0];
     expect(b).toMatchObject({ label: 'Species', active: false });
   });
 
@@ -174,8 +172,8 @@ describe('list filter labels', () => {
         .upload('u3', { deployments: [deployment('BB01', 'Wash', 13.5, -100.25)], media: [media('u3', 'd.jpg', 'BB01', '2024-01-04T10:00:00')] }),
     );
     const f: FilterState = { ...NO_FILTERS, locations: onlyLocations(mixed, ['id:PAT26']) };
-    expect(rows(mixed, f, 'm')[1].label).toBe('Locations: Pat26');
-    expect(rows(mixed, f, 'm', true)[1].label).toBe('Locations: Pat26, PAT26');
+    expect(rows(mixed, f)[1].label).toBe('Locations: Pat26');
+    expect(rows(mixed, f, true)[1].label).toBe('Locations: Pat26, PAT26');
   });
 
   it('say when a location has only some of its sites ticked', () => {
@@ -196,11 +194,11 @@ describe('list filter labels', () => {
     const two = modelOf(c);
     const site = (name: string) => two.sites.find((s) => s.name === name)!.key;
     const f = (...hidden: string[]): FilterState => ({ ...NO_FILTERS, locations: { hidden: hidden.map(site) } });
-    const button = (state: FilterState, separate = false) => rows(two, state, 'm', separate)[1];
+    const button = (state: FilterState, separate = false) => rows(two, state, separate)[1];
 
     expect(button(f('North'), true).label).toBe('Locations: All but AA01');
     expect(button(f('North'))).toMatchObject({ label: 'Locations: All but part of AA01', active: true });
-    expect(filterWords(two, f('North'), 'm')).toBe('Locations: all but part of AA01');
+    expect(filterWords(two, f('North'))).toBe('Locations: all but part of AA01');
     expect(button(f('North', 'Flat')).label).toBe('Locations: All but CC01, part of AA01');
     expect(button(f('South', 'Wash', 'Flat', 'Dune')).label).toBe('Locations: EE01, part of AA01');
     expect(button(f('North', 'Wash', 'Flat', 'Dune', 'Mesa')).label).toBe('Locations: Part of AA01');
@@ -210,28 +208,28 @@ describe('list filter labels', () => {
     expect(activeFilters(resetFilters(f('North')).state)).toEqual([]);
   });
 
-  it('follow the same rules for mountain ranges and people', () => {
-    const ranges = (keep: string[]) => labels({ ranges: only(listKeys(wide, 'ranges'), keep) }, wide)[4];
-    expect(ranges(['BB0', 'AA0'])).toBe('Mountain range: AA0, BB0');
-    expect(ranges(['AA0', 'BB0', 'CC0', 'DD0', 'EE0', 'FF0'])).toBe('Mountain range: All but GG0');
-    expect(ranges(['AA0', 'BB0', 'CC0'])).toBe('Mountain range: 3 of 7');
-    expect(labels({ people: { hidden: ['sparcd-aaa::aaa'] } }, both)[0]).toBe('People: Bravo');
-    expect(labels({ people: { hidden: ['sparcd-aaa::aaa', 'sparcd-bbb::bbb'] } }, both)[0]).toBe('People: None');
+  it('follow the same rules for ranges and people', () => {
+    const ranges = (keep: string[]) => labels({ ranges: only(listKeys(wide, 'ranges'), keep) }, wide)[3];
+    expect(ranges(['BB0', 'AA0'])).toBe('Range: AA0, BB0');
+    expect(ranges(['AA0', 'BB0', 'CC0', 'DD0', 'EE0', 'FF0'])).toBe('Range: All but GG0');
+    expect(ranges(['AA0', 'BB0', 'CC0'])).toBe('Range: 3 of 7');
+    expect(labels({ people: { hidden: ['aaa'] } }, both)[0]).toBe('People: Bravo');
+    expect(labels({ people: { hidden: ['aaa', 'bbb'] } }, both)[0]).toBe('People: None');
   });
 });
 
 describe('date and elevation labels', () => {
-  it('name the photos with no location "No location set" among mountain ranges', () => {
+  it('name the photos with no location "No location set" among ranges', () => {
     const f = (ranges: FilterState['ranges']) => ({ ...NO_FILTERS, ranges });
     expect(listKeys(both, 'ranges')).toEqual(['AA0', '']);
-    expect(labels({ ranges: { hidden: [''] } }, both)[5]).toBe('Mountain range: AA0');
-    expect(labels({ ranges: { hidden: ['AA0'] } }, both)[5]).toBe('Mountain range: No location set');
-    expect(filterWords(both, f({ hidden: [''] }), 'm')).toBe('Mountain range: AA0');
-    expect(filterWords(both, f({ hidden: ['AA0'] }), 'm')).toBe('Mountain range: No location set');
+    expect(labels({ ranges: { hidden: [''] } }, both)[4]).toBe('Range: AA0');
+    expect(labels({ ranges: { hidden: ['AA0'] } }, both)[4]).toBe('Range: No location set');
+    expect(filterWords(both, f({ hidden: [''] }))).toBe('Range: AA0');
+    expect(filterWords(both, f({ hidden: ['AA0'] }))).toBe('Range: No location set');
   });
 
-  it('count mountain ranges without "No location set"', () => {
-    expect(section(both, NO_FILTERS, 'ranges')).toBe('All 1 mountain range');
+  it('count ranges without "No location set"', () => {
+    expect(section(both, NO_FILTERS, 'ranges')).toBe('All 1 range');
     const onlyBravo = modelOf(bravo);
     expect(listKeys(onlyBravo, 'ranges')).toEqual(['']);
     expect(section(onlyBravo, NO_FILTERS, 'ranges')).toBe('None named');
@@ -252,10 +250,6 @@ describe('date and elevation labels', () => {
     expect(labels({ hours: [22, 4] })[2]).toBe('Dates: Hours 22:00–04:59');
   });
 
-  it('show elevation in the chosen unit', () => {
-    expect(labels({ elevation: [1000, 2000] })[3]).toBe('Elevation: 1,000–2,000 m');
-    expect(labels({ elevation: [1000, 2000] }, single, 'ft')[3]).toBe('Elevation: 3,281–6,562 ft');
-  });
 });
 
 describe('photo count', () => {
@@ -283,7 +277,7 @@ describe('the inner bars’ legend', () => {
 });
 
 describe('the filters in words, for a report', () => {
-  const words = (f: Partial<FilterState>, model = single, unit: 'm' | 'ft' = 'm') => filterWords(model, { ...NO_FILTERS, ...f }, unit);
+  const words = (f: Partial<FilterState>, model = single) => filterWords(model, { ...NO_FILTERS, ...f });
 
   it('say so when nothing is filtered', () => {
     expect(words({})).toBe('No filters: all photos');
@@ -291,7 +285,7 @@ describe('the filters in words, for a report', () => {
   });
 
   it("name the Photos view's tag switch while that view shows", () => {
-    const shown = (f: Partial<FilterState>) => filterWords(single, { ...NO_FILTERS, ...f }, 'm', false, true);
+    const shown = (f: Partial<FilterState>) => filterWords(single, { ...NO_FILTERS, ...f }, false, true);
     expect(shown({ photoTag: 'tagged' })).toBe('Tagged photos only');
     expect(shown({ photoTag: 'untagged', species: onlySpecies(single, ['Lynx rufus']) })).toBe('Species: Bobcat · Untagged photos only');
     expect(shown({ photoTag: 'all' })).toBe('No filters: all photos');
@@ -302,7 +296,7 @@ describe('the filters in words, for a report', () => {
       'Species: Bobcat, Coyote · Dates: Sep 2023 – Sep 2025',
     );
     expect(words({ species: hiding('Gray Fox') }, wide)).toBe('Species: all but Gray Fox');
-    expect(words({ people: { hidden: ['sparcd-aaa::aaa'] }, locations: onlyLocations(both, ['none']) }, both)).toBe(
+    expect(words({ people: { hidden: ['aaa'] }, locations: onlyLocations(both, ['none']) }, both)).toBe(
       'People: Bravo · Locations: No location set',
     );
   });
@@ -316,7 +310,7 @@ describe('the filters in words, for a report', () => {
     expect(species(onlySpecies(wide, []))).toBe('Species: none');
   });
 
-  it('spell out the map area, years, months, hours, elevation and mountain ranges', () => {
+  it('spell out the map area, years, months, hours and ranges', () => {
     expect(
       words(
         {
@@ -324,14 +318,12 @@ describe('the filters in words, for a report', () => {
           years: [2024, 2023],
           months: [12, 1],
           hours: [22, 4],
-          elevation: [1000, 1500],
           ranges: only(listKeys(wide, 'ranges'), ['BB0', 'AA0']),
         },
         wide,
-        'ft',
       ),
       // The area's one location has no photo left under the other filters.
-    ).toBe('Map area: 0 locations · Years: 2023, 2024 · Months: Jan, Dec · Hours: 22:00–04:59 · Elevation: 3,281–4,921 ft · Mountain range: AA0, BB0');
+    ).toBe('Map area: 0 locations · Years: 2023, 2024 · Months: Jan, Dec · Hours: 22:00–04:59 · Range: AA0, BB0');
     expect(words({ dateFrom: '2023-09-14' })).toBe('Dates: from 2023-09-14');
   });
 });
@@ -339,34 +331,33 @@ describe('the filters in words, for a report', () => {
 // Eight photos at four locations in three ranges and two people. AA01 and AA02 share a range.
 const north = person('North', 'nnn')
   .upload('u1', {
-    deployments: [deployment('AA01', 'One', 12.5, -100.25, 1000)],
+    deployments: [deployment('AA01', 'One', 12.5, -100.25)],
     media: [media('u1', 'a.jpg', 'AA01', '2023-03-01T10:00:00'), media('u1', 'b.jpg', 'AA01', '2023-04-01T10:00:00')],
     observations: [observation('u1', 'a.jpg', 'AA01', '', { common: 'Bobcat', scientific: 'Lynx rufus' })],
   })
   .upload('u2', {
-    deployments: [deployment('AA02', 'Two', 12.6, -100.25, 1420)],
+    deployments: [deployment('AA02', 'Two', 12.6, -100.25)],
     media: [media('u2', 'c.jpg', 'AA02', '2024-01-15T10:00:00')],
     observations: [observation('u2', 'c.jpg', 'AA02', '', { common: 'Coyote', scientific: 'Canis latrans' })],
   });
 const south = person('South', 'sss')
   .upload('u1', {
-    deployments: [deployment('BB01', 'Three', 13.5, -101.25, 2000)],
+    deployments: [deployment('BB01', 'Three', 13.5, -101.25)],
     media: [media('u1', 'd.jpg', 'BB01', '2025-06-01T10:00:00')],
     observations: [observation('u1', 'd.jpg', 'BB01', '', { common: 'Mule Deer', scientific: 'Odocoileus hemionus' })],
   })
-  .upload('u2', { deployments: [deployment('0000', '', null, null, null)], media: [media('u2', 'e.jpg', '0000', '2025-07-01T10:00:00')] });
+  .upload('u2', { deployments: [deployment('0000', '', null, null)], media: [media('u2', 'e.jpg', '0000', '2025-07-01T10:00:00')] });
 const lands = modelOf([north, south]);
 const siteKey = (id: string) => lands.sites.find((s) => s.locationId === id)!.key;
-const onlyNorth = only(listKeys(lands, 'people'), ['sparcd-nnn::nnn']);
+const onlyNorth = only(listKeys(lands, 'people'), ['nnn']);
 
 describe('a sidebar section with its filter off', () => {
   it('says what there is while nothing narrows it', () => {
     expect(section(lands, NO_FILTERS, 'people')).toBe('Both people');
     expect(section(lands, NO_FILTERS, 'species')).toBe('All 3 species');
     expect(section(lands, NO_FILTERS, 'locations')).toBe('All 4 locations');
-    expect(section(lands, NO_FILTERS, 'ranges')).toBe('All 2 mountain ranges');
+    expect(section(lands, NO_FILTERS, 'ranges')).toBe('All 2 ranges');
     expect(section(lands, NO_FILTERS, 'dates')).toBe('Mar 2023 to Jul 2025');
-    expect(section(lands, NO_FILTERS, 'elevation')).toBe('Any, 1,000 to 2,000 m');
   });
 
   it('says what the other filters leave of it', () => {
@@ -374,9 +365,8 @@ describe('a sidebar section with its filter off', () => {
     expect(section(lands, f, 'people')).toBe('1 of 2 people');
     expect(section(lands, f, 'species')).toBe('1 of 3 species');
     expect(section(lands, f, 'locations')).toBe('1 of 4 locations');
-    expect(section(lands, f, 'ranges')).toBe('1 of 2 mountain ranges');
+    expect(section(lands, f, 'ranges')).toBe('1 of 2 ranges');
     expect(section(lands, f, 'dates')).toBe('Jan 2024');
-    expect(section(lands, f, 'elevation')).toBe('Any, 1,400 to 1,450 m');
   });
 
   it('counts by the grouping in force', () => {
@@ -407,7 +397,6 @@ describe('a sidebar section with its filter off', () => {
   it('says so when the other filters leave nothing', () => {
     const f = { ...NO_FILTERS, species: onlySpecies(lands, []) };
     expect(section(lands, f, 'dates')).toBe('No dates');
-    expect(section(lands, f, 'elevation')).toBe('Any');
     expect(section(lands, f, 'locations')).toBe('0 of 4 locations');
   });
 });
@@ -418,24 +407,7 @@ describe('the Map area value', () => {
     expect(section(lands, { ...NO_FILTERS, area }, 'area')).toBe('3 locations');
     const narrowed = { ...NO_FILTERS, area, people: onlyNorth };
     expect(section(lands, narrowed, 'area')).toBe('2 locations');
-    expect(filterWords(lands, narrowed, 'm')).toBe('People: North · Map area: 2 locations');
+    expect(filterWords(lands, narrowed)).toBe('People: North · Map area: 2 locations');
   });
 });
 
-describe('the Elevation picker', () => {
-  const inSites = (f: Partial<FilterState>) => inViewWithout(lands, { ...NO_FILTERS, ...f }).sites.elevation;
-
-  it('spans the sites in view, widened to include the filter’s own values', () => {
-    expect(elevationSpan(lands, inSites({ people: onlyNorth }), null)).toEqual([1000, 1450]);
-    expect(elevationSpan(lands, inSites({ people: onlyNorth }), [700, 900])).toEqual([700, 1450]);
-    expect(elevationSpan(lands, inSites({ species: onlySpecies(lands, []) }), null)).toBeNull();
-    expect(elevationSpan(lands, inSites({ species: onlySpecies(lands, []) }), [700, 900])).toEqual([700, 900]);
-  });
-
-  it('counts the locations with no elevation that the other filters leave', () => {
-    expect(noElevationLocations(lands, inSites({}), false)).toBe(1);
-    expect(noElevationLocations(lands, inSites({ people: onlyNorth }), false)).toBe(0);
-    // Counted with the elevation filter itself off.
-    expect(noElevationLocations(lands, inSites({ elevation: [900, 1100] }), false)).toBe(1);
-  });
-});

@@ -8,12 +8,12 @@ import { person, deployment, filter, media, modelOf, observation } from '../supp
 const model = modelOf(
   person('Alpha Basin', 'aaa')
     .upload('u1', {
-      deployments: [deployment('AA01', 'Spring, "upper"', 12.56789, -100.23456, 1000)],
+      deployments: [deployment('AA01', 'Spring, "upper"', 12.56789, -100.23456)],
       media: [media('u1', 'a.jpg', 'AA01', '2023-01-01T22:10:00'), media('u1', 'b.jpg', 'AA01', '2023-01-02T10:00:00')],
       observations: [observation('u1', 'a.jpg', 'AA01', '', { common: 'Bobcat', scientific: 'Lynx rufus', count: 2 })],
     })
     .upload('u2', {
-      deployments: [deployment('0000', '', null, null, null)],
+      deployments: [deployment('0000', '', null, null)],
       media: [media('u2', 'c.jpg', '0000', '2024-01-01T10:00:00')],
     }),
 );
@@ -22,7 +22,6 @@ const grouping = { separate: false };
 const display = (d: Partial<Display> = {}): Display => ({
   coords: 'latlon',
   precision: { method: 'round', digits: 3 },
-  elevation: 'm',
   ...d,
 });
 
@@ -56,24 +55,12 @@ describe('CSV content', () => {
     const d = display({ precision: { method: 'truncate', digits: 2 } });
     const defs = locationColumns({ model, display: d, totalDetections: 0 });
     const rows = locationRows(model, result, grouping);
-    const lines = csvOf(defs, ['name', 'id', 'coords', 'elev', 'photos', 'days'], rows, d);
+    const lines = csvOf(defs, ['name', 'id', 'coords', 'photos', 'days'], rows, d);
     expect(lines).toEqual([
-      'Location,Location ID,Latitude,Longitude,Elevation (m),Photos,Active days',
-      '"Spring, ""upper""",AA01,12.56,-100.23,1000,2,2',
-      'No location set,0000,,,,1,1',
+      'Location,Location ID,Latitude,Longitude,Photos,Active days',
+      '"Spring, ""upper""",AA01,12.56,-100.23,2,2',
+      'No location set,0000,,,1,1',
     ]);
-  });
-
-  it('writes elevation in feet and UTM as plain integers', () => {
-    const d = display({ coords: 'utm', elevation: 'ft', precision: { method: 'round', digits: 2 } });
-    const defs = locationColumns({ model, display: d, totalDetections: 0 });
-    const [header, row] = csvOf(defs, ['id', 'coords', 'elev'], locationRows(model, result, grouping), d);
-    expect(header).toBe('Location ID,UTM zone,Easting,Northing,Elevation (ft)');
-    const [, zone, easting, northing, feet] = row.split(',');
-    expect(zone).toBe('14N');
-    expect(easting).toMatch(/^\d+000$/);
-    expect(northing).toMatch(/^\d+000$/);
-    expect(feet).toBe('3281');
   });
 
   it('writes photos with species joined, an empty cell for untagged, and coordinates', () => {
@@ -92,7 +79,7 @@ describe('CSV content', () => {
 describe('CSV text a spreadsheet would run as a formula', () => {
   const risky = modelOf(
     person('Risky', 'rrr').upload('u1', {
-      deployments: [deployment('-12', '=1+1', 12.5, -100.25, 1000)],
+      deployments: [deployment('-12', '=1+1', 12.5, -100.25)],
       media: [media('u1', '@a.jpg', '-12', '2023-01-01T10:00:00')],
       observations: [observation('u1', '@a.jpg', '-12', '', { common: '-Bobcat', scientific: 'Lynx rufus' })],
     }),

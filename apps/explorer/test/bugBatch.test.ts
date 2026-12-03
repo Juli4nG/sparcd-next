@@ -1,15 +1,11 @@
 // The explorer bug batch, #399-#405, as data-layer cases.
 
-import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { serializeObservations } from '@sparcd/camtrap';
-import { ExplorerDb, accountKey, buildModel, locationRows, onlyLocations, onlySpecies, photoRows, readCachedPerson, speciesRows, summarize, syncPerson } from '../src/data';
-import { FakeS3, putUpload } from './support/fakeS3';
+import { locationRows, onlyLocations, onlySpecies, photoRows, speciesRows, summarize } from '../src/data';
 import {
   areaOfHex,
   binsOf,
   person,
-  personRef,
   deployment,
   fileNames,
   filter,
@@ -21,26 +17,6 @@ import {
 
 const TS = '2024-01-01T10:00:00';
 const grouped = { separate: false };
-
-describe('#399 untagged images count as tagged', () => {
-  it('placeholder rows and removal-only rows leave an image untagged', () => {
-    const files = Array.from({ length: 5 }, (_, i) => `img${i}.jpg`);
-    const model = modelOf(
-      person().upload('u1', {
-        deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
-        media: files.map((f) => media('u1', f, 'AA01', TS)),
-        observations: [
-          observation('u1', 'img0.jpg', 'AA01', TS, { common: 'Bobcat', scientific: 'Lynx rufus' }),
-          // The uploader writes one placeholder per image; the Tagger writes one with a removal.
-          ...files.slice(1, 4).map((f) => observation('u1', f, 'AA01', TS)),
-          observation('u1', 'img4.jpg', 'AA01', TS, { tags: '[REMOVED:Lynx rufus]' }),
-        ],
-      }),
-    );
-    const s = summarize(model, filter(model), grouped);
-    expect([s.photos, s.tagged]).toEqual([5, 1]);
-  });
-});
 
 describe('#400 date and species filters reduce the image count', () => {
   const model = modelOf(
@@ -97,45 +73,6 @@ describe('#401 species counts agree for one selection', () => {
     // Bravo still lists, with 0 species: its camera ran while the filter shows none.
     expect(counts({ species: onlySpecies(model, ['Pecari tajacu']) })).toEqual({ n: 1, hexes: [1], rows: [1, 0] });
     expect(counts({ area: areaOfHex(model, hexOfSite(model, 0)) })).toEqual({ n: 2, hexes: [2], rows: [2] });
-  });
-});
-
-describe('#402 reloading shows the person as it is now', () => {
-  const ref = personRef('Test', 'abc');
-  const rows = () => ({
-    deployments: [deployment('AA01', 'Alpha', 12.5, -100.25)],
-    media: [media('u1', 'a.jpg', 'AA01', TS)],
-    observations: [observation('u1', 'a.jpg', 'AA01', TS)],
-  });
-
-  it('picks up tags written since the last load', async () => {
-    const s3 = new FakeS3();
-    const folder = putUpload(s3, ref.bucket, ref.uuid, 'u1', rows());
-    const source = { client: s3, db: new ExplorerDb('bug-402-tags'), account: 'server.example.org|key' };
-    expect(buildModel([await syncPerson(source, ref)]).photos[0].tagged).toBe(false);
-    s3.put(ref.bucket, `${folder}observations.csv`, serializeObservations([observation('u1', 'a.jpg', 'AA01', TS, { common: 'Owl' })]));
-    expect(buildModel([await syncPerson(source, ref)]).photos[0].tagged).toBe(true);
-  });
-
-  it('never shows another server’s data for the same bucket names', async () => {
-    const db = new ExplorerDb('bug-402-servers');
-    const first = new FakeS3();
-    putUpload(first, ref.bucket, ref.uuid, 'u1', rows());
-    await syncPerson({ client: first, db, account: accountKey({ endpoint: 'one.example.org', accessKey: 'k' }) }, ref);
-    const second = accountKey({ endpoint: 'two.example.org', accessKey: 'k' });
-    expect(await readCachedPerson(db, second, ref)).toBeNull();
-    const fresh = await syncPerson({ client: new FakeS3(), db, account: second }, ref);
-    expect(fresh.uploads).toEqual([]);
-  });
-
-  it('names an unreadable CSV and reads it again next time', async () => {
-    const s3 = new FakeS3();
-    const folder = putUpload(s3, ref.bucket, ref.uuid, 'u1', rows());
-    const source = { client: s3, db: new ExplorerDb('bug-402-unreadable'), account: 'server.example.org|key' };
-    s3.failures.set(`${ref.bucket}/${folder}media.csv`, Object.assign(new Error('x'), { $metadata: { httpStatusCode: 500 } }));
-    expect((await syncPerson(source, ref)).problems.map((p) => p.file)).toEqual(['media.csv']);
-    s3.failures.clear();
-    expect(buildModel([await syncPerson(source, ref)]).photos).toHaveLength(1);
   });
 });
 

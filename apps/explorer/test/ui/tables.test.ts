@@ -16,7 +16,7 @@ const rows: Row[] = [
   { id: 'AB3', n: 5 },
 ];
 const ids = (sorted: Row[]) => sorted.map((r) => r.id);
-const DISPLAY = { coords: 'latlon' as const, precision: { method: 'round' as const, digits: 3 }, elevation: 'm' as const };
+const DISPLAY = { coords: 'latlon' as const, precision: { method: 'round' as const, digits: 3 } as const };
 
 describe('one table order for the grid, the list and the detail view', () => {
   it('sorts text naturally and numbers by value, empty first going up and last going down', () => {
@@ -114,7 +114,7 @@ describe('the order downloads and the report follow', () => {
       }),
   );
   const result = filter(model);
-  const display = { coords: 'latlon' as const, precision: { method: 'round' as const, digits: 3 }, elevation: 'm' as const };
+  const display = { coords: 'latlon' as const, precision: { method: 'round' as const, digits: 3 } as const };
   const order = (sorting = DEFAULT_SORTING) => tableOrder({ model, display, totalDetections: 3 }, sorting, false);
 
   it("is each table's sort, as the page opens", () => {
@@ -160,7 +160,7 @@ describe('locations with no photos under the filters', () => {
   );
   const bobcats = filter(model, { species: onlySpecies(model, ['Lynx rufus']) });
   const rows = locationRows(model, bobcats, { separate: false });
-  const display = { coords: 'latlon' as const, precision: { method: 'round' as const, digits: 3 }, elevation: 'm' as const };
+  const display = { coords: 'latlon' as const, precision: { method: 'round' as const, digits: 3 } as const };
   const ids = (sorting: Sorting) =>
     tableOrder({ model, display, totalDetections: 3 }, { ...DEFAULT_SORTING, locations: sorting }, false)
       .locations(rows)

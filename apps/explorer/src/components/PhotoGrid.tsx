@@ -3,7 +3,7 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import type { Model, PhotoRow } from '@/data';
 import { thumbJob, useThumb } from '@/lib/thumbs';
 
-// Tiles at least 150px wide (130px on phones), 3:2 pictures over a fixed caption.
+// Tiles at least 165px wide (150px on phones), 3:2 pictures over a fixed caption.
 const GAP = 12;
 const CAPTION = 70;
 
@@ -34,7 +34,7 @@ function Tile({ model, row, priority, onOpen }: { model: Model; row: PhotoRow; p
       </span>
       <span className="cap">
         <b className={row.species ? undefined : 'untag'}>{names}</b>
-        <span>{row.time || '—'}</span>
+        <span>{row.time.slice(0, 16) || '—'}</span>
         <span>{site.noLocation ? 'No location set' : row.locationId}</span>
       </span>
     </button>
@@ -78,7 +78,7 @@ export function PhotoGrid({
   });
 
   const pad = width < 600 ? 8 : 14;
-  const minTile = width < 600 ? 130 : 150;
+  const minTile = width < 600 ? 150 : 165;
   const inner = Math.max(0, width - 2 * pad);
   const cols = Math.max(1, Math.floor((inner + GAP) / (minTile + GAP)));
   const tileW = (inner - (cols - 1) * GAP) / cols;

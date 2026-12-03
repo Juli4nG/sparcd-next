@@ -1,19 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { S3Config } from '@sparcd/types';
-import {
-  applyFilters,
-  dataChecks,
-  loadJob,
-  onlyLocations,
-  onlySpecies,
-  photoSites,
-  type LoadedPerson,
-  type Registries,
-  type ThumbIo,
-} from '../../src/data';
+import type { Session } from '@sparcd/bucket';
+import { applyFilters, onlyLocations, onlySpecies, type LoadedPerson } from '../../src/data';
 import { nothingTicked } from '../../src/lib/filterLabels';
-import { DEFAULT_SORTING, GONE_BATCH_MS, readLast, useStore } from '../../src/store';
-import { person, personRef, deployment, fileNames, media, observation } from '../support/fixtures';
+import { DEFAULT_SORTING, useStore } from '../../src/store';
+import { deployment, fileNames, media, observation, person, species } from '../support/fixtures';
 
 vi.hoisted(() => {
   const data = new Map<string, string>();
@@ -27,186 +17,82 @@ vi.hoisted(() => {
   });
 });
 
-const account = (accessKey: string): S3Config => ({
-  endpoint: 'https://server.example.org',
-  region: 'us-east-1',
-  accessKey,
-  secretKey: 'secret',
-  forcePathStyle: true,
-});
+const session = (code: string) => ({ code, name: code }) as Session;
+const lab = { title: 'Example Wildlife Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
+const NAMES = [species('Bobcat', 'Lynx rufus'), species('Coyote', 'Canis latrans'), species('Deer', 'Odocoileus hemionus')];
 
-const NONE: Registries = { species: [], registry: [] };
-
-function loaded(name: string, uuid: string, site: string) {
-  const ref = personRef(name, uuid);
-  const built = person(name, uuid)
+const loaded = (name: string, code: string, site: string): LoadedPerson =>
+  person(name, code)
     .upload('u1', {
       deployments: [deployment(site, 'Ridge', 12.5, -100.25)],
       media: [media('u1', 'a.jpg', site, '2024-01-01T10:00:00')],
       observations: [observation('u1', 'a.jpg', site, '', { common: 'Bobcat', scientific: 'Lynx rufus' })],
     })
     .build();
-  return { ref, loaded: built };
-}
-
 const alpha = loaded('Alpha', 'aaa', 'AA01');
 const bravo = loaded('Bravo', 'bbb', 'BB01');
 const charlie = loaded('Charlie', 'ccc', 'CC01');
 
-function open(...parts: (typeof alpha)[]) {
-  const s = useStore.getState();
-  return s.enterWorkspace(
-    s.beginOpen(),
-    parts.map((p) => p.ref),
-    parts.map((p) => p.loaded),
-    NONE,
-  );
-}
+const read = (people: LoadedPerson[], failed: string[] = [], list = NAMES) => ({ settings: { lab, species: list }, people, failed });
+const open = (...people: LoadedPerson[]) => useStore.getState().applyRead(read(people));
 
 beforeEach(() => {
   localStorage.clear();
-  useStore.getState().adoptSession(null);
-  useStore.getState().adoptSession(account('alice'));
+  useStore.getState().setSession(session('alice'));
 });
 
-describe('opening people', () => {
-  it("never lands an open started under one account after another signs in", () => {
+describe('a read', () => {
+  it('shows everyone who has uploads, and names who could not be read', () => {
+    const empty = person('Empty', 'eee').build();
+    useStore.getState().applyRead(read([alpha, empty, bravo], ['Cleo']));
     const s = useStore.getState();
-    const stamp = s.beginOpen();
-    s.adoptSession(account('bob'));
-    expect(useStore.getState().enterWorkspace(stamp, [alpha.ref], [alpha.loaded], NONE)).toBe(false);
-    expect(useStore.getState()).toMatchObject({ screen: 'chooser', model: null, refs: [] });
-    expect(readLast(useStore.getState().account)).toEqual([]);
+    expect(s.model!.people.map((p) => p.name)).toEqual(['Alpha', 'Bravo']);
+    expect([s.failed, s.checking]).toEqual([['Cleo'], false]);
   });
 
-  it('lets only the latest open land', () => {
-    const s = useStore.getState();
-    const first = s.beginOpen();
-    const second = s.beginOpen();
-    expect(s.enterWorkspace(first, [alpha.ref], [alpha.loaded], NONE)).toBe(false);
-    expect(s.enterWorkspace(second, [bravo.ref], [bravo.loaded], NONE)).toBe(true);
-    expect(useStore.getState().model?.people.map((c) => c.name)).toEqual(['Bravo']);
+  it('shows what was read last time while the next one goes on', () => {
+    useStore.getState().beginRead();
+    useStore.getState().applyRead(read([alpha]), true);
+    expect(useStore.getState()).toMatchObject({ checking: true });
+    useStore.getState().applyRead(read([alpha, bravo]));
+    expect(useStore.getState()).toMatchObject({ checking: false });
   });
 
-  it('drops an open that was cancelled', () => {
-    const s = useStore.getState();
-    const stamp = s.beginOpen();
-    s.cancelOpen();
-    expect(s.enterWorkspace(stamp, [alpha.ref], [alpha.loaded], NONE)).toBe(false);
-    expect(useStore.getState().model).toBeNull();
-  });
-
-  it('remembers the combination for the account that opened it', () => {
-    open(alpha, bravo);
-    expect(readLast(useStore.getState().account)).toEqual([alpha.ref.key, bravo.ref.key]);
-  });
-  it('opens each new set of people on Locations, and keeps the view of the same set reopened', () => {
+  it('renames a species the lab renamed', () => {
     open(alpha);
-    useStore.getState().setView('photos');
-    useStore.getState().showChooser();
-    expect(useStore.getState().resumeWorkspace([alpha.ref])).toBe(true);
-    expect(useStore.getState().view).toBe('photos');
-    open(alpha, bravo);
-    expect(useStore.getState().view).toBe('locations');
-    expect(localStorage.getItem('sparcd-explorer-view')).toBeNull();
-  });
-});
-
-describe('changing people', () => {
-  it('returns to the same selection untouched', () => {
-    open(alpha);
-    const s = useStore.getState();
-    s.setFilters((f) => ({ ...f, species: { hidden: [], hideUntagged: true }, photoTag: 'untagged' }));
-    s.setSeparate(true);
-    const { model, filters } = useStore.getState();
-    s.showChooser();
-    expect(useStore.getState().resumeWorkspace([alpha.ref])).toBe(true);
-    expect(useStore.getState()).toMatchObject({ screen: 'workspace', model, filters, separate: true });
-    expect(useStore.getState().toast).toBeNull();
+    useStore.getState().applyRead(read([alpha], [], [species('Bobcat (renamed)', 'Lynx rufus')]));
+    expect(useStore.getState().model!.species[0].name).toBe('Bobcat (renamed)');
   });
 
-  it('keeps the filters that still apply and says when some no longer do, with Undo', () => {
-    open(alpha, bravo);
-    const s = useStore.getState();
-    const two = useStore.getState().model!;
-    s.setFilters((f) => ({
-      ...f,
-      species: { hidden: [], hideUntagged: true },
-      locations: onlyLocations(two, ['id:AA01']),
-      area: [two.sites[0].key],
-      dateFrom: '2024-01-01',
-      dateTo: '2024-12-31',
-      elevation: [500, 1500],
-      photoTag: 'tagged',
-    }));
-    s.setSeparate(true);
-    const before = useStore.getState().filters;
-    s.showChooser();
-    expect(open(alpha)).toBe(true);
-    const after = useStore.getState();
-    // AA01 was the one location ticked, and it is all there is now.
-    expect(after.filters).toEqual({ ...before, locations: { hidden: [] } });
-    expect(after.separate).toBe(true);
-    expect(after.toast).toBeNull();
-
-    s.showChooser();
-    expect(open(bravo)).toBe(true);
-    expect(useStore.getState().filters.area).toEqual([]);
-    expect(useStore.getState().filters.species).toEqual({ hidden: [], hideUntagged: true });
-    expect(useStore.getState().toast?.message).toBe('Some filters no longer apply');
-    useStore.getState().toast!.undo!();
-    expect(useStore.getState().filters.area).toEqual(before.area);
-  });
-
-  it('puts back what no longer applies onto the model shown when Undo is pressed, after a refresh', () => {
+  it('carries the filters, and keeps "only these" when a new person brings more', () => {
     open(alpha, bravo);
     const two = useStore.getState().model!;
-    useStore.getState().setFilters((f) => ({ ...f, locations: onlyLocations(two, ['id:AA01']) }));
-    useStore.getState().showChooser();
-    open(bravo);
-    expect(useStore.getState().toast?.message).toBe('Some filters no longer apply');
-    // A refresh brings Bravo a new location before Undo.
-    const grown = person('Bravo', 'bbb')
-      .upload('u1', { deployments: [deployment('BB01', 'Ridge', 12.5, -100.25)], media: [media('u1', 'a.jpg', 'BB01', '2024-01-01T10:00:00')] })
-      .upload('u2', { deployments: [deployment('BB02', 'Wash', 13.5, -101.25)], media: [media('u2', 'c.jpg', 'BB02', '2024-02-01T10:00:00')] })
-      .build();
-    useStore.getState().applyRefresh([grown], NONE);
-    useStore.getState().toast!.undo!();
-    const { model, filters } = useStore.getState();
-    // "Only AA01", which nothing here matches: BB02 stays out too.
-    expect(filters.locations.hidden.sort()).toEqual(photoSites(model!).map((s) => s.key).sort());
-    expect(applyFilters(model!, filters).photos).toEqual([]);
-  });
-
-  it('says nothing when every filter still applies', () => {
-    open(alpha);
-    useStore.getState().setFilters((f) => ({ ...f, species: { hidden: [], hideUntagged: true } }));
-    useStore.getState().showChooser();
-    open(alpha, bravo);
-    expect(useStore.getState().toast).toBeNull();
-    expect(useStore.getState().filters.species).toEqual({ hidden: [], hideUntagged: true });
-  });
-
-  it('keeps "only these" on a location when another person brings new ones', () => {
-    open(alpha, bravo);
-    const two = useStore.getState().model!;
-    useStore.getState().setFilters((f) => ({ ...f, locations: onlyLocations(two, ['id:AA01']) }));
-    useStore.getState().showChooser();
+    useStore.getState().setFilters((f) => ({ ...f, locations: onlyLocations(two, ['id:AA01']), area: [two.sites[0].key, 'gone|ZZ99||'] }));
     open(alpha, bravo, charlie);
     const { model, filters } = useStore.getState();
     expect(filters.locations.hidden.map((k) => model!.sites.find((s) => s.key === k)!.locationId).sort()).toEqual(['BB01', 'CC01']);
+    expect(filters.area).toEqual([two.sites[0].key]);
   });
 
-  it('never stores filters, so no filter shape from an older build can come back', () => {
+  it('leaves nothing for the next person to sign in', () => {
+    open(alpha);
+    useStore.getState().setFilters((f) => ({ ...f, years: [2024] }));
+    const before = useStore.getState().generation;
+    useStore.getState().setSession(session('bob'));
+    const s = useStore.getState();
+    expect([s.model, s.loaded, s.filters.years]).toEqual([null, [], []]);
+    expect(s.generation).toBeGreaterThan(before);
+  });
+
+  it('never stores filters', () => {
     const written: string[] = [];
     const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => void written.push(`${k}=${v}`));
     open(alpha, bravo);
-    const two = useStore.getState().model!;
-    useStore.getState().setFilters((f) => ({ ...f, locations: onlyLocations(two, ['id:AA01']), years: [2024] }));
+    useStore.getState().setFilters((f) => ({ ...f, years: [2024] }));
     useStore.getState().resetFilters();
     useStore.getState().undoReset();
     setItem.mockRestore();
-    expect(written.join('\n')).not.toMatch(/"hidden"|"years"|speciesMode/);
+    expect(written.join('\n')).not.toMatch(/"hidden"|"years"/);
   });
 });
 
@@ -252,10 +138,10 @@ describe('Undo', () => {
 
   it('puts back "only Bobcat" after a refresh adds a species, which stays out', () => {
     const s = useStore.getState();
-    s.enterWorkspace(s.beginOpen(), [personRef('Herd', 'hhh')], [herd(false)], NONE);
+    open(herd(false));
     s.setFilters((f) => ({ ...f, species: onlySpecies(useStore.getState().model!, ['Lynx rufus']) }));
     s.resetFilters();
-    s.applyRefresh([herd(true)], NONE);
+    open(herd(true));
     useStore.getState().undoReset();
     const { model, filters } = useStore.getState();
     expect(fileNames(model!, applyFilters(model!, filters).photos)).toEqual(['a.jpg']);
@@ -263,7 +149,7 @@ describe('Undo', () => {
 
   it('puts back a list left with nothing ticked, which closing it had filled again', () => {
     const s = useStore.getState();
-    s.enterWorkspace(s.beginOpen(), [personRef('Herd', 'hhh')], [herd(false)], NONE);
+    open(herd(false));
     s.setFilters((f) => ({ ...f, species: onlySpecies(useStore.getState().model!, []) }));
     const empty = useStore.getState().filters;
     s.clearFilter('species', 'No species were picked, so all are shown again');
@@ -283,7 +169,7 @@ describe('Undo after the Species list closes with only "Untagged photos" unticke
       })
       .build();
     const s = useStore.getState();
-    s.enterWorkspace(s.beginOpen(), [personRef('Bare', 'bbb')], [bare], NONE);
+    open(bare);
     s.setFilters((f) => ({ ...f, years: [2024], species: { hidden: [], hideUntagged: true } }));
     const before = useStore.getState().filters;
     const { model, filters } = useStore.getState();
@@ -353,129 +239,6 @@ describe('Back, after a row or data-check action', () => {
     expect([s.view, s.filters, s.back]).toEqual(['locations', before, null]);
   });
 
-  it('goes when other people open', () => {
-    showPhotosOf('AA01', 0);
-    open(alpha);
-    expect(useStore.getState().back).toBeNull();
-  });
-});
-
-describe('refresh', () => {
-  it('rebuilds after every finished check, so new read problems and corrected names show', () => {
-    open(alpha);
-    const before = useStore.getState().model!;
-    const problem = { folder: 'People/aaa/Uploads/u1/', file: 'media.csv' as const, message: 'Access denied' };
-    useStore.getState().applyRefresh([{ ...alpha.loaded, changed: false, problems: [problem] }], {
-      species: [[{ key: 'Lynx rufus', commonName: 'Bobcat (renamed)', scientificName: 'Lynx rufus', iconUrl: '', keyBinding: null }]],
-      registry: [],
-    });
-    const after = useStore.getState().model!;
-    expect(after).not.toBe(before);
-    expect(after.problems).toHaveLength(1);
-    expect(after.species[0].name).toBe('Bobcat (renamed)');
-  });
-
-  it('carries the filters onto the rebuilt model', () => {
-    open(alpha);
-    const site = useStore.getState().model!.sites[0].key;
-    useStore.getState().setFilters((f) => ({ ...f, area: [site, 'sparcd-gone::gone|ZZ99||'] }));
-    useStore.getState().applyRefresh([alpha.loaded], NONE);
-    expect(useStore.getState().filters.area).toEqual([site]);
-  });
-});
-
-describe('photo files missing from storage', () => {
-  const keyOf = () => `${alpha.ref.bucket}/${useStore.getState().model!.photos[0].key}`;
-  /** The folder a listing of the photo's file covers. */
-  const folderOf = () => keyOf().replace(/[^/]+$/, '');
-  const counted = () => applyFilters(useStore.getState().model!, useStore.getState().filters).total;
-  const io = (err: unknown): ThumbIo => ({
-    readHead: () => Promise.reject(err),
-    extract: async () => undefined,
-    presign: async (key) => `https://server.example.org/${key}?signed`,
-    preload: async () => {},
-    preloadVideo: async () => ({}) as HTMLVideoElement,
-    releaseVideo: () => {},
-    objectUrl: () => 'blob:thumb',
-    now: () => 0,
-  });
-  const read = (err: unknown) =>
-    loadJob(io(err), keyOf(), new AbortController().signal, (key) => useStore.getState().markGone(key)).catch(() => {});
-
-  it('rebuild the model with those photos flagged, and only when the set changes', () => {
-    open(alpha);
-    const key = keyOf();
-    useStore.getState().applyFiles({ missing: new Set([key]), listed: [folderOf()], failed: 0 });
-    const flagged = useStore.getState().model!;
-    expect(flagged.photos[0].missing).toBe(true);
-    useStore.getState().applyFiles({ missing: new Set([key]), listed: [folderOf()], failed: 0 });
-    expect(useStore.getState().model).toBe(flagged);
-  });
-
-  it('say in Data checks how many uploads could not be listed, until a check lists them', () => {
-    open(alpha);
-    useStore.getState().applyFiles({ missing: new Set(), listed: [], failed: 1 });
-    const unchecked = () => dataChecks(useStore.getState().model!, useStore.getState().filesUnchecked).filter((c) => c.kind === 'unchecked-files');
-    expect(unchecked()).toEqual([{ kind: 'unchecked-files', uploads: 1 }]);
-    useStore.getState().applyFiles({ missing: new Set(), listed: [folderOf()], failed: 0 });
-    expect(unchecked()).toEqual([]);
-  });
-
-  it('found gone by a read (404) are left out of the counts like missing ones, once a burst settles', async () => {
-    vi.useFakeTimers();
-    try {
-      open(alpha);
-      expect(counted()).toBe(1);
-      await read(Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } }));
-      expect(useStore.getState().gone.has(keyOf())).toBe(true);
-      expect(counted()).toBe(1);
-      vi.advanceTimersByTime(GONE_BATCH_MS);
-      expect(useStore.getState().model!.photos[0].missing).toBe(true);
-      expect(counted()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('never count a file gone on a refusal (403) or a network error', async () => {
-    vi.useFakeTimers();
-    try {
-      open(alpha);
-      await read(Object.assign(new Error('AccessDenied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } }));
-      await read(new TypeError('Failed to fetch'));
-      vi.advanceTimersByTime(GONE_BATCH_MS);
-      expect(useStore.getState().gone.size).toBe(0);
-      expect(counted()).toBe(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('found gone come back when a listing finds them, as after Refresh', () => {
-    vi.useFakeTimers();
-    try {
-      open(alpha);
-      useStore.getState().markGone(keyOf());
-      vi.advanceTimersByTime(GONE_BATCH_MS);
-      expect(counted()).toBe(0);
-      // A listing of another folder says nothing about it.
-      useStore.getState().applyFiles({ missing: new Set(), listed: [`${alpha.ref.bucket}/People/aaa/Uploads/u9/`], failed: 0 });
-      expect(useStore.getState().gone.size).toBe(1);
-      useStore.getState().applyFiles({ missing: new Set(), listed: [folderOf()], failed: 0 });
-      expect(useStore.getState().gone.size).toBe(0);
-      expect(useStore.getState().model!.photos[0].missing).toBe(false);
-      expect(counted()).toBe(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('found gone while browsing are remembered for the session, and forgotten for another account', () => {
-    useStore.getState().markGone('sparcd-aaa/x.jpg');
-    expect(useStore.getState().gone.has('sparcd-aaa/x.jpg')).toBe(true);
-    useStore.getState().adoptSession(account('bob'));
-    expect(useStore.getState().gone.size).toBe(0);
-  });
 });
 
 describe('table sorts', () => {
@@ -492,7 +255,7 @@ describe('table sorts', () => {
 
   it('go back to the defaults for another account', () => {
     useStore.getState().setSorting('photos', [{ id: 'time', desc: false }]);
-    useStore.getState().adoptSession(account('bob'));
+    useStore.getState().setSession(session('bob'));
     expect(useStore.getState().sorting).toBe(DEFAULT_SORTING);
   });
 });

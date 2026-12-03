@@ -9,7 +9,7 @@ const separate = { separate: true };
 const model = modelOf(
   person()
     .upload('u1', {
-      deployments: [deployment('SR07', 'Spring', 12.5, -100.25, 1000)],
+      deployments: [deployment('SR07', 'Spring', 12.5, -100.25)],
       media: [media('u1', 'a.jpg', 'SR07', '2023-01-01T10:00:00'), media('u1', 'b.jpg', 'SR07', '2023-01-02T10:00:00')],
       observations: [
         observation('u1', 'a.jpg', 'SR07', '', { common: 'Bobcat', scientific: 'Lynx rufus', count: 2 }),
@@ -17,7 +17,7 @@ const model = modelOf(
       ],
     })
     .upload('u2', {
-      deployments: [deployment('SR07', 'Spring new', 12.75, -100.25, 1100)],
+      deployments: [deployment('SR07', 'Spring new', 12.75, -100.25)],
       media: [media('u2', 'c.jpg', 'SR07', '2024-05-01T10:00:00')],
       observations: [observation('u2', 'c.jpg', 'SR07', '', { common: 'Bobcat', scientific: 'Lynx rufus' })],
     }),
@@ -80,7 +80,6 @@ describe('locationRows', () => {
       ids: ['SR07'],
       name: 'Spring new',
       position: { lat: 12.75, lon: -100.25 },
-      elevation: 1100,
       range: 'SR0',
       photos: 3,
       tagged: 2,
