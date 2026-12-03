@@ -141,6 +141,22 @@ it('getCached downloads and parses an object again only when it changed', async 
   expect(await ana.bucket.getCached('media.csv', parse)).toEqual({ text: 'two' });
 });
 
+it("sends storage's own ETag, without the suffix Caddy adds to a compressed answer", async () => {
+  const { fetch } = s3;
+  vi.stubGlobal('fetch', async (r: Request) => {
+    const res = await fetch(r);
+    const etag = res.headers.get('etag');
+    if (etag && res.ok) res.headers.set('etag', etag.replace(/"$/, '-zstd"'));
+    return res;
+  });
+  await ana.bucket.putText('media.csv', 'one');
+  const one = await ana.bucket.getCached('media.csv', (text) => ({ text }));
+  expect(await ana.bucket.getCached('media.csv', (text) => ({ text }))).toBe(one);
+  const { etag } = (await ana.bucket.getTagged('media.csv'))!;
+  expect(await ana.bucket.putTextIf('media.csv', 'two', etag)).toBe(true);
+  expect(await ana.bucket.putTextIf('media.csv', 'three', etag)).toBe(false);
+});
+
 it('readLab is empty without lab tagging', async () => {
   const session = { ...ana, gate: async () => new Response(null, { status: 404 }) };
   expect(await readLab(session)).toEqual({ tagging: false, people: [] });

@@ -104,6 +104,12 @@ class Connection {
 
 export type PutOptions = { contentType: string; sha256?: string };
 
+/**
+ * Storage's own tag. Caddy ends a compressed answer's tag in `-gzip` or `-zstd`, which storage
+ * wouldn't match, and takes it off a request's If-None-Match again, which breaks the signature.
+ */
+const etagOf = (res: Response) => res.headers.get('etag')?.replace(/-(gzip|zstd|br)(?="$)/, '') ?? null;
+
 const contentTypeOf = (key: string) => (key.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/json');
 
 export class Bucket {
@@ -130,7 +136,7 @@ export class Bucket {
   /** An object with its ETag, for `putTextIf`. Null when it doesn't exist. */
   async getTagged(key: string): Promise<{ text: string; etag: string } | null> {
     const res = await ok(await this.connection.send(this.path(key)), 404);
-    return res.status === 404 ? null : { text: await res.text(), etag: res.headers.get('etag')! };
+    return res.status === 404 ? null : { text: await res.text(), etag: etagOf(res)! };
   }
 
   /**
@@ -146,7 +152,7 @@ export class Bucket {
     cache.delete(path);
     if (res.status === 404) return null;
     const value = parse(await res.text());
-    const etag = res.headers.get('etag');
+    const etag = etagOf(res);
     if (etag) cache.set(path, { etag, value });
     return value;
   }
