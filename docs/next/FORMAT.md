@@ -9,7 +9,7 @@ the gate and `packages/bucket` are built against.
 
 | bucket | holds | who writes |
 | --- | --- | --- |
-| `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing) |
+| `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing and Lab tagging) |
 | `sparcd-next-settings` | lab settings | the lab admin (gate CLI) |
 
 Apps never hard-code a bucket name. With the gate they learn both names from
@@ -28,6 +28,7 @@ Media/<sha256>/view.jpg               1600 px long side, no EXIF; a still frame 
 shares.json                           share recipes (sharing only)
 shared/<share id>/...                 one generated package per share
 shared/<share id>/tags/<code>.csv     one helper's tags for that share (drop box)
+tags/<deploymentID>/<code>.csv        one lab member's tags on that upload (lab tagging)
 ```
 
 An empty bucket has no package files yet. The first saved card writes all four
@@ -36,7 +37,7 @@ package files.
 ### The settings bucket
 
 ```
-lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites" }
+lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites", "labTagging" }
 sites.csv       the site list people read
 species.json    the species list
 access/         gate only: people, their wrapped passwords and the exact site list. No person can read it.
@@ -62,6 +63,8 @@ access/         gate only: people, their wrapped passwords and the exact site li
   positions.
 - `volunteerSites` is optional and defaults to `true`. `false` hides "Add a
   new site" in the Uploader.
+- `labTagging` is optional and defaults to `false`. `true` lets everyone in the
+  lab see and tag everyone's uploads (Lab tagging, below).
 
 The lab's site list (header row, UTF-8):
 
@@ -486,3 +489,34 @@ The owner's bucket holds one drop box file per helper per share:
   nothing is copied in by itself. Adopting them writes ordinary owner rows
   through the normal save, with `classifiedBy` set to the helper's code. Until
   then the photo counts as untagged.
+
+## Lab tagging
+
+With lab.json's `labTagging` on, everyone who signs in can tag everyone's
+uploads, with nothing to share first. An upload appears for the others as soon
+as its rows are in the owner's package.
+
+- The gate lets lab members read the owner's three tables and public photos
+  (GATE.md), so nothing is copied: no share package, no signed links, and no
+  rows in the helper's own package. Positions are the ones in the owner's
+  `deployments.csv`, so a lab that rounds its sites is rounded here too. A
+  volunteer's own site keeps the position they gave.
+- Only photos and videos with `filePublic=true` and no stored `human`
+  observation are offered to others.
+- A helper's tags on an upload are one file in the owner's bucket,
+  `tags/<deploymentID>/<helper code>.csv`: the `observations.csv` header and
+  that helper's current rows for the upload, with the owner's deploymentIDs.
+  The helper's Tagger rewrites the whole file on each save; this file is the
+  only copy, so a failed write is a failed save and is retried.
+- A photo is left for a helper to tag when neither the owner nor another
+  helper has tagged it. Photos they tagged themselves stay theirs to change.
+- Copies already made from a share (`share:<id>` deployments) belong to the
+  person who was sent the share and aren't offered again.
+
+**Reading tags with helpers' included.** The owner's rows win, photo by photo.
+For a photo the owner hasn't tagged, the tags of the helper who tagged it last
+(`classificationTimestamp`) count, with `classifiedBy` the code in the file's
+name. `helperObservations` in `@sparcd/bucket` is the one reader of these
+files, shares' included; it drops rows a package can't hold, as for a share's
+drop box. The owner's Tagger offers them to adopt, which writes ordinary owner
+rows. The Explorer and the Admin app count them without adopting.

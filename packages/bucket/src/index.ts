@@ -20,6 +20,7 @@ export {
   newShareId,
   storedName,
   originalKey,
+  labTagsKey,
   thumbKey,
   viewKey,
 } from './ids';
@@ -65,6 +66,9 @@ export {
   S3Error,
   type Config,
   type Session,
+  type LabMember,
+  type SendOptions,
   type PutOptions,
 } from './storage';
+export { readLab, helperObservations, type HelperTags } from './lab';
 export { readTable, readPackage, savePackage, writeShare, createShare, readShares, type Changes, type About } from './package';

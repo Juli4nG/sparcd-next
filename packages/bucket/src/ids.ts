@@ -32,5 +32,7 @@ export const storedName = (fileName: string): string => {
 };
 
 export const originalKey = (mediaID: string, fileName: string): string => `Media/${mediaID}/${storedName(fileName)}`;
+/** One lab member's tags on an upload, in the owner's bucket. */
+export const labTagsKey = (deploymentID: string, code: string): string => `tags/${deploymentID}/${code}.csv`;
 export const thumbKey = (mediaID: string): string => `Media/${mediaID}/thumb.jpg`;
 export const viewKey = (mediaID: string): string => `Media/${mediaID}/view.jpg`;

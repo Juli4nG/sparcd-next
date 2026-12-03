@@ -52,7 +52,7 @@ const xmlValues = (xml: string, tag: string): string[] =>
     ),
   );
 
-type SendOptions = {
+export type SendOptions = {
   method?: string;
   query?: Record<string, string>;
   headers?: Record<string, string>;
@@ -179,7 +179,19 @@ export async function loadConfig(origin: string = location.origin): Promise<Conf
   return (await ok(res)).json();
 }
 
-export type Session = { name: string; code: string; bucket: Bucket; settings: Bucket };
+/** Someone else in the lab whose package this person may read. */
+export type LabMember = { name: string; code: string; bucket: Bucket };
+
+export type Session = {
+  name: string;
+  code: string;
+  bucket: Bucket;
+  settings: Bucket;
+  /** May read every person's package and use the Admin app. Always false without a gate. */
+  admin: boolean;
+  /** A signed call to one of the gate's own endpoints, such as `/-/lab`. */
+  gate: (path: string, options?: SendOptions) => Promise<Response>;
+};
 
 const SIGNIN_KEY = 'sparcd-next.signin';
 
@@ -188,7 +200,7 @@ export async function signIn(config: Config, login: string, password: string): P
   login = login.trim().toLowerCase();
   password = password.trim();
   const connection = new Connection(config.endpoint, config.region, login, password);
-  let who: { name: string; code: string; bucket: string; settingsBucket: string };
+  let who: { name: string; code: string; bucket: string; settingsBucket: string; admin?: boolean };
   if (config.gate) {
     who = await (await ok(await connection.send('/-/whoami'))).json();
   } else {
@@ -202,6 +214,8 @@ export async function signIn(config: Config, login: string, password: string): P
     code: who.code,
     bucket: new Bucket(connection, who.bucket),
     settings: new Bucket(connection, who.settingsBucket),
+    admin: who.admin === true,
+    gate: async (path, options) => (config.gate ? connection.send(path, options) : new Response(null, { status: 404 })),
   };
 }
 

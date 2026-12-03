@@ -37,6 +37,8 @@ One origin serves everything:
 | `/` | home page with links to the two apps |
 | `/upload/` | Uploader |
 | `/tag/` | Tagger |
+| `/explore/` | Explorer |
+| `/admin/` | Admin: people and lab settings, for admins |
 | `/config.json` | optional. Absent means "gate at this origin" |
 | `/-/…` | gate JSON endpoints |
 | `/sparcd-next-…` | S3, path-style, through the gate |
@@ -64,14 +66,36 @@ With the gate (the default), everything comes from whoami.
 ## Endpoints
 
 - `GET /-/health` → `{ "ok": true }`, unsigned.
-- `GET /-/whoami`, signed with the person's key (`x-amz-content-sha256` of the
-  empty body) →
-  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings" }`.
-  A wrong password returns 403. The Uploader and Tagger use this as their
-  sign-in check.
 
-Everything else under `/-/` returns 404. The old join, invite, admin and
-activity endpoints are removed.
+Every other endpoint is header-signed with the person's key like an S3 request,
+with the real SHA-256 of the body in `x-amz-content-sha256` (of the empty body
+for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
+
+- `GET /-/whoami` →
+  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false }`.
+  The apps use this as their sign-in check.
+- `GET /-/lab` → `{ "tagging": true, "people": [{ "code", "name", "bucket" }] }`:
+  whose packages this person may read besides their own, by name. `tagging` is
+  lab.json's `labTagging`. With it on, `people` is every other active person.
+  An admin gets every other person, paused ones too, whatever `tagging` is.
+  Anyone else gets an empty list.
+
+Admin only; anyone else gets 403:
+
+| endpoint | does |
+| --- | --- |
+| `GET /-/admin/people` | `[{ code, name, status, admin, createdAt }]`, by code |
+| `POST /-/admin/people` `{ code, name }` | creates the bucket and the person as the CLI's `add` does, and returns `{ password }`, shown once. 409 if the code exists |
+| `POST /-/admin/people/<code>` `{ name?, status? }` | changes those fields and returns the person. `status` is `active` or `paused`; an admin can't pause themselves (400) |
+| `POST /-/admin/people/<code>/password` | sets a new password and returns `{ password }`, shown once |
+| `GET /-/admin/settings/<file>` | `lab.json`, `species.json` or `sites.csv` as stored, with its `ETag`. `sites.csv` is the exact list, `access/sites.csv` |
+| `PUT /-/admin/settings/<file>` | checks and stores that file as the CLI's `settings put` does. `If-Match` is required: the tag from the GET, or `*` when there was none. 412 when someone else saved since; 400 with the reason when the file is refused |
+
+- The CLI and these endpoints run the same code (`people.mjs`, `settings.mjs`).
+- The admin flag is set only with the CLI.
+- Changes to people take effect at once: the gate re-reads people after each.
+
+Everything else under `/-/` returns 404.
 
 ## Rules
 
@@ -82,6 +106,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 | the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject |
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/` |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
+| another active person's `sparcd-next-<code>`, with `labTagging` on | the reads and the one write under **Lab tagging** (below) |
+| any person's `sparcd-next-<code>`, for an admin | GetObject, HeadObject, ListObjectsV2, HeadBucket |
 | anything else | nothing |
 
 - Clients upload each object with one PUT. Bucket listings require
@@ -110,6 +136,26 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   Each save overwrites that key. GET, HEAD and listing of another person's
   bucket stay refused, the drop box included; its owner reads it through the
   own-bucket rules.
+- **Lab tagging.** While lab.json's `labTagging` is `true`, an active person
+  may, in another active person's bucket and never in the settings bucket:
+  - GetObject and HeadObject of exactly `deployments.csv`, `media.csv` and
+    `observations.csv`, of `tags/<deploymentID>/<code>.csv`, and of
+    `Media/<64 hex>/<name>`, header-signed or presigned for at most 7,200 s. A
+    photo whose row in the owner's `media.csv` isn't `filePublic=true` is
+    refused, and so is one with no row.
+  - ListObjectsV2 with a prefix that is `tags/` or starts with it.
+  - PutObject of exactly `tags/<deploymentID>/<their own code>.csv`, under the
+    same limits as a share's tags file (size, content type, headers, query).
+
+  `<deploymentID>` in those keys matches
+  `^[a-z0-9]+(-[a-z0-9]+)*_\d{4}-\d{2}-\d{2}$`. The gate keeps `labTagging` and
+  each owner's public mediaIDs for 30 s, so turning it off, or tagging a photo
+  Human, takes effect within 30 s. A lab.json that can't be read or parsed
+  counts as off; a `media.csv` over 64 MiB or that doesn't parse refuses every
+  photo of that bucket.
+- **An admin** reads every person's bucket as stored, photos with people
+  included, and writes only what any person writes: their own bucket and tags
+  files.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.
@@ -185,7 +231,8 @@ customer keys (SSE-C, AES-256), which Jetstream2's Ceph RGW supports over TLS.
 
 - **People records:**
   - Stored in the settings bucket at `access/people/<code>.json`:
-    `{ schemaVersion: 1, code, name, status: "active"|"paused", wrappedSecret, createdAt, updatedAt }`.
+    `{ schemaVersion: 1, code, name, status: "active"|"paused", admin?, wrappedSecret, createdAt, updatedAt }`.
+  - `admin: true` makes the person an admin. A record without it isn't one.
   - `wrappedSecret` is AES-256-GCM under `ACCESS_MASTER_KEY`.
   - Only the gate reads or writes `access/`.
 - **Sites:** `access/sites.csv` is the lab's site list exactly as given. The
@@ -201,14 +248,15 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 | `add <code> --name "Ana"` | creates `sparcd-next-<code>` and the person, and prints the password once |
 | `password <code>` | sets a new password and prints it once |
 | `pause <code>` / `resume <code>` | stops or restores access. The bucket is untouched |
-| `list` | code, name, status |
+| `admin <code> on\|off` | makes the person an admin, or not |
+| `list` | code, name, status, admin |
 | `settings put <file>…` | uploads `lab.json`, `sites.csv` or `species.json` to the settings bucket |
 | `encrypt-stored` | encrypts objects stored before `DATA_KEY` was set; safe to repeat |
 
 - `settings put` checks every file before writing any. JSON must parse,
   `lab.json`'s `sitePositionDecimals` is a whole number from 0 to 5 and its
-  `volunteerSites` is `true` or `false`, and every site position is a number
-  in range.
+  `volunteerSites` and `labTagging` are `true` or `false`, and every site
+  position is a number in range.
 - It stores `sites.csv` exactly as given at `access/sites.csv`, then
   publishes `sites.csv`: the same bytes, or rounded when `lab.json` (the one
   in the same command, else the stored one) has `sitePositionDecimals`.

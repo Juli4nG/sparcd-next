@@ -28,6 +28,7 @@ export type Lab = {
   shareLicenses: License[];
   sitePositionDecimals?: number;
   volunteerSites?: boolean;
+  labTagging?: boolean;
 };
 
 export const parseSites = (csv: string): Site[] =>
