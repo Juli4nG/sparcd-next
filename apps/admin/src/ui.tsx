@@ -1,11 +1,11 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useId, useState, type ComponentProps, type ReactNode } from 'react';
 import { Dialog, DialogHeader, PawTrail, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
 import { GateError, reason } from './gate';
 import { mayLeave, useUnsaved } from './unsaved';
 
 export const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`;
 
-export const smallButton = `inline-flex items-center justify-center h-10 px-4 bg-panel text-ink border border-rule text-detail font-[600] hover:bg-paperHover disabled:opacity-40 disabled:hover:bg-panel ${focusRing}`;
+export const smallButton = `inline-flex items-center justify-center h-10 px-3 sm:px-4 bg-panel text-ink border border-rule text-detail font-[600] hover:bg-paperHover disabled:opacity-40 disabled:hover:bg-panel ${focusRing}`;
 export const mainButton = `shrink-0 h-10 px-4 inline-flex items-center bg-ink text-paper border border-ink text-body font-[600] hover:opacity-90 disabled:opacity-40 ${focusRing}`;
 export const inputClass = `w-full h-11 px-3 border border-rule bg-panel text-body text-ink placeholder:text-inkMute disabled:opacity-60 ${focusRing}`;
 export const kicker = 'text-kicker uppercase font-[600] tracking-[0.16em] text-inkSoft';
@@ -27,7 +27,15 @@ export function Page({ title, summary, action, children }: { title: string; summ
 
 /** What a page shows until its first read is in, or when it failed. */
 export function Waiting({ failed }: { failed: string | null }) {
-  if (failed) return <Problem>{failed} Then reload the page.</Problem>;
+  if (failed)
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <Problem>{failed}</Problem>
+        <button onClick={() => location.reload()} className={smallButton}>
+          Reload the page
+        </button>
+      </div>
+    );
   return (
     <div role="status" className="grid justify-items-center gap-4 py-10">
       <PawTrail />
@@ -44,13 +52,23 @@ export function Problem({ children }: { children: ReactNode }) {
   );
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+type FieldIds = { id: string; 'aria-describedby'?: string };
+
+/** The control takes the ids, so its name is the label alone and the hint is its description. */
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (ids: FieldIds) => ReactNode }) {
+  const id = useId();
   return (
-    <label className="flex flex-col gap-1.5">
-      <span className={kicker}>{label}</span>
-      {children}
-      {hint && <span className="text-small text-inkSoft">{hint}</span>}
-    </label>
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className={kicker}>
+        {label}
+      </label>
+      {children({ id, 'aria-describedby': hint ? `${id}-hint` : undefined })}
+      {hint && (
+        <span id={`${id}-hint`} className="text-small text-inkSoft">
+          {hint}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -62,7 +80,7 @@ export function TextField({
 }: { label: string; hint?: ReactNode; value: string; onText: (text: string) => void; 'data-autofocus'?: boolean } & Omit<ComponentProps<'input'>, 'onChange' | 'value'>) {
   return (
     <Field label={label} hint={hint}>
-      <input autoComplete="off" spellCheck={false} {...input} onChange={(e) => onText(e.target.value)} className={inputClass} />
+      {(ids) => <input autoComplete="off" spellCheck={false} {...input} {...ids} onChange={(e) => onText(e.target.value)} className={inputClass} />}
     </Field>
   );
 }

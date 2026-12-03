@@ -150,7 +150,7 @@ function PersonRow({ person: p, row, onRetry }: { person: Person; row: Row | und
       ) : (
         <>
           <span className="sm:hidden col-span-2 text-detail text-ink tabular-nums">
-            {plural(row.uploads, 'upload')} · {row.tagged.toLocaleString()} of {row.photos.toLocaleString()} tagged{row.photos > 0 && ` (${percent(row)})`} · {dayOf(row.last)}
+            {plural(row.uploads, 'upload')} · {row.tagged.toLocaleString()} of {row.photos.toLocaleString()} tagged{row.photos > 0 && ` (${percent(row)})`} · <span className="whitespace-nowrap">{dayOf(row.last)}</span>
           </span>
           <Cell label="uploads">{row.uploads.toLocaleString()}</Cell>
           <Cell label={row.videos ? 'photos and videos' : 'photos'}>{row.photos.toLocaleString()}</Cell>

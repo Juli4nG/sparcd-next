@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { bigPrimary, focusRing } from '@sparcd/auth-ui';
 import { parseLab, type Session } from '@sparcd/bucket';
 import { EMPTY_LAB, ROUNDING, formOfLab, labProblem, mergeLab, type LabForm } from './lab';
@@ -53,26 +53,30 @@ function LabFormView({ settings }: { settings: Settings }) {
           <div className="grid sm:grid-cols-2 gap-5">
             <TextField label="Lab name" value={form.title} onText={(title) => set({ title })} />
             <Field label="Time zone" hint="For photos whose camera didn't record one.">
-              <select value={form.timeZone} onChange={(e) => set({ timeZone: e.target.value })} className={inputClass}>
+              {(ids) => (
+              <select {...ids} value={form.timeZone} onChange={(e) => set({ timeZone: e.target.value })} className={inputClass}>
                 {(zones.includes(form.timeZone) ? zones : [form.timeZone, ...zones]).map((z) => (
                   <option key={z} value={z}>
                     {z.replaceAll('_', ' ')}
                   </option>
                 ))}
               </select>
+              )}
             </Field>
           </div>
 
           <div className="flex flex-col gap-2">
             <div className="sm:w-1/2 sm:pr-2.5">
               <Field label="Round site positions">
-                <select value={form.decimals ?? ''} onChange={(e) => set({ decimals: e.target.value === '' ? null : Number(e.target.value) })} className={inputClass}>
+                {(ids) => (
+                <select {...ids} value={form.decimals ?? ''} onChange={(e) => set({ decimals: e.target.value === '' ? null : Number(e.target.value) })} className={inputClass}>
                   {ROUNDING.map(([decimals, label]) => (
                     <option key={label} value={decimals ?? ''}>
                       {label}
                     </option>
                   ))}
                 </select>
+                )}
               </Field>
             </div>
             <p className="text-small text-inkSoft max-w-[44rem]">
@@ -112,12 +116,13 @@ function LabFormView({ settings }: { settings: Settings }) {
 }
 
 function Check({ label, checked, onChange, children }: { label: string; checked: boolean; onChange: (on: boolean) => void; children: ReactNode }) {
+  const id = useId();
   return (
     <label className="flex items-start gap-3 cursor-pointer">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className={`mt-0.5 shrink-0 w-5 h-5 accent-accent ${focusRing}`} />
+      <input type="checkbox" aria-labelledby={id} aria-describedby={`${id}-hint`} checked={checked} onChange={(e) => onChange(e.target.checked)} className={`mt-0.5 shrink-0 w-5 h-5 accent-accent ${focusRing}`} />
       <span className="flex flex-col gap-1 max-w-[44rem]">
-        <span className="text-body font-[600] text-ink">{label}</span>
-        <span className="text-small text-inkSoft">{children}</span>
+        <span id={id} className="text-body font-[600] text-ink">{label}</span>
+        <span id={`${id}-hint`} className="text-small text-inkSoft">{children}</span>
       </span>
     </label>
   );

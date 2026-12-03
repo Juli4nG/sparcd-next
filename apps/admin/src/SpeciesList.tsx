@@ -128,13 +128,15 @@ function EditSpecies({ settings, entries, before, onClose }: { settings: Setting
           maxLength={1}
         />
         <Field label="Type">
-          <select value={form.observationType} onChange={(e) => set({ observationType: e.target.value as Species['observationType'] })} className={inputClass}>
+          {(ids) => (
+          <select {...ids} value={form.observationType} onChange={(e) => set({ observationType: e.target.value as Species['observationType'] })} className={inputClass}>
             {TYPES.map(([type, label]) => (
               <option key={type} value={type}>
                 {label}
               </option>
             ))}
           </select>
+          )}
         </Field>
       </div>
       <div className="flex items-start gap-4">

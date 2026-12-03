@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Message, Shell } from '@sparcd/auth-ui';
+import { Shell } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { LabSettings } from './LabSettings';
 import { Overview } from './Overview';
@@ -26,7 +26,9 @@ export function App() {
         session.admin ? (
           <Tabs session={session} signOut={signOut} />
         ) : (
-          <Message>This page is for the lab's admins. If you should be one, ask the person who set up your lab's server.</Message>
+          <main className="h-full grid place-content-center p-8">
+            <p className="text-body max-w-[36rem] text-center text-ink">This page is for the lab's admins. If you should be one, ask the person who set up your lab's server.</p>
+          </main>
         )
       }
     </Shell>
@@ -53,13 +55,13 @@ function Tabs({ session, signOut }: { session: Session; signOut: () => void }) {
   return (
     <div className="h-full flex flex-col">
       <nav aria-label="Admin" className="shrink-0 overflow-x-auto border-b border-rule bg-panel">
-        <div className="max-w-[1040px] mx-auto px-1 sm:px-3 flex">
+        <div className="max-w-[1040px] mx-auto px-2 sm:px-3 flex">
           {TABS.map(([id, label]) => (
             <a
               key={id}
               href={`#${id}`}
               aria-current={id === tab ? 'page' : undefined}
-              className={`h-11 px-3 inline-flex items-center whitespace-nowrap border-b-2 text-detail font-[600] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${id === tab ? 'border-ink text-ink' : 'border-transparent text-inkSoft hover:text-ink'}`}
+              className={`h-11 px-2 sm:px-3 inline-flex items-center whitespace-nowrap border-b-2 text-detail font-[600] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${id === tab ? 'border-ink text-ink' : 'border-transparent text-inkSoft hover:text-ink'}`}
             >
               {label}
             </a>
