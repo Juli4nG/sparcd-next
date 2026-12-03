@@ -1,0 +1,39 @@
+import { expect, type Page } from '@playwright/test';
+import { person, type Role } from './person';
+import type { Folder } from './photos';
+
+export async function signIn(page: Page, role: Role) {
+  const { code, password } = person(role);
+  await page.getByRole('textbox', { name: 'Login name' }).fill(code);
+  await page.getByRole('textbox', { name: 'Password' }).fill(password);
+  await page.getByRole('button', { name: 'Connect' }).click();
+}
+
+export async function photoShown(page: Page, n: number) {
+  await expect(page.getByRole('img', { name: `Photo ${n}`, exact: true })).toHaveClass(/opacity-100/);
+  await expect(page.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
+}
+
+export async function tagFromFilter(page: Page, n: number, name: string) {
+  await photoShown(page, n);
+  await page.keyboard.press('/');
+  await page.keyboard.type(name);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('receipt')).toContainText(`${name} on photo ${n}`);
+}
+
+/** Signs in, uploads the folder to the first site, and opens it in the Tagger. */
+export async function uploadFolder(page: Page, role: Role, folder: Folder) {
+  await page.goto('/upload/');
+  await signIn(page, role);
+  await page.goto('/upload/#send');
+  await page.locator('input[aria-label="Folder of photos"]').setInputFiles(folder.dir);
+  await expect(page.getByTestId('found')).toHaveText(`${folder.count} photos found`);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('list', { name: 'Sites' }).getByRole('button').first().click();
+  await page.getByRole('button', { name: /^From the folder name/ }).click();
+  await page.getByRole('button', { name: 'Finish' }).click();
+  await expect(page.getByTestId('saved')).toHaveText(`All ${folder.count} photos are uploaded`, { timeout: 60_000 });
+  await page.getByRole('link', { name: 'Tag them now' }).click();
+  await photoShown(page, 1);
+}

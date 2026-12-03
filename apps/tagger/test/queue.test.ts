@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sharedLine, shortLine } from '../src/cardLine';
 import type { CardSummary } from '../src/data/card';
-import { hashOf, queueOf, routeOf, type Route } from '../src/queue';
+import { hashOf, queueOf, routeOf, routeTo, type Route } from '../src/queue';
 
 const card = (id: string, end: string, site: { id: string; name?: string; groups?: string }, photos: number, untagged: number): CardSummary => ({
   deployment: {
@@ -53,6 +53,7 @@ describe('routes', () => {
     ['#', { view: 'home', filters: ALL }],
     ['#tag', { view: 'queue', filters: ALL }],
     ['#card=owl-canyon_2026-11-18', { view: 'card', card: 'owl-canyon_2026-11-18', filters: ALL }],
+    ['#lab=ana/owl-canyon_2026-11-18&site=Owl%20Canyon', { view: 'lab', owner: 'ana', card: 'owl-canyon_2026-11-18', filters: { site: 'Owl Canyon', range: '' } }],
     ['#site=Owl%20Canyon&range=North%20Slope', { view: 'home', filters: { site: 'Owl Canyon', range: 'North Slope' } }],
     ['#tag&range=North%20Slope', { view: 'queue', filters: { site: '', range: 'North Slope' } }],
     ['#card=a%2Bb%26c&site=Rock%20%26%20Roll%2B', { view: 'card', card: 'a+b&c', filters: { site: 'Rock & Roll+', range: '' } }],
@@ -64,6 +65,12 @@ describe('routes', () => {
   it.each(routes)('%s', (hash, route) => {
     expect(routeOf(hash)).toEqual(route);
     expect(hashOf(route)).toBe(hash);
+  });
+
+  it('opens a lab member\'s upload apart from an own one with the same ID', () => {
+    const by = { code: 'ana', name: 'Ana', bucket: null as never };
+    expect(hashOf(routeTo(cards[0], ALL))).toBe('#card=juniper-draw_2026-11-20');
+    expect(hashOf(routeTo({ ...cards[0], by }, ALL))).toBe('#lab=ana/juniper-draw_2026-11-20');
   });
 
   it('reads no hash as Home', () => {

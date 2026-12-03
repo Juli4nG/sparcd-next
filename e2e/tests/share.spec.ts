@@ -3,7 +3,8 @@ import { dirname } from 'node:path';
 import { expect, test, type Page, type Response } from '@playwright/test';
 import { AwsClient } from 'aws4fetch';
 import { makeFolder, type Folder } from './photos';
-import { person, type Role } from './person';
+import { person } from './person';
+import { photoShown, signIn, tagFromFilter, uploadFolder } from './tagging';
 
 // Ana shares an upload with Ben, Ben tags in it, and Ana takes his tags. Each step builds on the one before.
 test.describe.configure({ mode: 'serial' });
@@ -34,41 +35,10 @@ test.afterAll(async () => {
   if (folder) rmSync(dirname(folder.dir), { recursive: true, force: true });
 });
 
-async function signIn(page: Page, role: Role) {
-  const { code, password } = person(role);
-  await page.getByRole('textbox', { name: 'Login name' }).fill(code);
-  await page.getByRole('textbox', { name: 'Password' }).fill(password);
-  await page.getByRole('button', { name: 'Connect' }).click();
-}
-
-async function photoShown(page: Page, n: number) {
-  await expect(page.getByRole('img', { name: `Photo ${n}`, exact: true })).toHaveClass(/opacity-100/);
-  await expect(page.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
-}
-
-async function tagFromFilter(page: Page, n: number, name: string) {
-  await photoShown(page, n);
-  await page.keyboard.press('/');
-  await page.keyboard.type(name);
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('receipt')).toContainText(`${name} on photo ${n}`);
-}
-
 const helper = () => person('helper').code;
 
 test('Ana uploads three photos and makes a share link for them', async () => {
-  await ana.goto('/upload/');
-  await signIn(ana, 'owner');
-  await ana.goto('/upload/#send');
-  await ana.locator('input[aria-label="Folder of photos"]').setInputFiles(folder.dir);
-  await expect(ana.getByTestId('found')).toHaveText('3 photos found');
-  await ana.getByRole('button', { name: 'Next' }).click();
-  await ana.getByRole('list', { name: 'Sites' }).getByRole('button').first().click();
-  await ana.getByRole('button', { name: /^From the folder name/ }).click();
-  await ana.getByRole('button', { name: 'Finish' }).click();
-  await expect(ana.getByTestId('saved')).toHaveText('All 3 photos are uploaded', { timeout: 60_000 });
-  await ana.getByRole('link', { name: 'Tag them now' }).click();
-  await photoShown(ana, 1);
+  await uploadFolder(ana, 'owner', folder);
 
   await ana.getByRole('button', { name: 'Share' }).click();
   const dialog = ana.getByRole('dialog', { name: 'Share for tagging' });

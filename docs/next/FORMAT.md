@@ -384,7 +384,8 @@ It's rewritten whenever the CSVs change.
     to 192 MiB together; one bigger file goes alone.
   - Ceph ignores `If-None-Match` on CompleteMultipartUpload, so multipart
     under `Media/` would allow overwrites. The gate refuses it.
-- **Checkpoints.** The Uploader writes CSV rows every 250 photos and at the end.
+- **Checkpoints.** The Uploader writes CSV rows after the first 25 photos, then
+  every 250, and at the end.
   A row is written only once all three of its files are stored.
 - **Resume.** At the start, the Uploader lists `Media/` once. A photo whose
   `mediaID` is in `media.csv` is skipped. A photo with all three files stored

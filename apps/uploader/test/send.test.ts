@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@sparcd/bucket';
-import { IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard } from '../src/send/send';
+import { FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard } from '../src/send/send';
 
 const sha = (name: string) => createHash('sha256').update(name).digest('hex');
 const MiB = 2 ** 20;
@@ -235,6 +235,21 @@ describe('sendCard', () => {
     expect(puts.some((k) => k.includes(sha('BIG.MP4')))).toBe(false);
     expect(store.get('media.csv')).toContain(',OK.MP4,video/mp4,');
     expect(done.at(-1)).toBe(2);
+  });
+
+  it('saves the first rows early, so others can start on a long upload', async () => {
+    const { store, session } = fakeSession();
+    const saves: number[] = [];
+    const { putText } = session.bucket;
+    session.bucket.putText = async (key, text) => {
+      if (key === 'media.csv') saves.push(text.trim().split('\n').length - 1);
+      await putText(key, text);
+    };
+    await send(session, 'x_2026-11-17', Array.from({ length: 60 }, (_, i) => sized(`IMG_${i}.JPG`, 1)));
+    expect(saves[0]).toBe(FIRST_CHECKPOINT);
+    // Then nothing until the end, with 60 photos.
+    expect(new Set(saves)).toEqual(new Set([FIRST_CHECKPOINT, 60]));
+    expect(store.get('media.csv')!.trim().split('\n')).toHaveLength(61);
   });
 
   it('keeps the bytes of files in flight within the budget, and sends a bigger file alone', async () => {

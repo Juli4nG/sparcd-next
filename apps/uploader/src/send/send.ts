@@ -20,6 +20,8 @@ import { isVideo, mediaTypeOf, type CardFile } from './scan';
 import { stillFrame } from './still';
 
 export const CHECKPOINT_EVERY = 250;
+/** The first rows go early, so the rest of the lab can start on a long upload within seconds. */
+export const FIRST_CHECKPOINT = 25;
 /** The gate's body limit. A bigger file is left out before it is read. */
 export const MAX_FILE_BYTES = 256 * 2 ** 20;
 /**
@@ -187,7 +189,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
       }
       job.onProgress({ phase: 'sending', done: ++done, total, startedAt, sentBefore });
       // Long uploads save rows as they go, once the details are in.
-      if (details && pending.length >= CHECKPOINT_EVERY) await save(pending.splice(0));
+      if (details && pending.length >= (wrote ? CHECKPOINT_EVERY : FIRST_CHECKPOINT)) await save(pending.splice(0));
     };
 
     let next = 0;
