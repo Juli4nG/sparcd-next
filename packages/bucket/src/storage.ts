@@ -43,6 +43,12 @@ async function ok(res: Response, ...allowed: number[]): Promise<Response> {
   throw new S3Error(res.status, `S3 ${res.status}: ${(await res.text()).slice(0, 300)}`);
 }
 
+/** Null for an object that isn't there; its unread error body would keep the request open. */
+async function missing(res: Response): Promise<null> {
+  await res.body?.cancel();
+  return null;
+}
+
 const XML_ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
 const xmlValues = (xml: string, tag: string): string[] =>
@@ -133,13 +139,13 @@ export class Bucket {
   /** Null when the object doesn't exist. */
   async getText(key: string): Promise<string | null> {
     const res = await ok(await this.connection.send(this.path(key)), 404);
-    return res.status === 404 ? null : res.text();
+    return res.status === 404 ? missing(res) : res.text();
   }
 
   /** An object with its ETag, for `putTextIf`. Null when it doesn't exist. */
   async getTagged(key: string): Promise<{ text: string; etag: string } | null> {
     const res = await ok(await this.connection.send(this.path(key)), 404);
-    return res.status === 404 ? null : { text: await res.text(), etag: etagOf(res)! };
+    return res.status === 404 ? missing(res) : { text: await res.text(), etag: etagOf(res)! };
   }
 
   /**
@@ -153,7 +159,7 @@ export class Bucket {
     const res = await ok(await this.connection.send(path, { headers: had && { 'if-none-match': had.etag } }), 304, 404);
     if (res.status === 304) return had!.value as T;
     cache.delete(path);
-    if (res.status === 404) return null;
+    if (res.status === 404) return missing(res);
     const value = parse(await res.text());
     const etag = etagOf(res);
     if (etag) cache.set(path, { etag, value });
