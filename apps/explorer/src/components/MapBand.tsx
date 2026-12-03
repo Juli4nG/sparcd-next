@@ -39,6 +39,9 @@ const latLng = (p: { lat: number; lon: number }) => L.latLng(p.lat, p.lon);
 
 /** Where the map stood for a set of people, so coming back keeps the user's pan and zoom. */
 let lastView: { key: string; center: L.LatLng; zoom: number } | null = null;
+useStore.subscribe((s) => {
+  if (!s.session) lastView = null;
+});
 /** The pinch hint goes for good at the first pinch since the page opened. */
 let pinchedOnce = false;
 
@@ -339,7 +342,7 @@ export function MapBand() {
     model.sites.forEach((site, i) => {
       if (!site.position) return;
       // Drawn where the tables put it, never more exact.
-      const dot = L.circleMarker(latLng(shownPosition(site.position, { coords, precision })), { radius: 4, weight: 1.2 }).addTo(group);
+      const dot = L.circleMarker(latLng(shownPosition(site.position, { precision })), { radius: 4, weight: 1.2 }).addTo(group);
       dot.on('click', () => changeArea((area) => toggleSite(model, area, i, takeableRef.current)));
       dot.bindTooltip('', { direction: 'top', className: 'maptip', opacity: 1 });
       (dot.getElement() as SVGPathElement).dataset.site = site.locationId;
@@ -380,7 +383,7 @@ export function MapBand() {
       const points: L.Point[] = [];
       for (const id of selected) for (const p of hexRing(cells.grid, id)) points.push(map.latLngToContainerPoint(latLng(p)));
       for (const i of siteSelection) {
-        const at = siteLayers.current.get(i)?.getLatLng() ?? latLng(shownPosition(model.sites[i].position!, { coords, precision }));
+        const at = siteLayers.current.get(i)?.getLatLng() ?? latLng(shownPosition(model.sites[i].position!, { precision }));
         const c = map.latLngToContainerPoint(at);
         points.push(c.subtract([14, 14]), c.add([14, 14]));
       }

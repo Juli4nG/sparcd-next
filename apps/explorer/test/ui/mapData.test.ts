@@ -110,21 +110,18 @@ describe('site dots', () => {
     expect(siteViews(model, filter(model), latlon('truncate', 0))[2].position).toEqual({ lat: 13, lon: -101 });
   });
 
-  it('sit where the tables put them in UTM, so two cameras shown alike share a dot and a cell', () => {
+  it('sit at the reduced degrees in either unit, so two cameras shown alike share a dot and a cell', () => {
     const twins = modelOf(
       person('Twins', 'ttt')
-        .upload('u1', { deployments: [deployment('TW01', 'North', 12.5651, -100.23456)], media: [media('u1', 'a.jpg', 'TW01', '2023-01-01T10:00:00')] })
-        .upload('u2', { deployments: [deployment('TW02', 'South', 12.5649, -100.23456)], media: [media('u2', 'b.jpg', 'TW02', '2023-01-01T10:00:00')] }),
+        .upload('u1', { deployments: [deployment('TW01', 'North', 12.5672, -100.23456)], media: [media('u1', 'a.jpg', 'TW01', '2023-01-01T10:00:00')] })
+        .upload('u2', { deployments: [deployment('TW02', 'South', 12.5651, -100.23456)], media: [media('u2', 'b.jpg', 'TW02', '2023-01-01T10:00:00')] }),
     );
-    const utm = { coords: 'utm' as const, precision: { method: 'round' as const, digits: 2 } };
-    const [north, south] = siteViews(twins, filter(twins), utm);
-    expect(north.position).toEqual(south.position);
-    expect(north.position).toEqual({ lat: shownPosition({ lat: 12.5651, lon: -100.23456 }, utm).lat, lon: shownPosition({ lat: 12.5651, lon: -100.23456 }, utm).lon });
-    const cells = siteHexes(twins.sites, utm);
-    expect(cells.cells[0]).toBe(cells.cells[1]);
-    // In lat/long the same two read 12.57 and 12.56, apart.
-    const [n2, s2] = siteViews(twins, filter(twins), { coords: 'latlon', precision: utm.precision });
-    expect([n2.position.lat, s2.position.lat]).toEqual([12.57, 12.56]);
+    for (const coords of ['utm', 'latlon'] as const) {
+      const display = { coords, precision: { method: 'round' as const, digits: 2 } };
+      expect(siteViews(twins, filter(twins), display).map((s) => s.position)).toEqual([{ lat: 12.57, lon: -100.23 }, { lat: 12.57, lon: -100.23 }]);
+      const { cells } = siteHexes(twins.sites, display);
+      expect(cells[0]).toBe(cells[1]);
+    }
   });
 
   it('grow with detections', () => {

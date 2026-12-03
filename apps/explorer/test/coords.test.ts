@@ -2,15 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PRECISION,
   formatDegrees,
-  fromUtm,
   reduceDegrees,
-  reduceMetres,
   shownPosition,
   digitsWithin,
   sitePosition,
   toUtm,
   type Precision,
 } from '../src/data';
+import { deployment, media, modelOf, person } from './support/fixtures';
 
 const round = (digits: number | null): Precision => ({ method: 'round', digits });
 const truncate = (digits: number | null): Precision => ({ method: 'truncate', digits });
@@ -32,13 +31,27 @@ describe('positions the lab rounds', () => {
     expect(['80000', '8000', '800', '80', '8', '1', ''].map((m) => digitsWithin(m))).toEqual([0, 1, 2, 3, 4, 5, null]);
   });
 
+  it('never allow a step finer than an uncertainty between two of them', () => {
+    expect(['200000', '10000', '801', '200', '50', '5', '0.5'].map((m) => digitsWithin(m))).toEqual([0, 0, 1, 2, 3, 4, 5]);
+  });
+
+  it('keep the coarsest when deployments share a site', () => {
+    const at = (uncertainty: string) => ({ ...deployment('LL01', 'Lab', 31.8, -110.6), coordinateUncertainty: uncertainty });
+    for (const order of [['8', '800'], ['800', '8'], ['', '800']]) {
+      const c = person();
+      order.forEach((u, i) => c.upload(`u${i}`, { deployments: [at(u)], media: [media(`u${i}`, 'a.jpg', 'LL01')] }));
+      expect(modelOf(c).sites.map((x) => x.position)).toEqual([{ lat: 31.8, lon: -110.6, digits: 2 }]);
+    }
+  });
+
   it('are never shown finer than that, and coarser when the display is', () => {
     const rounded = { lat: 31.8, lon: -110.6, digits: 1 };
-    const shown = (precision: Precision) => shownPosition(rounded, { coords: 'latlon', precision });
+    const shown = (precision: Precision) => shownPosition(rounded, { precision });
     expect(shown(round(4))).toMatchObject({ lat: 31.8, lon: -110.6, precision: round(1) });
     expect(shown(round(null)).precision).toEqual(round(1));
     expect(shown(round(0))).toMatchObject({ lat: 32, lon: -111, precision: round(0) });
-    expect(shownPosition(rounded, { coords: 'utm', precision: round(4) }).easting % 10_000).toBe(0);
+    const u = toUtm(31.8, -110.6);
+    expect(shownPosition({ lat: 31.84321, lon: -110.61234, digits: 1 }, { precision: round(4) })).toMatchObject({ easting: Math.round(u.easting), northing: Math.round(u.northing) });
   });
 });
 
@@ -64,17 +77,6 @@ describe('toUtm (WGS84)', () => {
     expect(u.hemisphere).toBe(hemisphere);
     expect(u.easting).toBeCloseTo(easting, 2);
     expect(u.northing).toBeCloseTo(northing, 2);
-  });
-
-  it.each([
-    [10.5, -105.25],
-    [-20.25, 47.5],
-    [60.125, 10.75],
-    [12.5649, -100.23456],
-  ])('converts (%f, %f) back from UTM to within a centimetre', (lat, lon) => {
-    const back = fromUtm(toUtm(lat, lon));
-    expect(back.lat).toBeCloseTo(lat, 7);
-    expect(back.lon).toBeCloseTo(lon, 7);
   });
 });
 
@@ -103,59 +105,31 @@ describe('display precision', () => {
     expect(formatDegrees(12.5, round(null))).toBe('12.5');
   });
 
-  it('applies the same precision to UTM metres: d digits is 10^(5-d) m', () => {
-    expect(reduceMetres(3468629.12, round(3))).toBe(3468600);
-    expect(reduceMetres(3468629.12, round(2))).toBe(3469000);
-    expect(reduceMetres(3468629.12, truncate(2))).toBe(3468000);
-    expect(reduceMetres(3468629.12, round(5))).toBe(3468629);
-    expect(reduceMetres(3468629.12, round(0))).toBe(3500000);
-    expect(reduceMetres(3468629.12, round(null))).toBe(3468629);
-  });
-
-  it('shows UTM as whole metres', () => {
-    const u = shownPosition({ lat: 10.5, lon: -105.25 }, { coords: 'utm', precision: round(null) });
+  it('shows UTM as whole metres of the reduced position', () => {
+    const u = shownPosition({ lat: 10.5, lon: -105.25 }, { precision: round(null) });
     expect([u.zone, u.easting, u.northing]).toEqual(['13N', 472644, 1160706]);
-    const coarse = shownPosition({ lat: 10.5, lon: -105.25 }, { coords: 'utm', precision: round(2) });
-    expect([coarse.zone, coarse.easting, coarse.northing]).toEqual(['13N', 473000, 1161000]);
   });
 });
 
 describe('shownPosition: the one position every view and export uses', () => {
-  const latlon = (p: Precision) => ({ coords: 'latlon' as const, precision: p });
-  const utm = (p: Precision) => ({ coords: 'utm' as const, precision: p });
-
-  it('in lat/long, reduces the degrees and works UTM out from them', () => {
-    const s = shownPosition({ lat: 12.34567, lon: -100.98765 }, latlon(round(2)));
+  it('reduces the degrees once and works UTM out from them', () => {
+    const s = shownPosition({ lat: 12.34567, lon: -100.98765 }, { precision: round(2) });
     expect([s.lat, s.lon]).toEqual([12.35, -100.99]);
     const u = toUtm(12.35, -100.99);
-    expect([s.zone, s.easting, s.northing]).toEqual([`${u.zone}${u.hemisphere}`, reduceMetres(u.easting, round(2)), reduceMetres(u.northing, round(2))]);
-    const t = shownPosition({ lat: 12.34567, lon: -100.98765 }, latlon(truncate(1)));
+    expect([s.zone, s.easting, s.northing]).toEqual([`${u.zone}${u.hemisphere}`, Math.round(u.easting), Math.round(u.northing)]);
+    const t = shownPosition({ lat: 12.34567, lon: -100.98765 }, { precision: truncate(1) });
     expect([t.lat, t.lon]).toEqual([12.3, -100.9]);
   });
 
-  it('in UTM, gives two cameras the table shows alike one position, in degrees too', () => {
-    const a = shownPosition({ lat: 12.5649, lon: -100.23456 }, utm(round(2)));
-    const b = shownPosition({ lat: 12.5651, lon: -100.23456 }, utm(round(2)));
-    expect([a.zone, a.easting, a.northing]).toEqual(['14N', 366000, 1389000]);
-    expect(b).toEqual(a);
-    // The degrees are the shown UTM position converted back.
-    const back = fromUtm({ zone: 14, hemisphere: 'N', easting: 366000, northing: 1389000 });
-    expect(a.lat).toBeCloseTo(back.lat, 6);
-    expect(a.lon).toBeCloseTo(back.lon, 6);
-    // Neither camera's own latitude survives.
-    expect([a.lat, b.lat]).not.toContain(12.5649);
-  });
-
-  it('in UTM, truncates the metres when the display truncates', () => {
-    const s = shownPosition({ lat: 12.5649, lon: -100.23456 }, utm(truncate(2)));
-    expect([s.easting, s.northing]).toEqual([365000, 1389000]);
+  it('gives two cameras that reduce alike one position, zone included', () => {
+    // Either side of the line between zones 12 and 13.
+    const a = shownPosition({ lat: 31.8, lon: -108.004 }, { precision: round(2) });
+    const b = shownPosition({ lat: 31.8, lon: -107.996 }, { precision: round(2) });
+    expect(a).toEqual(b);
+    expect(a.zone).toBe('13N');
   });
 
   it('works south of the equator', () => {
-    const s = shownPosition({ lat: -20.25, lon: 47.5 }, utm(round(2)));
-    expect([s.zone, s.easting, s.northing]).toEqual(['38S', 761000, 7759000]);
-    expect(s.lat).toBeLessThan(0);
-    expect(toUtm(s.lat, s.lon).northing).toBeCloseTo(7759000, 0);
+    expect(shownPosition({ lat: -20.25, lon: 47.5 }, { precision: round(2) })).toMatchObject({ zone: '38S', easting: 761161, northing: 7758880 });
   });
 });
-
