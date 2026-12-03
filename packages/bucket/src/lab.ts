@@ -121,7 +121,8 @@ async function dropBoxes(bucket: Bucket, deploymentID?: string): Promise<TagsFil
  * count and time come from the file; the rest is rebuilt from the owner's
  * photo. For a photo one helper tagged in several files, the later share wins,
  * and lab tagging wins over a share unless the share's tags are newer. Helpers
- * come by code.
+ * come by code. Only the owner and an admin may read shares; anyone else passes
+ * `shares` false.
  */
 export async function helperObservations(
   bucket: Bucket,
@@ -129,7 +130,9 @@ export async function helperObservations(
   species: Species[],
   observations: Observation[],
   deploymentID?: string,
+  shares = true,
 ): Promise<HelperTags[]> {
+  if (!media.length) return [];
   const animals = new Map<string, string>();
   for (const o of observations) if (o.observationType === 'animal' && o.scientificName?.trim()) animals.set(fold(o.scientificName), o.scientificName.trim());
   // The lab's spelling wins over an older one in the owner's rows.
@@ -137,7 +140,7 @@ export async function helperObservations(
   const photos = new Map(media.map((m) => [m.mediaID, m]));
   const photosIn = new Map<string, number>();
   for (const m of media) photosIn.set(m.deploymentID, (photosIn.get(m.deploymentID) ?? 0) + 1);
-  const [shared, lab] = await Promise.all([dropBoxes(bucket, deploymentID), labFiles(bucket, deploymentID)]);
+  const [shared, lab] = await Promise.all([shares ? dropBoxes(bucket, deploymentID) : [], labFiles(bucket, deploymentID)]);
   const read = await limited([...shared, ...lab], DOWNLOADS, async (file) => {
     const text = (await bucket.getCached(file.key, (t) => t)) ?? '';
     const size = file.uploads.reduce((n, id) => n + (photosIn.get(id) ?? 0), 0);

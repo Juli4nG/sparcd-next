@@ -1,17 +1,12 @@
-import { instant, isShared, readTable, type Bucket, type Deployment } from '@sparcd/bucket';
+import { isShared, newestFirst, readTable, type Bucket, type Deployment } from '@sparcd/bucket';
 
 /** `files` counts photos and videos together; `videos` is how many of them are videos. */
 export type Counts = { files: number; videos: number; tagged: number };
 
 
-/** The date the volunteer gave the upload, the end of its deployment ID: "2026-11-19". */
-const dayOf = (d: Deployment) => d.deploymentID.slice(-10);
-
 /** The person's own uploads, newest first by the date the list shows, then by their last photo. */
 export const ownUploads = (deployments: Deployment[]): Deployment[] =>
-  deployments
-    .filter((d) => !isShared(d))
-    .sort((a, b) => (dayOf(a) < dayOf(b) ? 1 : dayOf(a) > dayOf(b) ? -1 : instant(b.deploymentEnd) - instant(a.deploymentEnd)));
+  deployments.filter((d) => !isShared(d)).sort(newestFirst);
 
 /**
  * The upload list as soon as deployments.csv arrives, and each upload's file

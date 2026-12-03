@@ -4,6 +4,7 @@ import {
   isShared,
   mergeDeployments,
   mergeMedia,
+  newestFirst,
   parseLab,
   parseSpecies,
   readPackageCached,
@@ -61,8 +62,6 @@ export async function loadSettings(session: Session): Promise<{ about: About; sp
   const [lab, species] = await Promise.all([session.settings.getText('lab.json'), session.settings.getText('species.json')]);
   return { about: { personName: session.name, lab: parseLab(lab!) }, species: parseSpecies(species ?? '[]') };
 }
-
-export const newestFirst = (a: Deployment, b: Deployment) => instant(b.deploymentEnd) - instant(a.deploymentEnd);
 
 /** The person's own cards, newest first. */
 export const ownCards = (deployments: Deployment[]): Deployment[] =>

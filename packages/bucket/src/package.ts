@@ -37,11 +37,10 @@ const cachedTable = async <T extends Table>(bucket: Bucket, table: T): Promise<P
 
 /** `readPackage` for a screen that reads it again and again: a table that hasn't changed isn't downloaded or parsed again. */
 export async function readPackageCached(bucket: Bucket): Promise<PackageRows> {
-  const [deployments, media, observations] = await Promise.all([
-    cachedTable(bucket, 'deployments'),
-    cachedTable(bucket, 'media'),
-    cachedTable(bucket, 'observations'),
-  ]);
+  const deployments = await cachedTable(bucket, 'deployments');
+  // Someone with no uploads yet has no tables, and asking again for each would be a stream of 404s.
+  if (!deployments.length) return { deployments, media: [], observations: [] };
+  const [media, observations] = await Promise.all([cachedTable(bucket, 'media'), cachedTable(bucket, 'observations')]);
   return { deployments, media, observations };
 }
 

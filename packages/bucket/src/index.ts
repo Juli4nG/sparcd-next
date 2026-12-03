@@ -38,6 +38,8 @@ export {
 } from './times';
 export {
   isShared,
+  uploadDay,
+  newestFirst,
   mergeDeployments,
   mergeMedia,
   replaceObservations,

@@ -3,6 +3,7 @@ import {
   humanPhotos,
   labTagsKey,
   limited,
+  newestFirst,
   parseTable,
   readLab,
   readPackageCached,
@@ -15,7 +16,7 @@ import {
   type Session,
   type Species,
 } from '@sparcd/bucket';
-import { bucketImages, byTime, newestFirst, ownCards, summaryOf, type Card, type CardSummary } from './card';
+import { bucketImages, byTime, ownCards, summaryOf, type Card, type CardSummary } from './card';
 import { draftKey, readDraft } from './draft';
 import { tagsFromRows, type PhotoTag } from './tags';
 
@@ -59,7 +60,7 @@ export async function readLabCards(session: Session, species: Species[]): Promis
   const cards = await limited(people, PEOPLE, async (by) => {
     try {
       const rows = await readPackageCached(by.bucket);
-      const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations);
+      const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin);
       return labUploads(rows, helpers, session.code).map((u) => summaryOf(u.deployment, u.photos, u.tags, by));
     } catch {
       failed.push(by);
@@ -93,7 +94,7 @@ export async function loadLabCard(session: Session, owner: string, deploymentID:
   if (!lab) return null;
   const rows = await readPackageCached(lab.bucket);
   const [helpers, saved] = await Promise.all([
-    helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID),
+    helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID, session.admin),
     ownLabTags(lab, deploymentID, session.code),
   ]);
   const unsaved = new Set(Object.keys(readDraft(draftKey(session.code, deploymentID, owner))));

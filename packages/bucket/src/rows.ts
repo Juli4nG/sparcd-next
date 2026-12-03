@@ -9,6 +9,13 @@ const later = (a: string, b: string) => (instant(b) > instant(a) ? b : a);
 /** Copied in from a share link: someone else's photos, so not one of the person's own uploads. */
 export const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.deploymentGroups ?? '');
 
+/** The day an upload shows: the one its volunteer gave, which ends its ID. A copy from a share has its last photo's day. */
+export const uploadDay = (d: Deployment): string => (isShared(d) ? d.deploymentEnd.slice(0, 10) : d.deploymentID.slice(-10));
+
+/** By the day shown, then by the last photo. */
+export const newestFirst = (a: Deployment, b: Deployment): number =>
+  uploadDay(b).localeCompare(uploadDay(a)) || instant(b.deploymentEnd) - instant(a.deploymentEnd);
+
 /**
  * `widen` (the Uploader): a known deployment keeps its values and widens its
  * start and end. `insert` (rows copied from a share): only absent rows are added.
