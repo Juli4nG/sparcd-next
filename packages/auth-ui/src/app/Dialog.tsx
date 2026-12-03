@@ -1,14 +1,14 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 let openDialogs = 0;
 
 /** True while any Dialog is open, wherever it was opened: a screen's shortcuts wait for it. */
 export const dialogOpen = () => openDialogs > 0;
 
-/** A modal card: keeps Tab inside, closes on Escape or a click outside, and gives focus back. */
+/** A modal card: keeps Tab inside, closes on Escape or a click outside, and gives focus back. Starts on `data-autofocus`, else the first control. */
 export function Dialog({ label, onClose, children, wide }: { label: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -16,7 +16,7 @@ export function Dialog({ label, onClose, children, wide }: { label: string; onCl
   useEffect(() => {
     openDialogs++;
     const previous = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    (ref.current?.querySelector<HTMLElement>('[data-autofocus]') ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();

@@ -52,6 +52,15 @@ check('whoami', whoami.code === login && whoami.bucket === `sparcd-next-${login}
 const wrong = await call('GET', '/-/whoami', { as: client(`${password}x`) });
 check('whoami with a wrong password is 403', wrong.status === 403, wrong.status);
 
+const labPeople = await call('GET', '/-/lab');
+check('lab is readable', labPeople.status === 200, `${labPeople.status} ${labPeople.text}`);
+const adminPeople = await call('GET', '/-/admin/people');
+check('admin endpoints answer admins only', adminPeople.status === (whoami.admin ? 200 : 403), adminPeople.status);
+for (const app of ['upload', 'tag', 'explore', 'admin']) {
+  const page = await fetch(`${endpoint}/${app}/`);
+  check(`/${app}/ is served`, page.status === 200, page.status);
+}
+
 const own = `/${whoami.bucket}`;
 const settings = `/${whoami.settingsBucket}`;
 const note = `smoke ${new Date().toISOString()}`;

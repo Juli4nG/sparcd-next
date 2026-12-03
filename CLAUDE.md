@@ -14,13 +14,15 @@ dashboard.
 
 - `apps/uploader` (`/upload/`), `apps/tagger` (`/tag/`): Vite + React + TypeScript.
   On screen they say upload and uploaded, never card or send.
+- `apps/explorer` (`/explore/`), `apps/admin` (`/admin/`): the same stack. The
+  Explorer shows tagged uploads on a map; Admin is the lab's people and settings.
 - `apps/gate`: a plain Node (24) SigV4 access proxy with a CLI, a local recipe
   (`local/`) and a server recipe (`deploy/`).
 - `apps/sparcd-home`: static start page at `/` with a button per app; plain
   HTML, no build.
 - `apps/sparcd-explorer`: marimo notebook, Python via uv.
 - `packages/bucket` (`@sparcd/bucket`): sign-in, S3 client, package
-  read/write, settings. The Uploader and Tagger are built on it.
+  read/write, settings. The apps are built on it.
 - `packages/camtrap` (`@sparcd/camtrap`): the Camtrap DP data contract.
 - `packages/auth-ui` (`@sparcd/auth-ui`): the shared sign-in, header shell,
   dialog and look (`src/app/`), plus the Tailwind preset.
@@ -47,7 +49,7 @@ dashboard.
   `http://localhost:8080`; `node apps/gate/local/down.mjs` stops them.
 - Deploy: `apps/gate/deploy/` (Ubuntu VM, Caddy, systemd). Use
   `server.example.org` for example hosts in docs.
-- Merging to `main` deploys the Uploader, Tagger and home page: CI publishes
+- Merging to `main` deploys the Uploader, Tagger, Explorer, Admin and home page: CI publishes
   the newest `main` commit that passed the Next tests (`apps/gate/README.md`,
   Deploys). The gate is deployed by hand.
 
@@ -55,7 +57,7 @@ dashboard.
 
 - **pnpm 10** + **Turborepo 2** at the root; Node 24.
 - **uv** for the Explorer's Python environment (`apps/sparcd-explorer`).
-- Tests: vitest in the packages and the two apps, Playwright in `e2e/`,
+- Tests: vitest in the packages and the apps, Playwright in `e2e/`,
   `node --test` in the gate. CI is `.github/workflows/next-test.yml`.
 
 ## Storage access scope

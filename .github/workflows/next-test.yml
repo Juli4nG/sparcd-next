@@ -21,7 +21,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Typecheck
-        run: pnpm --filter "@sparcd/camtrap" --filter "@sparcd/bucket" --filter "@sparcd/auth-ui" --filter uploader --filter tagger check
+        run: pnpm --filter "@sparcd/camtrap" --filter "@sparcd/bucket" --filter "@sparcd/auth-ui" --filter uploader --filter tagger --filter explorer --filter admin check
 
       - name: Libraries
         run: pnpm --filter "@sparcd/camtrap" --filter "@sparcd/bucket" --filter "@sparcd/auth-ui" test
@@ -32,11 +32,17 @@ jobs:
       - name: Tagger
         run: pnpm --filter tagger test
 
+      - name: Explorer
+        run: pnpm --filter explorer test
+
+      - name: Admin
+        run: pnpm --filter admin test
+
       - name: Gate unit tests
         run: pnpm --filter gate test
 
       - name: Build
-        run: pnpm --filter uploader --filter tagger build
+        run: pnpm --filter uploader --filter tagger --filter explorer --filter admin build
 
   e2e:
     runs-on: ubuntu-latest
@@ -72,7 +78,7 @@ jobs:
         run: pnpm --filter e2e exec playwright install-deps chromium
 
       - name: Build
-        run: pnpm --filter uploader --filter tagger build
+        run: pnpm --filter uploader --filter tagger --filter explorer --filter admin build
 
       - name: Start the local stack
         run: node apps/gate/local/up.mjs

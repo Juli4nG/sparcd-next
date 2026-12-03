@@ -49,8 +49,8 @@ export type { KeyOverrides, KeyProfile, ResolvedKeys } from './speciesBindings';
 export { OfflineApps } from './OfflineApps';
 export { fetchWhoAmI, WhoAmIError, type WhoAmIResult } from './whoami';
 
-// The Uploader and Tagger's shared shell and look.
-export { Shell, Message, START_URL, UPLOAD_URL, TAG_URL } from './app/Shell';
+// The apps' shared shell and look.
+export { Shell, Message, START_URL, UPLOAD_URL, TAG_URL, EXPLORE_URL, ADMIN_URL } from './app/Shell';
 export { GateSignIn } from './app/GateSignIn';
 export { Dialog, DialogHeader, dialogOpen } from './app/Dialog';
 export { SettingChoice } from './app/Settings';

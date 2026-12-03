@@ -14,6 +14,10 @@ at every moment, so any tool that reads Camtrap DP can read it.
 - **`apps/tagger`** (served at `/tag/`) lists the uploads with photos left to
   tag and tags them one photo at a time, with species, counts and autosave.
   Tags save back to the same package.
+- **`apps/explorer`** (served at `/explore/`) shows the uploads on a map and
+  counts the species tagged.
+- **`apps/admin`** (served at `/admin/`) is for the lab's admins: how each
+  person is getting on, people, species, sites and the lab's settings.
 - **`apps/gate`** is a small access proxy for storage that has one key for a
   whole project. Each person signs in with their own login and password and
   reaches only their own bucket plus the readable part of the lab's settings
@@ -28,7 +32,7 @@ at every moment, so any tool that reads Camtrap DP can read it.
 | --- | --- |
 | `packages/bucket` (`@sparcd/bucket`) | the storage library: sign-in, S3 client, reading and writing the package, settings, ids and times |
 | `packages/camtrap` (`@sparcd/camtrap`) | the Camtrap DP data contract: CSV readers and writers, merge, time shift |
-| `packages/auth-ui` (`@sparcd/auth-ui`) | the Uploader and Tagger's shared sign-in, header, dialog and look |
+| `packages/auth-ui` (`@sparcd/auth-ui`) | the apps' shared sign-in, header, dialog and look |
 
 ## Storage
 
@@ -37,7 +41,7 @@ at every moment, so any tool that reads Camtrap DP can read it.
   `observations.csv`, and `Media/<sha256>/` with the original photo, a thumbnail
   and a viewing copy.
 - Lab settings (title, time zone, site list, species list) live in
-  `sparcd-next-settings`, written by the lab admin with the gate CLI.
+  `sparcd-next-settings`, written by the lab admin in the Admin app or with the gate CLI.
 - The login name is the person code and the password is the SigV4 secret. The
   gate checks each request's signature against that password and the access
   rules, then signs it again with the project key. Photos are write-once and
@@ -60,7 +64,8 @@ node apps/gate/local/up.mjs     # MinIO, the gate and Caddy; seeds settings, ana
 node apps/gate/local/down.mjs   # stops them; data stays
 ```
 
-Everything is then at `http://localhost:8080`: `/` home, `/upload/`, `/tag/`.
+Everything is then at `http://localhost:8080`: `/` home, `/upload/`, `/tag/`,
+`/explore/`, `/admin/`.
 Logins and passwords for `ana` and `ben` are in
 `~/.secrets/sparcd-next-local.env`. Details, including running a Vite dev
 server against the gate, are in [`apps/gate/README.md`](./apps/gate/README.md).
