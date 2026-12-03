@@ -203,7 +203,7 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
 
       {selected && (
         <div role="group" aria-label="Selection" className="shrink-0 flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5 border-t border-rule bg-panel">
-          <span role="status" className="min-w-0 flex-1 basis-40 flex items-center gap-3 text-body text-ink">
+          <span role="status" className="min-w-0 flex-1 basis-40 max-sm:basis-full flex items-center gap-3 text-body text-ink">
             {selected.size ? (
               <span className="font-[600] tabular-nums">{selected.size.toLocaleString()} selected</span>
             ) : (
