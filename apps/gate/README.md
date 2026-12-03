@@ -3,8 +3,9 @@
 A small SigV4 access proxy for object storage that has one key for a whole
 project. Each person signs in with their own login and password, and reaches
 only their own bucket `sparcd-next-<code>` plus the readable part of
-`sparcd-next-settings`. The one write elsewhere is a helper's tags file for a
-live share, into the share owner's bucket. The gate checks each request's
+`sparcd-next-settings`. Into another person's bucket it lets through a helper's
+tags file for a live share and, with lab tagging on, the reads and the tags
+file that takes; an admin may read every person's bucket. The gate checks each request's
 signature against the person's password, checks it against the rules, and
 signs it again with the project key, which never leaves the process.
 
@@ -17,8 +18,13 @@ layout is [`docs/next/FORMAT.md`](../../docs/next/FORMAT.md).
 | `sigv4.mjs` | signature verification, header and presigned |
 | `namespace.mjs` | bucket guard, path parsing, response bucket checks |
 | `rules.mjs` | request → S3 operation, and the access table |
+| `dropbox.mjs` | tags back from a share, and the limits on any tags file |
+| `labtagging.mjs` | lab tagging and an admin's reads of other people's buckets |
+| `admin.mjs` | the `/-/` endpoints, the admin ones included |
+| `settings.mjs` | checking and storing the lab's settings files |
+| `csv.mjs` | CSV rows in and out |
 | `listing.mjs` | settings-bucket listings with `access/` stepped over |
-| `people.mjs` | people records, wrapped passwords, the password generator |
+| `people.mjs` | people records and the registry that changes them, passwords |
 | `upstream.mjs` | the one upstream client |
 | `cli.mjs` | lab admin commands |
 
@@ -53,11 +59,14 @@ node --env-file=<env file> cli.mjs init                  # creates the settings 
 node --env-file=<env file> cli.mjs add ana --name "Ana"  # bucket + person; prints the password once
 node --env-file=<env file> cli.mjs password ana          # new password, printed once
 node --env-file=<env file> cli.mjs pause ana             # or resume
+node --env-file=<env file> cli.mjs admin ana on          # or off
 node --env-file=<env file> cli.mjs list
 node --env-file=<env file> cli.mjs settings put lab.json sites.csv species.json
 ```
 
-The password is the only thing on stdout. The CLI never deletes anything.
+Besides `list`, the password is the only thing on stdout. The CLI never deletes
+anything. `add` refuses a bucket that already exists; `--adopt-bucket` takes
+over one a failed `add` left behind.
 `settings-example/` holds a made-up lab, sites and species list to start from.
 
 ## Local recipe (Windows, Apple-silicon Mac or Linux x64)
@@ -125,8 +134,11 @@ Leave `changeOrigin` off: rewriting Host breaks every signature.
   bodies yourself.
 - One PUT per object, with a signed `If-None-Match: *` under `Media/`.
 - `list-type=2` for bucket listings and an empty query for HeadBucket.
-- Presigned URLs: GET or HEAD, at most 7,200 s, or 604,800 s for
-  `Media/<sha256>/thumb.jpg`, `Media/<sha256>/view.jpg` and `shared/…`.
+- Presigned URLs: GET or HEAD, at most 7,200 s, or 604,800 s in the person's
+  own bucket for `Media/<sha256>/thumb.jpg`, `Media/<sha256>/view.jpg` and
+  `shared/…`.
+- A signed `If-Match` or `If-None-Match: *` on a lab tags file and on a
+  settings PUT.
 
 ## Server recipe (Ubuntu 24.04)
 

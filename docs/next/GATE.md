@@ -85,15 +85,29 @@ Admin only; anyone else gets 403:
 | endpoint | does |
 | --- | --- |
 | `GET /-/admin/people` | `[{ code, name, status, admin, createdAt }]`, by code |
-| `POST /-/admin/people` `{ code, name }` | creates the bucket and the person as the CLI's `add` does, and returns `{ password }`, shown once. 409 if the code exists |
+| `POST /-/admin/people` `{ code, name }` | creates the bucket and the person as the CLI's `add` does, and returns `{ password }`, shown once. 409 if the code or its bucket exists |
 | `POST /-/admin/people/<code>` `{ name?, status? }` | changes those fields and returns the person. `status` is `active` or `paused`; an admin can't pause themselves (400) |
 | `POST /-/admin/people/<code>/password` | sets a new password and returns `{ password }`, shown once |
-| `GET /-/admin/settings/<file>` | `lab.json`, `species.json` or `sites.csv` as stored, with its `ETag`. `sites.csv` is the exact list, `access/sites.csv` |
-| `PUT /-/admin/settings/<file>` | checks and stores that file as the CLI's `settings put` does. `If-Match` is required: the tag from the GET, or `*` when there was none. 412 when someone else saved since; 400 with the reason when the file is refused |
+| `GET /-/admin/settings/<file>` | `lab.json`, `species.json` or `sites.csv` as stored, with its `ETag`; 404 when there is none. `sites.csv` is the exact list, `access/sites.csv` |
+| `PUT /-/admin/settings/<file>` | checks and stores that file as the CLI's `settings put` does, and returns `{}` with the new `ETag`. 412 when someone else saved since; 400 with the reason when the file is refused |
 
 - The CLI and these endpoints run the same code (`people.mjs`, `settings.mjs`).
-- The admin flag is set only with the CLI.
+- The admin flag is set only with the CLI. Another admin's name, status and
+  password are the CLI's to change too: these endpoints answer 403. An admin
+  may change their own name and password here.
+- **An admin can set any volunteer's password, and so sign in as them.** An
+  admin is trusted with volunteers' accounts and everything in them.
 - Changes to people take effect at once: the gate re-reads people after each.
+- A people body is at most 64 KiB and a settings file at most 1 MiB (413). A
+  people body with an unknown field is a 400.
+- **Settings PUT guard:** exactly one, signed: `If-None-Match: *` to create the
+  file, or `If-Match` with the tag from the GET to replace it. Neither, both,
+  `If-Match: *` or a list of tags is a 400.
+  - For `sites.csv` the guard and the tag are those of `access/sites.csv`. A
+    lab whose list predates that file gets `sites.csv` from the GET with no
+    `ETag`, and creates.
+  - The gate stores settings one at a time, and re-reads the exact sites each
+    time.
 
 Everything else under `/-/` returns 404.
 
@@ -107,12 +121,12 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/` |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
 | another active person's `sparcd-next-<code>`, with `labTagging` on | the reads and the one write under **Lab tagging** (below) |
-| any person's `sparcd-next-<code>`, for an admin | GetObject, HeadObject, ListObjectsV2, HeadBucket |
+| any known person's `sparcd-next-<code>`, for an admin | GetObject, HeadObject, ListObjectsV2, HeadBucket |
 | anything else | nothing |
 
 - Clients upload each object with one PUT. Bucket listings require
   `list-type=2` and HeadBucket requires an empty query.
-- **Tags back from a share** are the one write into another person's bucket
+- **Tags back from a share** are a write into another person's bucket
   (FORMAT.md, Sharing). An active person may PUT into another person's
   `sparcd-next-<code>`, never the settings bucket, when all of these hold:
   - The key is exactly `shared/<share id>/tags/<their own code>.csv`, with a
@@ -133,26 +147,42 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     over 1 MiB, or one that isn't `{ "shares": [{ "id", "expiresAt" }] }`
     with string ids and ISO times, refuses every drop into that bucket.
 
-  Each save overwrites that key. GET, HEAD and listing of another person's
-  bucket stay refused, the drop box included; its owner reads it through the
-  own-bucket rules.
+  Each save overwrites that key. GET, HEAD and listing of the drop box stay
+  refused; its owner reads it through the own-bucket rules.
 - **Lab tagging.** While lab.json's `labTagging` is `true`, an active person
   may, in another active person's bucket and never in the settings bucket:
-  - GetObject and HeadObject of exactly `deployments.csv`, `media.csv` and
-    `observations.csv`, of `tags/<deploymentID>/<code>.csv`, and of
-    `Media/<64 hex>/<name>`, header-signed or presigned for at most 7,200 s. A
-    photo whose row in the owner's `media.csv` isn't `filePublic=true` is
-    refused, and so is one with no row.
+  - GetObject and HeadObject of exactly `media.csv` and `observations.csv`, of
+    `tags/<deploymentID>/<code>.csv` (with its ETag), and of an authorized
+    photo, header-signed or presigned for at most 7,200 s.
+    - A `media.csv` row authorizes its photo when it is `filePublic=true` and
+      its `filePath` is `Media/<its own mediaID>/<name>`. Then exactly that
+      `filePath` and the `thumb.jpg` and `view.jpg` beside it may be read. A
+      photo with no such row, or with any other row as well, is refused. A row
+      copied from a share has an `https:` `filePath` and never authorizes one.
+  - GetObject of `deployments.csv`, header-signed only. The gate answers a
+    rebuilt file, 200 with no ETag: the FORMAT.md columns and no others,
+    without rows whose `deploymentGroups` has a `share:` entry. When `lab.json`
+    has `sitePositionDecimals`, every row's position is rounded to it,
+    volunteers' own sites too, with `coordinateUncertainty` at least the
+    matching meters (FORMAT.md); one that isn't a position is left empty. A
+    file over 8 MiB or that doesn't parse is refused.
   - ListObjectsV2 with a prefix that is `tags/` or starts with it.
   - PutObject of exactly `tags/<deploymentID>/<their own code>.csv`, under the
-    same limits as a share's tags file (size, content type, headers, query).
+    same limits as a share's tags file (size, content type, headers, query),
+    when the owner's `media.csv` has an authorized photo in that deployment.
+    Besides its content type it must carry exactly one of `If-Match: <etag>`
+    and `If-None-Match: *`, signed. It goes upstream, so a lost update is a
+    412.
 
   `<deploymentID>` in those keys matches
-  `^[a-z0-9]+(-[a-z0-9]+)*_\d{4}-\d{2}-\d{2}$`. The gate keeps `labTagging` and
-  each owner's public mediaIDs for 30 s, so turning it off, or tagging a photo
-  Human, takes effect within 30 s. A lab.json that can't be read or parsed
-  counts as off; a `media.csv` over 64 MiB or that doesn't parse refuses every
-  photo of that bucket.
+  `^[a-z0-9]+(-[a-z0-9]+)*_\d{4}-\d{2}-\d{2}$`. The gate keeps `lab.json`'s
+  settings and each owner's authorized photos for 30 s, so turning lab tagging
+  off, or tagging a photo Human, takes effect within 30 s, and at once when the
+  gate itself carried the save. A photo or deployment missing from a copy more
+  than 2 s old is looked for once more, with at most one such read at a time
+  per bucket. A `lab.json` that can't be read, or that `settings put` would
+  refuse, counts as off; a `media.csv` over 64 MiB or that doesn't parse
+  refuses every photo of that bucket.
 - **An admin** reads every person's bucket as stored, photos with people
   included, and writes only what any person writes: their own bucket and tags
   files.
@@ -186,7 +216,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 - **Presigned query-string URLs:**
   - GET and HEAD only, verified with the person's key.
   - `X-Amz-Expires` is at most 7,200 s.
-  - Exception: up to 604,800 s (7 days) for keys matching
+  - Exception: up to 604,800 s (7 days) in the person's own bucket, for keys matching
     `^Media/[0-9a-f]{64}/(thumb|view)\.jpg$` or starting `shared/`. Originals
     never get a long-lived link.
   - Apps presign `<img>` sources with `X-Amz-Date` floored to the hour and a
@@ -245,7 +275,7 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 | command | does |
 | --- | --- |
 | `init` | creates `sparcd-next-settings` if missing |
-| `add <code> --name "Ana"` | creates `sparcd-next-<code>` and the person, and prints the password once |
+| `add <code> --name "Ana"` | creates `sparcd-next-<code>` and the person, and prints the password once. Refused when that bucket exists, as it may hold someone's photos; `--adopt-bucket` takes over one a failed `add` left behind |
 | `password <code>` | sets a new password and prints it once |
 | `pause <code>` / `resume <code>` | stops or restores access. The bucket is untouched |
 | `admin <code> on\|off` | makes the person an admin, or not |
@@ -255,8 +285,11 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 
 - `settings put` checks every file before writing any. JSON must parse,
   `lab.json`'s `sitePositionDecimals` is a whole number from 0 to 5 and its
-  `volunteerSites` and `labTagging` are `true` or `false`, and every site
-  position is a number in range.
+  `volunteerSites` and `labTagging` are `true` or `false`. Every site has its
+  own `locationID` of the FORMAT.md form and a position that is a number in
+  range. `species.json` is a list whose entries each have their own `name` and
+  `scientificName`, a `keyBinding` that is one character or null, and an
+  `observationType` that is absent or one of FORMAT.md's four.
 - It stores `sites.csv` exactly as given at `access/sites.csv`, then
   publishes `sites.csv`: the same bytes, or rounded when `lab.json` (the one
   in the same command, else the stored one) has `sitePositionDecimals`.

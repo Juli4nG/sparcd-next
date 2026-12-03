@@ -21,8 +21,9 @@ export function csvParser(onRow) {
     if (row.length > MAX_CELLS) throw new Error('a row with too many columns');
   };
   const endRow = () => {
+    if (field === '' && row.length === 0) return;
     endField();
-    if (row.length > 1 || row[0] !== '') onRow(row);
+    onRow(row);
     row = [];
   };
   return {
