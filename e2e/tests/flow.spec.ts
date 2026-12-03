@@ -558,6 +558,20 @@ test('at phone width the header keeps the name and all of Logout', async () => {
   await page.setViewportSize({ width: 1280, height: 900 });
 });
 
+test("a list longer than the window scrolls by itself, and the page stays put", async () => {
+  await page.setViewportSize({ width: 1280, height: 200 });
+  for (const [app, row] of [
+    ['/upload/', 'upload-row'],
+    ['/tag/', 'card-row'],
+  ]) {
+    await page.goto(app);
+    await expect(page.getByTestId(row).first()).toContainText('photos');
+    expect(await page.locator('main').evaluate((e) => e.scrollHeight > e.clientHeight), `${app} has a list to scroll`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), app).toBe(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+});
+
 test('old /simple/ and /classic/ paths go to the new apps', async () => {
   await page.goto('/simple/upload/');
   await expect(page).toHaveURL('/upload/');

@@ -32,7 +32,7 @@ export function Home({ session }: { session: Session }) {
       : [plural(uploads.length, 'upload'), total && `${filesLine(total)}, ${total.tagged.toLocaleString()} tagged`].filter(Boolean).join(' · ');
 
   return (
-    <main className="h-full overflow-y-auto">
+    <main className="relative h-full overflow-y-auto">
       <div className="max-w-[1040px] mx-auto px-4 py-6 sm:px-6 sm:py-8 flex flex-col gap-5">
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">

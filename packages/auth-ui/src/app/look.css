@@ -47,10 +47,12 @@ body,
 }
 
 /* Defensive guard: keep wide fixed grids from rubber-banding the whole page
-   sideways on phones. */
+   sideways on phones, and a list that reaches its end from bouncing the page
+   and its header. */
 html,
 body {
   overflow-x: hidden;
+  overscroll-behavior-y: none;
 }
 
 #root {

@@ -52,10 +52,12 @@ html:has(.app) {
 }
 
 /* Clip, not hidden: a hidden overflow makes body a scroll container, and the
-   sticky top bar and sidebar would then stick to body instead of the viewport. */
+   sticky top bar and sidebar would then stick to body instead of the viewport.
+   The page itself scrolls here, so it keeps the browser's bounce. */
 html,
 body {
   overflow-x: clip;
+  overscroll-behavior-y: auto;
   height: auto;
 }
 body {

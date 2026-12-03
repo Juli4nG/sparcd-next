@@ -179,7 +179,7 @@ function useFocusHeading(key: string) {
 function Screen({ question, back, onBack, folder, bar, children }: { question: string; back?: string; onBack?: () => void; folder?: string; bar?: ReactNode; children: ReactNode }) {
   const heading = useFocusHeading(question);
   return (
-    <main className="h-full overflow-y-auto">
+    <main className="relative h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-6 pb-10">
         <div className="h-12 mb-4 flex items-center justify-between gap-4">
           {back !== undefined && (
@@ -711,7 +711,7 @@ function Done({ outcome, card, site, line }: { outcome: Outcome; card: CardFile[
   const words = doneWords(outcome, card.map((c) => c.path), site);
   const heading = useFocusHeading(words.heading);
   return (
-    <main className="h-full overflow-y-auto">
+    <main className="relative h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-[72px] pb-10 flex flex-col items-start gap-6">
         {words.ok && (
           <p aria-hidden className="w-16 h-16 grid place-items-center rounded-full bg-ok text-paper text-hero">

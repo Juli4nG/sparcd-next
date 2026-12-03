@@ -69,12 +69,12 @@ function Tabs({ session, signOut }: { session: Session; signOut: () => void }) {
         </div>
       </nav>
       {seen && (
-        <main hidden={tab !== 'overview'} className="flex-1 min-h-0 overflow-y-auto">
+        <main hidden={tab !== 'overview'} className="relative flex-1 min-h-0 overflow-y-auto">
           <Overview session={session} />
         </main>
       )}
       {tab !== 'overview' && (
-        <main key={tab} className="flex-1 min-h-0 overflow-y-auto">
+        <main key={tab} className="relative flex-1 min-h-0 overflow-y-auto">
           {tab === 'people' && <People session={session} signOut={signOut} />}
           {tab === 'species' && <SpeciesList session={session} />}
           {tab === 'sites' && <Sites session={session} />}
