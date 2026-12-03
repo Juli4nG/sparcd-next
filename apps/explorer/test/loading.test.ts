@@ -1,8 +1,9 @@
-import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { serializeTable, type Bucket, type HelperTags, type LabMember, type PackageRows, type Session } from '@sparcd/bucket';
-import { ExplorerDb, buildModel, countedRows, openLab } from '../src/data';
-import { deployment, media, observation, person, species } from './support/fixtures';
+import { NO_FILTERS, buildModel, countedRows, inViewWithout, locationRows, onlySpecies, openLab, peopleTable, speciesRows, speciesTable, summarize } from '../src/data';
+import { sectionValue } from '../src/lib/filterLabels';
+import { speciesCount } from '../src/lib/tables';
+import { binsOf, deployment, filter, media, observation, person, species } from './support/fixtures';
 
 const hex = (n: number) => String(n).padStart(64, '0');
 const photo = (n: number, upload = 'AA01', filePublic = 'true') => ({
@@ -82,41 +83,29 @@ function lab(members: { code: string; files: Record<string, string>; refused?: b
 }
 
 describe('opening the lab', () => {
-  let db: ExplorerDb;
-  let n = 0;
-  beforeEach(() => {
-    db = new ExplorerDb(`loading-${n++}`);
-  });
   const names = (people: { code: string }[]) => people.map((p) => p.code);
 
   it('reads the person’s own package and everyone’s they may read', async () => {
     const seen: string[] = [];
-    const read = await openLab(lab([{ code: 'ben', files: BEN }]), db, { onProgress: (done, total) => seen.push(`${done}/${total}`) });
+    const read = await openLab(lab([{ code: 'ben', files: BEN }]), (done, total) => seen.push(`${done}/${total}`));
     expect(names(read.people)).toEqual(['ana', 'ben']);
     expect([read.failed, read.settings.lab.title, read.settings.species[0].name]).toEqual([[], 'Example Wildlife Lab', 'Bobcat']);
     expect(seen).toEqual(['1/2', '2/2']);
   });
 
   it('keeps going when one package cannot be read, and names whose', async () => {
-    const read = await openLab(lab([{ code: 'ben', files: {}, refused: true }, { code: 'cleo', files: BEN }]), db);
+    const read = await openLab(lab([{ code: 'ben', files: {}, refused: true }, { code: 'cleo', files: BEN }]));
     expect([names(read.people), read.failed]).toEqual([['ana', 'cleo'], ['ben']]);
   });
 
-  it('shows last time’s rows first, and keeps them for a package that cannot be read now', async () => {
-    await openLab(lab([{ code: 'ben', files: BEN }]), db);
-    let cached: string[] = [];
-    const read = await openLab(lab([{ code: 'ben', files: {}, refused: true }]), db, { onCached: (c) => (cached = names(c.people)) });
-    expect(cached).toEqual(['ana', 'ben']);
-    expect([names(read.people), read.failed]).toEqual([['ana', 'ben'], ['ben']]);
-  });
-
-  it('forgets someone this person may no longer read, and never shows one login another’s rows', async () => {
-    await openLab(lab([{ code: 'ben', files: BEN }]), db);
-    await openLab(lab([]), db);
-    expect([...(await db.cached('ana')).keys()]).toEqual(['sparcd-next-ana']);
-    expect((await db.cached('ben')).size).toBe(0);
+  it('leaves out someone read before whose package is refused now', async () => {
+    expect(names((await openLab(lab([{ code: 'ben', files: BEN }]))).people)).toEqual(['ana', 'ben']);
+    const read = await openLab(lab([{ code: 'ben', files: BEN, refused: true }]));
+    expect([names(read.people), read.failed]).toEqual([['ana'], ['ben']]);
   });
 });
+
+const grouped = { separate: false };
 
 describe('the names of what was tagged', () => {
   const list = [species('Bobcat', 'Lynx rufus'), { ...species('Unknown', ''), observationType: 'unknown' as const }, { ...species('Ghost', ''), observationType: 'blank' as const }];
@@ -132,5 +121,25 @@ describe('the names of what was tagged', () => {
     expect(model.species.map((s) => s.name)).toEqual(['Bobcat', 'Puma concolor', 'Unknown', 'Ghost']);
     expect(model.detections.map((d) => d.count)).toEqual([1, 1, 1, 0]);
     expect(model.photos.every((x) => x.tagged)).toBe(true);
+  });
+
+  it('count as species only when an animal is named, in every figure', () => {
+    const q = person('Ana', 'ana').build();
+    q.rows = { ...p.rows, media: [1, 2, 3, 4, 5].map((i) => photo(i)), observations: [...p.rows.observations, { ...tag(5, 'human', 'Homo sapiens'), count: '3' }] };
+    const model = buildModel([q], list);
+    const result = filter(model);
+    expect(model.species.map((s) => s.observationType)).toEqual(['animal', 'animal', 'unknown', 'blank', 'human']);
+    const o = { coords: 'latlon', precision: { method: 'round', digits: 2 }, separate: false } as const;
+    expect(summarize(model, result, grouped)).toMatchObject({ species: 2, detections: 5, animals: 3, tagged: 5 });
+    expect(locationRows(model, result, grouped)[0]).toMatchObject({ species: 2, detections: 5 });
+    expect(binsOf(model, result)[0].richness).toBe(2);
+    expect(peopleTable(model, result, o).rows[0][5]).toBe(2);
+    const rows = speciesRows(model, result, grouped);
+    expect(speciesCount(model, rows)).toBe('2 species · 3 other tags');
+    expect(rows.reduce((n, r) => n + r.animals, 0)).toBe(3);
+    expect(speciesTable(model, result, o).rows.map((r) => r[8]).sort()).toEqual(['animal', 'animal', 'blank', 'human', 'unknown']);
+    expect(sectionValue(model, NO_FILTERS, 'species', false, inViewWithout(model, NO_FILTERS))).toBe('All 2 species');
+    // Each can still be picked.
+    expect(filter(model, { species: onlySpecies(model, ['human:']) }).photos).toHaveLength(1);
   });
 });

@@ -67,8 +67,8 @@ export type Photo = {
   comments: string;
 };
 
-/** One species tag on one photo. `row` is its line in its person's observations. */
-export type Detection = { person: number; photo: number; species: number; count: number; row: number };
+/** One tag on one photo. `animals` is its count, people left out. `row` is its line in its person's observations. */
+export type Detection = { person: number; photo: number; species: number; count: number; animals: number; row: number };
 
 export type Model = {
   people: PersonInfo[];
@@ -126,6 +126,10 @@ export function buildModel(people: LoadedPerson[], species: Species[]): Model {
       i = sites.push({ ...site, displayId: site.locationId, deployments: 0, lastDay: null }) - 1;
       siteIndex.set(site.key, i);
     }
+    // Deployments at one position can round it differently: the coarsest holds.
+    const at = sites[i].position;
+    const digits = site.position?.digits;
+    if (at && digits !== undefined && digits < (at.digits ?? Infinity)) at.digits = digits;
     return i;
   };
   const deploymentSite = (pi: number, d: Deployment): number => {
@@ -200,7 +204,9 @@ export function buildModel(people: LoadedPerson[], species: Species[]): Model {
         si = m.species.push(named) - 1;
         speciesIndex.set(named.key, si);
       }
-      const di = m.detections.push({ person: pi, photo, species: si, count: Number(o.count), row }) - 1;
+      const count = Number(o.count);
+      const animals = named.observationType === 'human' ? 0 : count;
+      const di = m.detections.push({ person: pi, photo, species: si, count, animals, row }) - 1;
       if (p.detections === NO_DETECTIONS) p.detections = [];
       p.detections.push(di);
     });

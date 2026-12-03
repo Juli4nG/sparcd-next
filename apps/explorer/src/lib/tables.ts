@@ -6,6 +6,7 @@
 import {
   checkMoved,
   checkNearDuplicateIds,
+  countSpecies,
   formatDegrees,
   localTimeKey,
   locationGroupKey,
@@ -192,6 +193,13 @@ export function timeKey(time: string): number | null {
 /** Locations in the table's order: by its sort, with those that have no photos under the filters last. */
 export const sortLocations = (rows: LocationRow[], cols: Col<LocationRow>[], sorting: Sorting): LocationRow[] =>
   matchingFirst(sortRows(rows, cols, sorting));
+
+/** "6 species · 2 other tags": a person, an unknown animal or nothing at all is a tag, not a species. */
+export function speciesCount(model: Model, rows: SpeciesRow[]): string {
+  const n = countSpecies(model, rows.map((r) => r.species));
+  const others = rows.length - n;
+  return `${fmtN(n)} species${others ? ` · ${plural(others, 'other tag')}` : ''}`;
+}
 
 /** "3 locations", or "3 locations, 1 with matching photos" when some have none. */
 export function locationCount(rows: LocationRow[]): string {

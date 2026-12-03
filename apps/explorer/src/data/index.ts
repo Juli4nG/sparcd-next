@@ -1,8 +1,7 @@
 // The explorer's data layer: plain functions over plain objects, no React.
 
-export { ExplorerDb } from './cache';
 export { countedRows, openLab, type LabRead, type LabSettings, type LoadedPerson } from './people';
-export { speciesNamer, type SpeciesName } from './species';
+export { isSpecies, speciesNamer, type SpeciesName } from './species';
 export {
   NO_LOCATION_KEY,
   NO_LOCATION_NAME,
@@ -51,6 +50,7 @@ export {
   type SpeciesFilter,
 } from './filters';
 export {
+  countSpecies,
   detectionRows,
   hexBins,
   locationRows,
@@ -78,11 +78,9 @@ export {
 export {
   DEFAULT_PRECISION,
   formatDegrees,
-  fromUtm,
   digitsWithin,
   precisionWords,
   reduceDegrees,
-  reduceMetres,
   shownPosition,
   sitePosition,
   toUtm,

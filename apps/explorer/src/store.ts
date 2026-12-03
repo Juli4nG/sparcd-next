@@ -79,8 +79,8 @@ type State = {
   /** Someone signed in, or out: nothing of the last person's stays. */
   setSession: (session: Session | null) => void;
   beginRead: () => number;
-  /** Show what a read brought. `cached` rows show while the read goes on. */
-  applyRead: (read: LabRead, cached?: boolean) => void;
+  /** Show what a read brought. */
+  applyRead: (read: LabRead) => void;
   setFilters: (change: (f: FilterState) => FilterState) => void;
   /** A filter button's ×, and the other clears of one dimension. With `undo`, says so in a toast whose Undo puts the filter back. */
   clearFilter: (dim: FilterDimension, undo?: string) => void;
@@ -196,7 +196,7 @@ export const useStore = create<State>((set, get) => ({
 
   // Filters carry over, so a new species or location doesn't slip into a
   // filter that showed only a few.
-  applyRead: ({ settings, people, failed }, cached = false) => {
+  applyRead: ({ settings, people, failed }) => {
     const { model: before, filters, separate } = get();
     const loaded = people.filter((p) => p.rows.deployments.length);
     const model = buildModel(loaded, settings.species);
@@ -205,8 +205,8 @@ export const useStore = create<State>((set, get) => ({
       loaded,
       model,
       failed,
-      checking: cached,
-      checkedAt: people.length ? Math.min(...people.map((p) => p.checkedAt)) : Date.now(),
+      checking: false,
+      checkedAt: Date.now(),
       filters: before ? carryFilters(before, model, filters, { separate }).state : filters,
       highlight: null,
     });

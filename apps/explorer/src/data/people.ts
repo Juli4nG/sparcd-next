@@ -19,10 +19,9 @@ import {
   type Session,
   type Species,
 } from '@sparcd/bucket';
-import type { ExplorerDb } from './cache';
 
 /** One person's package as the Explorer counts it, helpers' tags included. */
-export type LoadedPerson = { code: string; name: string; bucket: string; rows: PackageRows; checkedAt: number };
+export type LoadedPerson = { code: string; name: string; bucket: string; rows: PackageRows };
 
 export type LabSettings = { lab: Lab; species: Species[] };
 
@@ -50,29 +49,22 @@ export function countedRows(rows: PackageRows, helpers: HelperTags[], seesAll: b
 async function readPerson({ code, name, bucket }: LabMember, species: Species[], seesAll: boolean): Promise<LoadedPerson> {
   const rows = await readPackageCached(bucket);
   const helpers = await helperObservations(bucket, rows.media, species, rows.observations);
-  return { code, name, bucket: bucket.name, rows: countedRows(rows, helpers, seesAll), checkedAt: Date.now() };
+  return { code, name, bucket: bucket.name, rows: countedRows(rows, helpers, seesAll) };
 }
 
 /**
- * Everyone's packages, this person's first. `onCached` gets what was read last
- * time, before anything is read. A person whose package can't be read now
- * keeps last time's rows, and is named in `failed`.
+ * Everyone's packages, this person's first. A person whose package can't be
+ * read is left out and named in `failed`. Nothing is kept on the device:
+ * other people's rows last only as long as the sign-in.
  */
-export async function openLab(
-  session: Session,
-  db: ExplorerDb,
-  { onCached, onProgress }: { onCached?: (read: LabRead) => void; onProgress?: (done: number, total: number) => void } = {},
-): Promise<LabRead> {
-  const [lab, labText, speciesText, cached] = await Promise.all([
+export async function openLab(session: Session, onProgress?: (done: number, total: number) => void): Promise<LabRead> {
+  const [lab, labText, speciesText] = await Promise.all([
     readLab(session),
     session.settings.getText('lab.json'),
     session.settings.getText('species.json'),
-    db.cached(session.code),
   ]);
   const settings = { lab: parseLab(labText!), species: parseSpecies(speciesText ?? '[]') };
   const members: LabMember[] = [{ name: session.name, code: session.code, bucket: session.bucket }, ...lab.people];
-  const before = members.flatMap((m) => cached.get(m.bucket.name) ?? []);
-  if (before.length) onCached?.({ settings, people: before, failed: [] });
 
   let done = 0;
   const failed: string[] = [];
@@ -81,12 +73,10 @@ export async function openLab(
       return await readPerson(member, settings.species, session.admin || member.code === session.code);
     } catch {
       failed.push(member.name);
-      return cached.get(member.bucket.name) ?? null;
+      return null;
     } finally {
       onProgress?.(++done, members.length);
     }
   });
-  const people = read.filter((p) => p !== null);
-  await db.keep(session.code, people);
-  return { settings, people, failed };
+  return { settings, people: read.filter((p) => p !== null), failed };
 }

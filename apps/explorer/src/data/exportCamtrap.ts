@@ -1,5 +1,7 @@
 // The photos in view as one Camtrap DP 1.0 package, in the same form as a
-// person's own (FORMAT.md). Positions are the ones the page shows, and the
+// person's own (FORMAT.md) but without the photos: each `filePath` is the URL
+// of a file hosted elsewhere, which only a login opens, so it isn't public.
+// Positions are the ones the page shows, and the
 // description says so. Text that a spreadsheet would run as a formula is
 // guarded here, as in every other download.
 
@@ -11,7 +13,7 @@ import {
   type Media,
   type Observation,
 } from '@sparcd/bucket';
-import { precisionWords, shownPosition, type Display } from './coords';
+import { UNCERTAINTY, precisionWords, shownPosition, type Display } from './coords';
 import { formulaSafe } from './export';
 import type { FilterResult } from './filters';
 import type { Model } from './model';
@@ -24,6 +26,8 @@ export type CamtrapFacts = {
   lab: Lab;
   created: Date;
   contributor: string;
+  /** Where the photos are stored, as a URL without its final slash. */
+  storage: string;
   /** The filters in plain words. */
   filters: string;
 };
@@ -31,12 +35,6 @@ export type CamtrapFacts = {
 /** Every field formula-safe. */
 const safe = <T extends object>(row: T): T =>
   Object.fromEntries(Object.entries(row).map(([k, v]) => [k, formulaSafe(v)])) as T;
-
-/**
- * Half a rounding step each way at the equator, rounded up to one digit, as
- * FORMAT.md gives it for rounded positions. UTM steps are as many metres.
- */
-const uncertaintyOf = (digits: number) => (digits === 5 ? '1' : String(8 * 10 ** (4 - digits)));
 
 function coordinateNote(d: Display): string {
   return `${precisionWords(d.coords, d.precision)}${d.precision.digits === null ? '' : ', or coarser where the lab rounds them'}.`;
@@ -62,7 +60,7 @@ export function camtrapPackage(model: Model, people: LoadedPerson[], result: Fil
   const deployments: Deployment[] = [];
   const media: Media[] = [];
   const observations: Observation[] = [];
-  people.forEach(({ code, rows }, pi) => {
+  people.forEach(({ code, bucket, rows }, pi) => {
     const id = (own: string) => (people.length > 1 ? `${code}-${own}` : own);
     for (const d of rows.deployments) {
       const upload = uploadOf.get(`${pi}|${d.deploymentID}`)!;
@@ -81,11 +79,12 @@ export function camtrapPackage(model: Model, people: LoadedPerson[], result: Fil
     }
     for (const m of rows.media) {
       if (!inView.has(photoOf.get(`${pi}|${m.mediaID}`)!)) continue;
-      media.push(safe({ ...m, mediaID: id(m.mediaID), deploymentID: id(m.deploymentID) }));
+      const filePath = `${facts.storage}/${bucket}/${m.filePath.split('/').map(encodeURIComponent).join('/')}`;
+      media.push(safe({ ...m, mediaID: id(m.mediaID), deploymentID: id(m.deploymentID), filePath, filePublic: 'false' }));
     }
     rows.observations.forEach((o, row) => {
       if (!inView.has(photoOf.get(`${pi}|${o.mediaID}`)!) || !shown.has(detectionOf.get(`${pi}|${row}`)!)) return;
-      observations.push(safe({ ...o, observationID: id(o.observationID), mediaID: id(o.mediaID), deploymentID: id(o.deploymentID) }));
+      observations.push(safe({ ...o, observationID: id(o.observationID), mediaID: id(o.mediaID), deploymentID: id(o.deploymentID), eventID: o.eventID && id(o.eventID) }));
     });
   });
 
@@ -94,7 +93,7 @@ export function camtrapPackage(model: Model, people: LoadedPerson[], result: Fil
   const datapackage = {
     ...base,
     title: facts.title,
-    description: `Photos in view in SPARC'd Explorer from ${names}. ${facts.filters}. ${coordinateNote(display)}`,
+    description: `Camtrap DP tables, without the photos: each filePath is where the photo is stored, and opens only with a login. The photos in view in SPARC'd Explorer from ${names}. ${facts.filters}. ${coordinateNote(display)}`,
     contributors: [{ title: facts.contributor, role: 'contributor' }],
   };
   return {
@@ -108,6 +107,6 @@ export function camtrapPackage(model: Model, people: LoadedPerson[], result: Fil
 /** A position's own uncertainty, or the display rounding's when that is larger. */
 function coarser(own = '', digits: number | null): string {
   if (digits === null) return own;
-  const shown = uncertaintyOf(digits);
-  return Number(own) > Number(shown) ? own : shown;
+  const shown = UNCERTAINTY[digits];
+  return Number(own) > shown ? own : String(shown);
 }

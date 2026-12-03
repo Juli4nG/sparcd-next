@@ -28,6 +28,7 @@ import { saveBlob } from '@/lib/download';
 import { filterWords, matchLegend } from '@/lib/filterLabels';
 import { fmtN, formatPosition } from '@/lib/format';
 import { countByMonth, monthLabel, yearOf } from '@/lib/months';
+import { storageUrl } from '@/lib/opening';
 import { ACTIVE_DAYS_HELP, tableOrder } from '@/lib/tables';
 import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
@@ -165,7 +166,8 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
   const result = useMemo(() => resultForTag(model, filtered, tag), [model, filtered, tag]);
   const sorting = useStore((s) => s.sorting);
   const display = useStore((s) => s.display);
-  const me = useStore((s) => s.session!.name);
+  const session = useStore((s) => s.session!);
+  const me = session.name;
   const { lab } = useStore((s) => s.settings!);
   const loaded = useStore((s) => s.loaded);
   const mapMode = useStore((s) => s.mapMode);
@@ -303,6 +305,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
           title: names.length > 1 ? lab.title : `Photos from ${names[0]}`,
           lab,
           created: prepared,
+          storage: await storageUrl(session),
           contributor: me,
           filters: words,
         });
@@ -364,7 +367,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
                     CSV files (.zip)
                   </button>
                   <button type="button" role="menuitem" onClick={() => void download('dp')}>
-                    Camtrap DP package (.zip)
+                    Camtrap DP tables, without the photos (.zip)
                   </button>
                 </div>
               )}
