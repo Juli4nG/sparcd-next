@@ -67,8 +67,8 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
           {oneBurst && <li className="text-small text-inkSoft">This is one whole burst, so its tags are saved as one event.</li>}
         </ul>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-body text-inkSoft">Count on each</span>
-          <Stepper value={count} onChange={setCount} label="Count on each" />
+          <span className="text-body text-inkSoft">Count for new tags</span>
+          <Stepper value={count} onChange={setCount} label="Count for new tags" />
         </div>
         <SpeciesFilter inputRef={filterInput} query={query} onQuery={setQuery} top={searching ? results[0] : undefined} onPick={pick} />
         {searching ? (

@@ -47,6 +47,13 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
   const width = Math.max(0, size.w - 2 * PAD);
   const cols = gridColumns(width);
   const rowH = ((width - (cols - 1) * GAP) / cols) * 0.75 + GAP;
+  // A photo the filter no longer shows, as after Undo, can't stay selected: it would be tagged unseen.
+  useEffect(() => {
+    if (!selected?.size) return;
+    const seen = new Set(shown);
+    const kept = [...selected].filter((i) => seen.has(i));
+    if (kept.length < selected.size) onSelect(new Set(kept));
+  }, [shown, selected, onSelect]);
   const rows = Math.ceil(shown.length / cols);
   // From the real scroll position each render, so a resize that changes the row height keeps the screen filled.
   const topRow = Math.max(0, Math.floor((scrollTop - PAD) / rowH));

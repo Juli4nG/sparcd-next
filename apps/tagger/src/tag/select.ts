@@ -55,12 +55,11 @@ export function batchCounts(lists: (PhotoTag[] | undefined)[]): BatchCounts {
 
 /**
  * One photo's tags after the step. A species joins the tags already there, whose counts stay, and
- * replaces Blank; Blank goes only on untagged photos. A species the photo already had joins the
- * event too, since every row of a burst tagged at once carries its eventID.
+ * replaces Blank; Blank goes only on untagged photos. A species the photo already had stays as it is.
  */
 export function batchTag(list: PhotoTag[], tag: PhotoTag, eventID: string | undefined): PhotoTag[] {
   const event = eventID ? { eventID } : {};
   if (tag.observationType === 'blank') return tagState(list) === 'untagged' ? [{ ...NOTHING, ...event }] : list;
-  if (list.some((t) => t.key === tag.key)) return eventID ? list.map((t) => (t.key === tag.key ? { ...t, ...event } : t)) : list;
+  if (list.some((t) => t.key === tag.key)) return list;
   return addTag(list, { ...tag, ...event });
 }

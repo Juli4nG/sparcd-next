@@ -241,16 +241,17 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ids,
       what: itemCount(ids.length, kindsOf([...selected].filter((i) => isVideo(photos[i])).length, ids.length)),
       counts: batchCounts(ids.map((id) => tags.get(id))),
-      event: burstEvent(selected, photos, burstStarts(photos)),
+      // Someone else's upload lists only the photos left to tag, so its bursts may be cut short.
+      event: card.own ? burstEvent(selected, photos, burstStarts(photos)) : undefined,
     };
-  }, [batching, selected, photos, tags]);
+  }, [batching, selected, photos, tags, card.own]);
   const applyBatch = (tag: PhotoTag) => {
     if (!batch) return;
     const { ids, what, counts } = batch;
     const isBlank = tag.observationType === 'blank';
     const had = isBlank ? counts.all - counts.untagged : ids.filter((id) => tags.get(id)?.some((t) => t.key === tag.key)).length;
-    // Blank left off some of the burst isn't one answer for the whole event.
-    const event = isBlank && had ? undefined : batch.event;
+    // A tag left off some of the burst isn't one answer for the whole event.
+    const event = had ? undefined : batch.event;
     const name = `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)}`;
     const note = isBlank
       ? `${counts.untagged.toLocaleString()} marked blank${had ? `, ${had.toLocaleString()} kept as tagged` : ''}`
@@ -286,6 +287,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       }
       return;
     }
+    // Keys on an Adjust slider move it, and never tag the photo.
+    if (e.target instanceof Element && e.target.closest('input[type=range]')) return;
     // The filter handles its own Enter and Escape; everything else typed there is the query.
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
@@ -298,8 +301,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (digit > 0 && digit <= favorites.length) pickSpecies(favorites[digit - 1]);
     else if (digit === 0) apply(NOTHING);
     else if (letter) pickSpecies(letter);
-    // On a video the arrows seek, and on a slider they move it.
-    else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video, input[type=range]')) return;
+    // On a video the arrows seek.
+    else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
     else if (e.key === 'ArrowRight') go(focus + 1);
     else if (e.key === 'ArrowLeft') go(focus - 1);
     else if (e.key === '/') filterInput.current?.focus();

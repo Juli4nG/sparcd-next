@@ -74,9 +74,9 @@ describe('tagging many', () => {
     expect(batchTag([deer], NOTHING, 'e')).toEqual([deer]);
   });
 
-  it('gives every row of the burst the eventID, and leaves other species alone', () => {
+  it('gives new tags the eventID, and leaves tags already there alone', () => {
     expect(batchTag([], coyote, 'e')).toEqual([{ ...coyote, eventID: 'e' }]);
     expect(batchTag([], NOTHING, 'e')).toEqual([{ ...NOTHING, eventID: 'e' }]);
-    expect(batchTag([coyote, deer], { ...coyote, count: 4 }, 'e')).toEqual([{ ...coyote, eventID: 'e' }, deer]);
+    expect(batchTag([coyote, deer], { ...coyote, count: 4 }, 'e')).toEqual([coyote, deer]);
   });
 });
