@@ -47,6 +47,18 @@ describe('data checks', () => {
     expect(checkMoved(model)).toEqual([{ kind: 'moved', locationId: 'AA01', pairs: 3, sites: [0, 1, 2] }]);
   });
 
+  it('take an exact position and the same one rounded by the lab as one place', () => {
+    const at = (lat: number, lon: number, coordinateUncertainty: string) => ({ ...deployment('AA01', 'Alpha', lat, lon), coordinateUncertainty });
+    const model = (second: ReturnType<typeof at>) =>
+      modelOf(
+        person()
+          .upload('u1', { deployments: [at(31.75, -110.62, '')], media: [media('u1', 'a.jpg', 'AA01', TS)] })
+          .upload('u2', { deployments: [second], media: [media('u2', 'b.jpg', 'AA01', TS)] }),
+      );
+    expect(checkMoved(model(at(31.8, -110.6, '8000')))).toEqual([]);
+    expect(checkMoved(model(at(31.9, -110.6, '8000')))).toHaveLength(1);
+  });
+
   it('find near-duplicate IDs: the same after uppercasing and dropping punctuation', () => {
     const model = modelOf(
       clean()

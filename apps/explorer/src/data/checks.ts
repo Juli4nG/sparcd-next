@@ -3,6 +3,7 @@
 // problem) and returns its items; an empty list means nothing was found.
 
 import { normalizeLocationId } from './locationIds';
+import type { Position } from './coords';
 import type { Model } from './model';
 
 export type NoLocationCheck = { kind: 'no-location'; photos: number; untagged: number; years: number[] };
@@ -38,19 +39,27 @@ export function checkNoLocation(model: Model): NoLocationCheck[] {
   return photos ? [{ kind: 'no-location', photos, untagged, years: [...years].sort() }] : [];
 }
 
+/** An exact position and the same one rounded by the lab agree: within half a step of the coarser of the two. */
+function agree(a: Position, b: Position): boolean {
+  const digits = Math.min(a.digits ?? Infinity, b.digits ?? Infinity);
+  const within = digits === Infinity ? 0 : 10 ** -digits / 2 + 1e-9;
+  return Math.abs(a.lat - b.lat) <= within && Math.abs(a.lon - b.lon) <= within;
+}
+
 /** One location ID, in any case, at more than one coordinate pair, usually a camera that moved. Named as its row shows it. */
 export function checkMoved(model: Model): MovedCheck[] {
-  const byId = new Map<string, { pairs: Set<string>; sites: number[] }>();
+  const byId = new Map<string, { pairs: Position[]; sites: number[] }>();
   model.sites.forEach((s, i) => {
-    if (!s.position) return;
+    const at = s.position;
+    if (!at) return;
     let entry = byId.get(s.groupKey);
-    if (!entry) byId.set(s.groupKey, (entry = { pairs: new Set(), sites: [] }));
-    entry.pairs.add(`${s.position.lat},${s.position.lon}`);
+    if (!entry) byId.set(s.groupKey, (entry = { pairs: [], sites: [] }));
+    if (!entry.pairs.some((p) => agree(p, at))) entry.pairs.push(at);
     entry.sites.push(i);
   });
   return [...byId.values()]
-    .filter((e) => e.pairs.size > 1)
-    .map((e) => ({ kind: 'moved', locationId: model.sites[e.sites[0]].displayId, pairs: e.pairs.size, sites: e.sites }));
+    .filter((e) => e.pairs.length > 1)
+    .map((e) => ({ kind: 'moved', locationId: model.sites[e.sites[0]].displayId, pairs: e.pairs.length, sites: e.sites }));
 }
 
 /**

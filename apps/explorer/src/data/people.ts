@@ -48,7 +48,7 @@ export function countedRows(rows: PackageRows, helpers: HelperTags[], seesAll: b
 
 async function readPerson({ code, name, bucket }: LabMember, species: Species[], seesAll: boolean): Promise<LoadedPerson> {
   const rows = await readPackageCached(bucket);
-  const helpers = await helperObservations(bucket, rows.media, species, rows.observations);
+  const helpers = await helperObservations(bucket, rows.media, species, rows.observations, undefined, seesAll);
   return { code, name, bucket: bucket.name, rows: countedRows(rows, helpers, seesAll) };
 }
 
