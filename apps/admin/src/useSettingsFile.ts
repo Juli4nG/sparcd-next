@@ -28,7 +28,7 @@ export function useSettingsFile(session: Session, file: SettingsFile): { setting
       if (!(err instanceof GateError && err.status === 412)) throw err;
       // A save whose answer got lost is sent again and finds its own first try already stored.
       const latest = await readSettings(session, file);
-      if (latest.text !== text) throw new GateError(412, 'Someone else saved changes since you opened this page. Load the latest, then save again.');
+      if (latest.text !== text) throw new GateError(412, 'Someone else saved changes since you opened this page. Load the latest, check it, then make your change again if it is still needed.');
       setStored(latest);
       return;
     }

@@ -1,10 +1,8 @@
-import { instant, readTable, type Bucket, type Deployment } from '@sparcd/bucket';
+import { instant, isShared, readTable, type Bucket, type Deployment } from '@sparcd/bucket';
 
 /** `files` counts photos and videos together; `videos` is how many of them are videos. */
 export type Counts = { files: number; videos: number; tagged: number };
 
-/** A row copied in from a share is not one of the person's own uploads. */
-const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.deploymentGroups ?? '');
 
 /** The date the volunteer gave the upload, the end of its deployment ID: "2026-11-19". */
 const dayOf = (d: Deployment) => d.deploymentID.slice(-10);

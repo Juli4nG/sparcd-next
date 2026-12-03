@@ -109,7 +109,11 @@ function EditSpecies({ settings, entries, before, onClose }: { settings: Setting
       dirty={JSON.stringify(next) !== JSON.stringify(before ?? EMPTY)}
       problem={() => (index === -1 ? GONE : speciesProblem(entries, next, index))}
       onSave={() => settings.save(writeSpecies(putSpecies(entries, next, index)))}
-      onReload={settings.reload}
+      onReload={async () => {
+        await settings.reload();
+        // The open form holds the older record, and saving it would undo the other person's change.
+        if (before) onClose();
+      }}
       onClose={onClose}
     >
       <TextField label="Name" value={form.name} onText={(name) => set({ name })} data-autofocus />

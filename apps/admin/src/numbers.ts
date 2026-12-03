@@ -1,16 +1,20 @@
-import { helperObservations, readPackage, type Bucket, type Media, type Observation, type PackageRows, type Species } from '@sparcd/bucket';
+import { helperObservations, isShared, readPackage, withHelperTags, type Bucket, type Media, type Observation, type PackageRows, type Species } from '@sparcd/bucket';
 
 export type Numbers = { uploads: number; photos: number; videos: number; tagged: number; last: string };
 
 /** `observations` are the owner's tags and their helpers'. A photo someone marked as empty counts as tagged. */
 export function numbersOf({ deployments, media }: Pick<PackageRows, 'deployments' | 'media'>, observations: Observation[]): Numbers {
   const tagged = new Set(observations.map((o) => o.mediaID));
+  // A copy from a share counts where its owner keeps it.
+  const own = deployments.filter((d) => !isShared(d));
+  const uploads = new Set(own.map((d) => d.deploymentID));
+  const photos = media.filter((m: Media) => uploads.has(m.deploymentID));
   return {
-    uploads: deployments.length,
-    photos: media.length,
-    videos: media.filter((m: Media) => m.fileMediatype.startsWith('video/')).length,
-    tagged: media.filter((m: Media) => tagged.has(m.mediaID)).length,
-    last: deployments.map((d) => d.deploymentID.slice(-10)).sort().at(-1) ?? '',
+    uploads: own.length,
+    photos: photos.length,
+    videos: photos.filter((m) => m.fileMediatype.startsWith('video/')).length,
+    tagged: photos.filter((m) => tagged.has(m.mediaID)).length,
+    last: own.map((d) => d.deploymentID.slice(-10)).sort().at(-1) ?? '',
   };
 }
 
@@ -36,14 +40,5 @@ export const percent = ({ tagged, photos }: Numbers): string => {
 export async function readNumbers(bucket: Bucket, species: Species[]): Promise<Numbers> {
   const rows = await readPackage(bucket);
   const helpers = await helperObservations(bucket, rows.media, species, rows.observations);
-  return numbersOf(rows, [...rows.observations, ...helpers.flatMap((h) => h.observations)]);
-}
-
-/** Runs `work` on every item, `lanes` at a time. `work` handles its own failures. */
-export async function inLanes<T>(items: T[], lanes: number, work: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) await work(items[next++]);
-  };
-  await Promise.all(Array.from({ length: lanes }, lane));
+  return numbersOf(rows, withHelperTags(rows, helpers));
 }

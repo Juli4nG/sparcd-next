@@ -1,6 +1,6 @@
 import { useId, useState, type ComponentProps, type ReactNode } from 'react';
 import { Dialog, DialogHeader, PawTrail, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
-import { GateError, reason } from './gate';
+import { GateError, saveReason } from './gate';
 import { mayLeave, useUnsaved } from './unsaved';
 
 export const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`;
@@ -111,7 +111,7 @@ export function useSave() {
       await work();
       return true;
     } catch (err) {
-      setError({ text: reason(err), conflict: err instanceof GateError && err.status === 412 });
+      setError({ text: saveReason(err), conflict: err instanceof GateError && err.status === 412 });
       return false;
     } finally {
       setBusy(false);
@@ -176,7 +176,9 @@ export function EditDialog({
         }}
         className="flex flex-col gap-5 px-5 py-5"
       >
-        {children}
+        <fieldset disabled={save.busy} className="contents">
+          {children}
+        </fieldset>
         <SaveError save={save} onReload={onReload} />
         <div className="flex flex-wrap gap-3">
           <button type="submit" disabled={save.busy} className={bigPrimary}>

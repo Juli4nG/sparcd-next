@@ -6,6 +6,9 @@ import { instant, nowTimestamp } from './times';
 const earlier = (a: string, b: string) => (instant(b) < instant(a) ? b : a);
 const later = (a: string, b: string) => (instant(b) > instant(a) ? b : a);
 
+/** Copied in from a share link: someone else's photos, so not one of the person's own uploads. */
+export const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.deploymentGroups ?? '');
+
 /**
  * `widen` (the Uploader): a known deployment keeps its values and widens its
  * start and end. `insert` (rows copied from a share): only absent rows are added.

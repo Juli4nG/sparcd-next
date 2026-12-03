@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { quietLink } from '@sparcd/auth-ui';
-import { parseSpecies, readLab, type Bucket, type Session, type Species } from '@sparcd/bucket';
+import { limited, parseSpecies, readLab, type Bucket, type Session, type Species } from '@sparcd/bucket';
 import { listPeople, reason, type Person } from './gate';
-import { inLanes, percent, readNumbers, totalOf, type Numbers } from './numbers';
+import { percent, readNumbers, totalOf, type Numbers } from './numbers';
 import { Page, Waiting, kicker, plural, smallButton } from './ui';
 
 /** Packages read at once; each is three tables and the helpers' tags. */
@@ -53,7 +53,7 @@ export function Overview({ session }: { session: Session }) {
       const read = await readPeople(session);
       if (mine !== run.current) return;
       setLab(read);
-      await inLanes(read.people, LANES, (p) => readRow(read, p.code));
+      await limited(read.people, LANES, (p) => readRow(read, p.code));
     } catch (err) {
       if (mine === run.current) setFailed(reason(err));
     }

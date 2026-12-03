@@ -59,6 +59,8 @@ export type SendOptions = {
   body?: Bytes;
   /** Hex SHA-256 of `body`, when the caller already has it. */
   sha256?: string;
+  /** Sent once, for a call that must not happen twice, such as one that makes a password. */
+  once?: boolean;
 };
 
 class Connection {
@@ -80,8 +82,9 @@ class Connection {
   }
 
   /** Signs every header (the gate wants content-type signed) and a real body hash; retries network errors, 429 and 5xx. */
-  async send(path: string, { method = 'GET', query, headers, body, sha256 }: SendOptions = {}): Promise<Response> {
+  async send(path: string, { method = 'GET', query, headers, body, sha256, once }: SendOptions = {}): Promise<Response> {
     const hash = sha256 ?? (await sha256Hex(body ?? new Uint8Array()));
+    const attempts = once ? 1 : MAX_ATTEMPTS;
     for (let attempt = 1; ; attempt++) {
       const request = await this.aws.sign(this.url(path, query), {
         method,
@@ -92,10 +95,10 @@ class Connection {
       try {
         // A re-read before a merge has to reach storage, never a browser cache.
         const res = await fetch(request, { cache: 'no-store' });
-        if ((res.status < 500 && res.status !== 429) || attempt === MAX_ATTEMPTS) return res;
+        if ((res.status < 500 && res.status !== 429) || attempt === attempts) return res;
         await res.body?.cancel();
       } catch (err) {
-        if (attempt === MAX_ATTEMPTS) throw err;
+        if (attempt === attempts) throw err;
       }
       await sleep(Math.random() * BASE_BACKOFF_MS * 2 ** attempt);
     }

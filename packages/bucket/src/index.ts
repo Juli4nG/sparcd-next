@@ -37,6 +37,7 @@ export {
   type Shot,
 } from './times';
 export {
+  isShared,
   mergeDeployments,
   mergeMedia,
   replaceObservations,

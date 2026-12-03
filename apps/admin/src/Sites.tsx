@@ -112,7 +112,11 @@ function EditSite({ settings, list, before, onClose }: { settings: Settings; lis
       dirty={JSON.stringify(next) !== JSON.stringify(before ?? EMPTY)}
       problem={() => (gone ? GONE : siteProblem(list, next, before?.locationID))}
       onSave={() => settings.save(writeSites(putSite(list, next, before?.locationID)))}
-      onReload={settings.reload}
+      onReload={async () => {
+        await settings.reload();
+        // The open form holds the older record, and saving it would undo the other person's change.
+        if (before) onClose();
+      }}
       onClose={onClose}
     >
       <TextField

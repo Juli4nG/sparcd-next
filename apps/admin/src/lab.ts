@@ -7,8 +7,8 @@ export const EMPTY_LAB = '{ "title": "", "timeZone": "America/Phoenix", "shareLi
 
 export function formOfLab(lab: Lab): LabForm {
   return {
-    title: lab.title,
-    timeZone: lab.timeZone,
+    title: lab.title ?? '',
+    timeZone: lab.timeZone ?? 'America/Phoenix',
     decimals: lab.sitePositionDecimals ?? null,
     volunteerSites: lab.volunteerSites ?? true,
     labTagging: lab.labTagging ?? false,

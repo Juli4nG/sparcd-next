@@ -1,6 +1,7 @@
 import {
   applyFilePublic,
   instant,
+  isShared,
   mergeDeployments,
   mergeMedia,
   parseLab,
@@ -53,7 +54,7 @@ export type Card = {
 /** `photos` counts photos and videos together; `videos` is how many of them are videos. `by` is whose upload it is, when not the person's own. */
 export type CardSummary = { deployment: Deployment; photos: number; videos: number; tagged: number; untagged: number; by?: LabMember };
 
-export const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.deploymentGroups ?? '');
+export { isShared };
 
 /** The settings every tagging screen needs: who to credit in the package, and the species list. */
 export async function loadSettings(session: Session): Promise<{ about: About; species: Species[] }> {

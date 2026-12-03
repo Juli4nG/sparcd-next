@@ -14,6 +14,9 @@ export class GateError extends Error {
 /** What to tell someone when a call fails: the gate's own reason, or that it couldn't be reached. */
 export const reason = (err: unknown): string =>
   err instanceof GateError ? err.message : "We couldn't reach the server. Check your internet connection, then try again.";
+/** The same for a save, which may have gone through before the answer got lost. */
+export const saveReason = (err: unknown): string =>
+  err instanceof GateError ? err.message : "We lost the server's answer, so this may or may not be saved. Check your internet connection, then reload the page to see.";
 
 async function call(session: Session, path: string, options?: Parameters<Session['gate']>[1]): Promise<Response> {
   const res = await session.gate(`/-/admin/${path}`, options);
@@ -22,8 +25,10 @@ async function call(session: Session, path: string, options?: Parameters<Session
   throw new GateError(res.status, error ?? `The server answered with an error (${res.status}).`);
 }
 
+/** Sent once: a second try could find its own first one done, and the password it made lost. */
 const json = (value: unknown) => ({
   method: 'POST',
+  once: true,
   headers: { 'content-type': 'application/json' },
   body: new TextEncoder().encode(JSON.stringify(value)),
 });
@@ -36,7 +41,7 @@ export const addPerson = async (session: Session, code: string, name: string): P
   passwordOf(await call(session, 'people', json({ code, name })));
 
 export const newPassword = async (session: Session, code: string): Promise<string> =>
-  passwordOf(await call(session, `people/${code}/password`, { method: 'POST' }));
+  passwordOf(await call(session, `people/${code}/password`, { method: 'POST', once: true }));
 
 export const changePerson = async (session: Session, code: string, change: { name?: string; status?: Person['status'] }): Promise<Person> =>
   (await call(session, `people/${code}`, json(change))).json();
