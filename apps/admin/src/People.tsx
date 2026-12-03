@@ -188,7 +188,7 @@ function ShownOnce({ name, code, password, own, onDone }: Shown & { own: boolean
           </dd>
         </dl>
         <p className="text-body text-ink">
-          This password won't be shown again. {own ? 'Copy it now. You'll be signed out, then you sign in again with it.' : `Copy it now and give it to ${name}. If it's lost, you can make a new one.`}
+          This password won't be shown again. {own ? "Copy it now. You'll be signed out, then you sign in again with it." : `Copy it now and give it to ${name}. If it's lost, you can make a new one.`}
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <button onClick={copy} className={bigPrimary}>
