@@ -568,6 +568,7 @@ test("a list longer than the window scrolls by itself, and the page stays put", 
     await expect(page.getByTestId(row).first()).toContainText('photos');
     expect(await page.locator('main').evaluate((e) => e.scrollHeight > e.clientHeight), `${app} has a list to scroll`).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), app).toBe(0);
+    await expect(page.locator('html')).toHaveCSS('overscroll-behavior-y', 'none');
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 });
