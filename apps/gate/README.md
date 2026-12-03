@@ -78,6 +78,8 @@ One origin, `http://localhost:8080`, laid out like the server:
 | `/-/*`, `/sparcd-next-*` | the gate on 127.0.0.1:8787, then MinIO on 127.0.0.1:9000 |
 | `/upload/` | `apps/uploader/dist`, SPA fallback |
 | `/tag/` | `apps/tagger/dist`, SPA fallback |
+| `/explore/` | `apps/explorer/dist`, SPA fallback |
+| `/admin/` | `apps/admin/dist`, SPA fallback |
 | `/` | `apps/sparcd-home` |
 
 ```sh
@@ -110,8 +112,8 @@ SMOKE_ENDPOINT=http://localhost:8080 SMOKE_LOGIN=ana SMOKE_PASSWORD="$ANA_PASSWO
 ### Vite dev servers
 
 A dev server proxies to the gate with its own Host, which is what the browser
-signs. The Uploader and Tagger dev ports, 5191 and 5192, and ports 5173 to 5176
-are in the local `ALLOWED_HOSTS`.
+signs. The app dev ports, 5191 to 5194, and ports 5173 to 5176 are
+in the local `ALLOWED_HOSTS`.
 
 ```js
 // vite.config.ts
@@ -167,11 +169,11 @@ sudo node --env-file=/etc/sparcd-next/gate.env /opt/sparcd-next/gate/cli.mjs add
 
 - **The site deploys itself.** Whenever the Next tests finish on `main`,
   `.github/workflows/deploy.yml` takes `main`'s newest commit that passed them,
-  builds the Uploader, Tagger and home page, and force-pushes them to the
-  `deploy` branch. A commit that is overtaken before its tests pass is skipped. Every minute `sparcd-site.timer`
+  builds the Uploader, Tagger, Explorer, Admin app and home page, and
+  force-pushes them to the `deploy` branch. A commit that is overtaken before its tests pass is skipped. Every minute `sparcd-site.timer`
   runs `site-update.sh`, which unpacks a new build into
   `/srv/sparcd-next/site/releases/<commit>/` and moves the `current` symlink to
-  it, so all three switch together. `journalctl -u sparcd-site` shows what it
+  it, so they all switch together. `journalctl -u sparcd-site` shows what it
   served and `releases/<commit>/SOURCE` names the `main` commit.
 - Each build also keeps the previous build's hashed files, so a tab opened
   before the switch can still load its worker. App pages are sent with

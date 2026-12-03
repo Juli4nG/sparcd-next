@@ -2,7 +2,7 @@
 # Serves the newest build on the repo's `deploy` branch, which CI writes after
 # the tests pass on main. sparcd-site.timer runs this every minute as the
 # sparcd-site user. Each build unpacks into its own folder under releases/, and
-# one symlink swap moves the home page and both apps over together.
+# one symlink swap moves the home page and every app over together.
 set -euo pipefail
 
 REPO="${SITE_REPO:-Juli4nG/sparcd-next}"
@@ -30,7 +30,8 @@ if [ "$(readlink "$SITE/current" || true)" != "releases/$want" ]; then
     # A tab opened before the switch still asks for its own hashed files, such
     # as the Uploader's worker when an upload starts. Each build's own list
     # keeps the carried files to one build back.
-    for app in upload tag; do
+    for dir in "$tmp"/*/assets; do
+      app=$(basename "$(dirname "$dir")")
       ls "$tmp/$app/assets" > "$tmp/$app/.assets"
       if [ -f "$SITE/current/$app/.assets" ]; then
         (cd "$SITE/current/$app/assets" && xargs -r -a ../.assets cp -t "$tmp/$app/assets/")

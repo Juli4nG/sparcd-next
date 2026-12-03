@@ -1,0 +1,148 @@
+import { useMemo, useState } from 'react';
+import type { Session } from '@sparcd/bucket';
+import { formOf, putSite, rangeOf, readSites, removeSite, siteId, siteProblem, splitPosition, writeSites, type SiteForm, type SiteList } from './siteList';
+import { ConfirmDialog, EditDialog, Page, Search, TextField, Waiting, mainButton, smallButton } from './ui';
+import { useSettingsFile, type Settings } from './useSettingsFile';
+
+const GONE = 'Someone else took this site off the list. Close this and add it again if it should stay.';
+
+type Open = { what: 'add' } | { what: 'edit' | 'remove'; site: SiteForm };
+
+export function Sites({ session }: { session: Session }) {
+  const { settings, failed } = useSettingsFile(session, 'sites.csv');
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<Open | null>(null);
+  const list = useMemo(() => readSites(settings?.text ?? null), [settings?.text]);
+  const q = query.trim().toLowerCase();
+  const shown = list.rows.map(formOf).filter((s) => `${s.locationName}\n${s.locationID}\n${s.range}`.toLowerCase().includes(q));
+  const close = () => setOpen(null);
+
+  return (
+    <Page
+      title="Sites"
+      summary={settings && `${list.rows.length.toLocaleString()} on the lab's list, with exact positions.`}
+      action={
+        settings && (
+          <button onClick={() => setOpen({ what: 'add' })} className={mainButton}>
+            Add a site
+          </button>
+        )
+      }
+    >
+      {!settings ? (
+        <Waiting failed={failed} />
+      ) : (
+        <>
+          <Search label="Find a site" query={query} onQuery={setQuery} />
+          {!shown.length && <p className="text-body text-inkSoft">{q ? 'No sites match.' : 'No sites yet.'}</p>}
+          {!!shown.length && (
+            <ul className="bg-panel border border-rule divide-y divide-rule">
+              {shown.map((site) => (
+                <li key={site.locationID} data-testid="site-row" className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5">
+                  <div className="min-w-0 flex-1 basis-52">
+                    <p className="truncate text-body font-[600] text-ink">{site.locationName}</p>
+                    <p className="truncate text-small text-inkSoft">
+                      {site.range && `${site.range} · `}
+                      <span className="font-mono">{site.locationID}</span>
+                    </p>
+                  </div>
+                  <p className="font-mono text-detail text-ink tabular-nums">
+                    {site.latitude}, {site.longitude}
+                  </p>
+                  <div className="max-sm:w-full flex gap-2">
+                    <button aria-label={`Edit ${site.locationName}`} onClick={() => setOpen({ what: 'edit', site })} className={smallButton}>
+                      Edit
+                    </button>
+                    <button aria-label={`Remove ${site.locationName}`} onClick={() => setOpen({ what: 'remove', site })} className={smallButton}>
+                      Remove
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+
+      {settings && (open?.what === 'add' || open?.what === 'edit') && (
+        <EditSite settings={settings} list={list} before={open.what === 'edit' ? open.site : undefined} onClose={close} />
+      )}
+      {settings && open?.what === 'remove' && (
+        <ConfirmDialog
+          title={`Remove ${open.site.locationName}?`}
+          yes="Remove"
+          onReload={settings.reload}
+          onYes={() => settings.save(writeSites(removeSite(list, open.site.locationID)))}
+          onClose={close}
+        >
+          <p>People won't be able to pick it for new uploads. Uploads already made there keep their site.</p>
+        </ConfirmDialog>
+      )}
+    </Page>
+  );
+}
+
+const EMPTY: SiteForm = { locationID: '', locationName: '', latitude: '', longitude: '', range: '' };
+
+function EditSite({ settings, list, before, onClose }: { settings: Settings; list: SiteList; before?: SiteForm; onClose: () => void }) {
+  const [form, setForm] = useState<SiteForm>(before ?? EMPTY);
+  /** The ID follows the name until someone types their own. */
+  const [ownId, setOwnId] = useState(false);
+  const set = (change: Partial<SiteForm>) => setForm((f) => ({ ...f, ...change }));
+  const next = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()])) as SiteForm;
+  const gone = before && !list.rows.some((r) => r.locationID.trim() === before.locationID);
+  const ranges = useMemo(() => [...new Set(list.rows.map((r) => rangeOf(r.deploymentGroups)).filter(Boolean))].sort(), [list]);
+  const position = (key: 'latitude' | 'longitude', label: string, hint: string) => (
+    <TextField
+      label={label}
+      hint={hint}
+      value={form[key]}
+      onText={(text) => set({ [key]: text })}
+      onPaste={(e) => {
+        const pair = splitPosition(e.clipboardData.getData('text'));
+        if (!pair) return;
+        e.preventDefault();
+        set(pair);
+      }}
+    />
+  );
+  return (
+    <EditDialog
+      title={before ? `Edit ${before.locationName}` : 'Add a site'}
+      dirty={JSON.stringify(next) !== JSON.stringify(before ?? EMPTY)}
+      problem={() => (gone ? GONE : siteProblem(list, next, before?.locationID))}
+      onSave={() => settings.save(writeSites(putSite(list, next, before?.locationID)))}
+      onReload={settings.reload}
+      onClose={onClose}
+    >
+      <TextField
+        label="Name"
+        value={form.locationName}
+        onText={(locationName) => set(before || ownId ? { locationName } : { locationName, locationID: siteId(locationName) })}
+        data-autofocus
+      />
+      <TextField
+        label="Site ID"
+        hint={before ? "It's part of every upload made here, so it can't change." : "It can't change once the site is saved."}
+        value={form.locationID}
+        disabled={!!before}
+        autoCapitalize="none"
+        onText={(locationID) => {
+          setOwnId(true);
+          set({ locationID });
+        }}
+      />
+      <div className="grid sm:grid-cols-2 gap-5">
+        {position('latitude', 'Latitude', 'Such as 31.84213')}
+        {position('longitude', 'Longitude', 'Such as -110.61942')}
+      </div>
+      <TextField label="Range or area" hint="Optional. Groups sites together, such as East Range." value={form.range} onText={(range) => set({ range })} list="ranges" />
+      <datalist id="ranges">
+        {ranges.map((r) => (
+          <option key={r} value={r} />
+        ))}
+      </datalist>
+      {before && <p className="text-small text-inkSoft">Uploads already made here keep the name and position they were made with.</p>}
+    </EditDialog>
+  );
+}

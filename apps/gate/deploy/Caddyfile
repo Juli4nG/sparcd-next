@@ -52,6 +52,22 @@
 		file_server
 	}
 
+	redir /explore /explore/
+	handle_path /explore/* {
+		root * /srv/sparcd-next/site/current/explore
+		import app
+		encode zstd gzip
+		file_server
+	}
+
+	redir /admin /admin/
+	handle_path /admin/* {
+		root * /srv/sparcd-next/site/current/admin
+		import app
+		encode zstd gzip
+		file_server
+	}
+
 	handle {
 		header Cache-Control no-cache
 		root * /srv/sparcd-next/site/current/home

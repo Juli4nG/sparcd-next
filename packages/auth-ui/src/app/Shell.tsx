@@ -13,11 +13,15 @@ loadSessionConnection();
 export const START_URL = '/';
 export const UPLOAD_URL = '/upload/';
 export const TAG_URL = '/tag/';
+export const EXPLORE_URL = '/explore/';
+export const ADMIN_URL = '/admin/';
 const TOOLS = [
   { name: 'Start', href: START_URL },
   { name: 'Uploader', href: UPLOAD_URL },
   { name: 'Tagger', href: TAG_URL },
+  { name: 'Explorer', href: EXPLORE_URL },
 ];
+const ADMIN_TOOLS = [...TOOLS, { name: 'Admin', href: ADMIN_URL }];
 
 const THEMES = [
   ['light', 'Light'],
@@ -40,7 +44,7 @@ type Start = { config: Config; session: Session | null } | { failed: true };
 
 /**
  * Sign-in, then the header and the app. The sign-in lives in this tab's
- * sessionStorage, so it carries between the Uploader and the Tagger.
+ * sessionStorage, so it carries between the apps.
  * `beforeSignOut` lets an app finish its work first; `busy` blocks signing out.
  * `settings` adds the app's own choices to the header's Settings, after Appearance.
  * `signInNote` tells someone signing in what opens after.
@@ -93,7 +97,7 @@ export function Shell({
   return (
     <div className="h-[100dvh] flex flex-col bg-paper">
       <header className="h-14 shrink-0 bg-panel border-b border-rule flex items-center gap-3 px-4 sm:gap-4 sm:px-5">
-        <BrandSwitcher toolName={toolName} tools={TOOLS} />
+        <BrandSwitcher toolName={toolName} tools={session.admin ? ADMIN_TOOLS : TOOLS} />
         <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
           <ConnectionChip
             identity={session.name}

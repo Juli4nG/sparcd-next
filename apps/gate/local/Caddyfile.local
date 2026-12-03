@@ -55,6 +55,20 @@ http://:8080 {
 		file_server
 	}
 
+	redir /explore /explore/
+	handle_path /explore/* {
+		root * {$SPARCD_REPO}/apps/explorer/dist
+		import app
+		file_server
+	}
+
+	redir /admin /admin/
+	handle_path /admin/* {
+		root * {$SPARCD_REPO}/apps/admin/dist
+		import app
+		file_server
+	}
+
 	handle {
 		header Cache-Control no-cache
 		root * {$SPARCD_REPO}/apps/sparcd-home

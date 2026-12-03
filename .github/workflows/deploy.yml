@@ -1,8 +1,8 @@
 name: Deploy site
 
 # Whenever the Next tests finish on main, publish main's newest commit that
-# passed them: build the Uploader, Tagger and home page and force-push them to
-# the `deploy` branch. The VM's sparcd-site.timer serves that branch
+# passed them: build the Uploader, Tagger, Explorer, Admin app and home page and
+# force-push them to the `deploy` branch. The VM's sparcd-site.timer serves that branch
 # (apps/gate/deploy/site-update.sh). The gate is deployed by hand.
 #
 # Each run publishes the tested tip, not the commit that triggered it, so runs
@@ -60,7 +60,7 @@ jobs:
       - if: steps.tip.outputs.sha
         run: pnpm install --frozen-lockfile
       - if: steps.tip.outputs.sha
-        run: pnpm --filter uploader --filter tagger build
+        run: pnpm --filter uploader --filter tagger --filter explorer --filter admin build
 
       - name: Push the site to the deploy branch
         if: steps.tip.outputs.sha
@@ -71,6 +71,8 @@ jobs:
           mkdir -p site/home
           cp -R apps/uploader/dist site/upload
           cp -R apps/tagger/dist site/tag
+          cp -R apps/explorer/dist site/explore
+          cp -R apps/admin/dist site/admin
           cp apps/sparcd-home/index.html apps/sparcd-home/favicon.ico apps/sparcd-home/sparcd.png site/home/
           cp -R apps/sparcd-home/fonts site/home/fonts
           echo "$SHA" > site/SOURCE
