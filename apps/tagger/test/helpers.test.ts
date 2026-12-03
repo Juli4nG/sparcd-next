@@ -119,15 +119,14 @@ it('skips a file with more than 20 rows per photo of the upload', async () => {
 });
 
 it('downloads at most 4 tags files at a time', async () => {
-  const getText = ana.bucket.getText.bind(ana.bucket);
+  const getCached = ana.bucket.getCached.bind(ana.bucket);
   let open = 0;
   let most = 0;
-  vi.spyOn(ana.bucket, 'getText').mockImplementation(async (key) => {
-    if (!key.includes('/tags/')) return getText(key);
+  vi.spyOn(ana.bucket, 'getCached').mockImplementation(async (key, parse) => {
     most = Math.max(most, ++open);
     await new Promise((resolve) => setTimeout(resolve, 5));
     open--;
-    return getText(key);
+    return getCached(key, parse);
   });
   await readHelpers(ana.bucket, [a, b, c, d, elsewhere], LAB, []);
   vi.restoreAllMocks();

@@ -63,6 +63,8 @@ export type SendOptions = {
 
 class Connection {
   readonly aws: AwsClient;
+  /** What `getCached` last made of each object, by path, with the ETag it came with. */
+  readonly cache = new Map<string, { etag: string; value: unknown }>();
 
   constructor(
     readonly endpoint: string,
@@ -102,6 +104,8 @@ class Connection {
 
 export type PutOptions = { contentType: string; sha256?: string };
 
+const contentTypeOf = (key: string) => (key.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/json');
+
 export class Bucket {
   constructor(
     private readonly connection: Connection,
@@ -123,10 +127,40 @@ export class Bucket {
     return res.status === 404 ? null : res.text();
   }
 
+  /** An object with its ETag, for `putTextIf`. Null when it doesn't exist. */
+  async getTagged(key: string): Promise<{ text: string; etag: string } | null> {
+    const res = await ok(await this.connection.send(this.path(key)), 404);
+    return res.status === 404 ? null : { text: await res.text(), etag: res.headers.get('etag')! };
+  }
+
+  /**
+   * `parse` of an object's text, or null when it doesn't exist. Storage is asked every time, but
+   * an object that hasn't changed isn't downloaded or parsed again and gives the same value.
+   */
+  async getCached<T>(key: string, parse: (text: string) => T): Promise<T | null> {
+    const { cache } = this.connection;
+    const path = this.path(key);
+    const had = cache.get(path);
+    const res = await ok(await this.connection.send(path, { headers: had && { 'if-none-match': had.etag } }), 304, 404);
+    if (res.status === 304) return had!.value as T;
+    cache.delete(path);
+    if (res.status === 404) return null;
+    const value = parse(await res.text());
+    const etag = res.headers.get('etag');
+    if (etag) cache.set(path, { etag, value });
+    return value;
+  }
+
+  /** Stores text only if the object is still the one with `etag`, or still absent when it's null. False when it isn't. */
+  async putTextIf(key: string, text: string, etag: string | null): Promise<boolean> {
+    const headers = { 'content-type': contentTypeOf(key), ...(etag === null ? { 'if-none-match': '*' } : { 'if-match': etag }) } as Record<string, string>;
+    const res = await ok(await this.connection.send(this.path(key), { method: 'PUT', headers, body: new TextEncoder().encode(text) }), 412);
+    return res.status !== 412;
+  }
+
   /** `.csv` goes up as `text/csv; charset=utf-8`, anything else as `application/json`. */
   async putText(key: string, text: string): Promise<void> {
-    const contentType = key.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/json';
-    await this.putObject(key, new TextEncoder().encode(text), { contentType });
+    await this.putObject(key, new TextEncoder().encode(text), { contentType: contentTypeOf(key) });
   }
 
   /**

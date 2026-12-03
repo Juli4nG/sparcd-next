@@ -1,8 +1,8 @@
-import { parseTable, type Media, type Observation, type PackageRows } from './csv';
-import { observationNumber } from './ids';
+import { parseTable, serializeTable, type Media, type Observation, type PackageRows } from './csv';
+import { labTagsKey, observationNumber } from './ids';
 import { limited } from './limited';
-import { readShares } from './package';
-import { tagRows, type ShareRecipe } from './rows';
+import { exclusive, readShares } from './package';
+import { replaceObservations, tagRows, type ShareRecipe } from './rows';
 import type { ObservationType, Species } from './settings';
 import { S3Error, type Bucket, type LabMember, type Session } from './storage';
 import { instant } from './times';
@@ -61,17 +61,18 @@ function byPhoto(rows: Observation[]): Map<string, Observation[]> {
 }
 
 const WHEN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/;
-const tagged = (o: Observation): string => {
-  const at = o.classificationTimestamp ?? '';
-  return WHEN.test(at) && Number.isFinite(instant(at)) ? at : '';
-};
-/** The time of the rows' last edit; a time that isn't one counts as the earliest. */
-const lastTagged = (rows: Observation[]): string =>
-  rows.map(tagged).reduce((last, at) => (at && (!last || instant(at) > instant(last)) ? at : last), '');
-const ms = (at: string) => (at ? instant(at) : 0);
+const isTime = (at = '') => WHEN.test(at) && Number.isFinite(instant(at));
+/** When one helper last tagged a photo. A time in the future, or none, counts as the oldest. */
+const lastTagged = (rows: Observation[]): number =>
+  rows.reduce((last, { classificationTimestamp: at }) => {
+    const t = isTime(at) ? instant(at!) : 0;
+    return t > last && t <= Date.now() ? t : last;
+  }, 0);
 
 /** One helper's file: which uploads its photos are in, and which of them a row's deploymentID means. */
 type TagsFile = { key: string; code: string; lab: boolean; uploads: string[]; uploadOf: (deploymentID: string) => string | undefined };
+
+const byCode = (a: string, b: string) => (a < b ? -1 : 1);
 
 const CODE = '([a-z][a-z0-9]{1,19})';
 
@@ -116,9 +117,11 @@ async function dropBoxes(bucket: Bucket, deploymentID?: string): Promise<TagsFil
  * Every share counts, ended ones too, so finished work stays. A tag is credited
  * to the code in its file's name, never the file's own classifiedBy; rows for a
  * photo not in that upload are skipped, and so is a file that doesn't parse or
- * holds more than 20 rows per photo of the upload. For a photo one helper
- * tagged in several files, the later share wins, and lab tagging wins over a
- * share unless the share's tags are newer. Helpers come by code.
+ * holds more than 20 rows per photo of the upload. Only a row's type, species,
+ * count and time come from the file; the rest is rebuilt from the owner's
+ * photo. For a photo one helper tagged in several files, the later share wins,
+ * and lab tagging wins over a share unless the share's tags are newer. Helpers
+ * come by code.
  */
 export async function helperObservations(
   bucket: Bucket,
@@ -136,7 +139,7 @@ export async function helperObservations(
   for (const m of media) photosIn.set(m.deploymentID, (photosIn.get(m.deploymentID) ?? 0) + 1);
   const [shared, lab] = await Promise.all([dropBoxes(bucket, deploymentID), labFiles(bucket, deploymentID)]);
   const read = await limited([...shared, ...lab], DOWNLOADS, async (file) => {
-    const text = (await bucket.getText(file.key)) ?? '';
+    const text = (await bucket.getCached(file.key, (t) => t)) ?? '';
     const size = file.uploads.reduce((n, id) => n + (photosIn.get(id) ?? 0), 0);
     // Lines are counted before parsing: 5 MiB of tiny rows would otherwise build millions of row objects.
     if (lines(text) > MAX_ROWS_PER_PHOTO * size + 1) return { file, rows: [] };
@@ -163,32 +166,54 @@ export async function helperObservations(
       const photo = photos.get(mediaID)!;
       const theirs = helpers.get(file.code) ?? helpers.set(file.code, new Map()).get(file.code)!;
       const before = theirs.get(mediaID);
-      const at = lastTagged(given);
-      if (before && file.lab && ms(at) < ms(lastTagged(before))) continue;
+      if (before && file.lab && lastTagged(given) < lastTagged(before)) continue;
       const kept = tidy(given.sort((a, b) => observationNumber(a.observationID) - observationNumber(b.observationID)));
       const tags = kept.map((o) => ({ observationType: o.observationType as ObservationType, scientificName: o.scientificName, count: Number(o.count) || 1 }));
-      // Only an event in the owner's own upload means anything to the owner.
-      const event = (o: Observation) => (file.lab && o.eventID?.startsWith(`${photo.deploymentID}-`) ? o.eventID : '');
-      theirs.set(mediaID, tagRows(photo, tags, file.code, { timestamp: at }).map((row, i) => ({ ...row, eventID: event(kept[i]) })));
+      const times = kept.map((o) => (isTime(o.classificationTimestamp) ? o.classificationTimestamp : ''));
+      theirs.set(mediaID, tagRows(photo, tags, file.code).map((row, i) => ({ ...row, classificationTimestamp: times[i] })));
     }
   }
-  return [...helpers].sort(([a], [b]) => a.localeCompare(b)).map(([code, theirs]) => ({ code, observations: [...theirs.values()].flat() }));
+  return [...helpers].sort(([a], [b]) => byCode(a, b)).map(([code, theirs]) => ({ code, observations: [...theirs.values()].flat() }));
 }
 
 /**
  * The package's observations with helpers' included (FORMAT.md, Reading tags
  * with helpers' included): the owner's rows win photo by photo, then the helper
- * who tagged it last.
+ * who tagged it last, then the code that sorts first.
  */
 export function withHelperTags(rows: PackageRows, helpers: HelperTags[]): Observation[] {
   const own = new Set(rows.observations.map((o) => o.mediaID));
   const best = new Map<string, Observation[]>();
-  for (const { observations } of helpers) {
+  for (const { observations } of [...helpers].sort((a, b) => byCode(a.code, b.code))) {
     for (const [mediaID, theirs] of byPhoto(observations)) {
       if (own.has(mediaID)) continue;
       const before = best.get(mediaID);
-      if (!before || ms(lastTagged(theirs)) > ms(lastTagged(before))) best.set(mediaID, theirs);
+      if (!before || lastTagged(theirs) > lastTagged(before)) best.set(mediaID, theirs);
     }
   }
   return [...rows.observations, ...[...best.values()].flat()];
+}
+
+/** Photos the owner or any helper tagged Human: never for anyone else to see, whoever's tags win. */
+export const humanPhotos = (...sets: Observation[][]): Set<string> =>
+  new Set(sets.flatMap((rows) => rows.filter((o) => o.observationType === 'human').map((o) => o.mediaID)));
+
+const SAVE_ATTEMPTS = 5;
+
+/**
+ * Replaces one person's tags on the photos in `mediaIDs`, in their own tags
+ * file in the owner's bucket. Their rows on other photos are kept as stored, so
+ * two tabs or computers don't undo each other: a save that lost the race reads
+ * the file again.
+ */
+export function saveLabTags(bucket: Bucket, deploymentID: string, code: string, mediaIDs: string[], rows: Observation[]): Promise<void> {
+  const key = labTagsKey(deploymentID, code);
+  return exclusive(bucket, async () => {
+    for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt++) {
+      const stored = await bucket.getTagged(key);
+      const merged = replaceObservations(stored ? parseTable('observations', stored.text) : [], mediaIDs, rows);
+      if (await bucket.putTextIf(key, serializeTable('observations', merged), stored?.etag ?? null)) return;
+    }
+    throw new S3Error(412, `${key} kept changing`);
+  });
 }

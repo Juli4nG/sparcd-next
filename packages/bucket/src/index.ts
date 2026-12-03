@@ -71,6 +71,6 @@ export {
   type SendOptions,
   type PutOptions,
 } from './storage';
-export { readLab, helperObservations, withHelperTags, type HelperTags } from './lab';
+export { readLab, helperObservations, withHelperTags, humanPhotos, saveLabTags, type HelperTags } from './lab';
 export { limited } from './limited';
-export { readTable, readPackage, savePackage, writeShare, createShare, readShares, type Changes, type About } from './package';
+export { readTable, readPackage, readPackageCached, savePackage, writeShare, createShare, readShares, type Changes, type About } from './package';
