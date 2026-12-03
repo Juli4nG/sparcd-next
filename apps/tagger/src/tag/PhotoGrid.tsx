@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Media } from '@sparcd/bucket';
 import { focusRing } from '@sparcd/auth-ui';
 import type { Card } from '../data/card';
