@@ -289,7 +289,7 @@ export function Charts() {
   };
 
   const speciesTitle = 'Detections by species';
-  const speciesSub = data.species.every((s) => isSpecies(model.species[s.species])) ? 'Common names' : 'Common names, with the tags that name no species';
+  const speciesSub = data.species.every((s) => isSpecies(model.species[s.species])) ? 'Common names' : 'Common names and other tags';
   const hourTitle = 'Activity by hour of day';
   const hourSub = 'Camera clock time. Shaded hours are night.';
   const monthTitle = 'Detections per month';
