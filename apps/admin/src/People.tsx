@@ -183,7 +183,7 @@ function ShownOnce({ name, code, password, own, onDone }: Shown & { own: boolean
           <dt className="text-small text-inkSoft">Login name</dt>
           <dd className="font-mono text-body text-ink break-all">{code}</dd>
           <dt className="text-small text-inkSoft">Password</dt>
-          <dd className="font-mono text-body text-ink break-all select-all" data-testid="password">
+          <dd className="font-mono text-body text-ink break-words select-all" data-testid="password">
             {password}
           </dd>
         </dl>
