@@ -1,0 +1,39 @@
+import { useEffect } from 'react';
+import { Message, Shell } from '@sparcd/auth-ui';
+import type { Session } from '@sparcd/bucket';
+import { DisplaySettings } from './components/DisplaySettings';
+import { Workspace } from './components/Workspace';
+import { checkForUploads } from './lib/opening';
+import { useStore } from './store';
+
+export function App() {
+  return (
+    <Shell toolName="Explorer" settings={<DisplaySettings />}>
+      {(session) => <Explorer key={session.code} session={session} />}
+    </Shell>
+  );
+}
+
+function Explorer({ session }: { session: Session }) {
+  const ready = useStore((s) => s.session === session);
+  const model = useStore((s) => s.model);
+  const progress = useStore((s) => s.progress);
+  const checking = useStore((s) => s.checking);
+  const error = useStore((s) => s.checkError);
+  const failed = useStore((s) => s.failed);
+
+  useEffect(() => {
+    useStore.getState().setSession(session);
+    void checkForUploads(session);
+    return () => useStore.getState().setSession(null);
+  }, [session]);
+
+  if (!ready) return null;
+  if (model?.uploads.length) return <Workspace />;
+  if (error) return <Message warn>We couldn't open the photos. {error}</Message>;
+  if (!model || checking) {
+    return <Message>{progress && progress.total > 1 ? `Reading uploads: ${progress.done} of ${progress.total} people…` : 'Reading uploads…'}</Message>;
+  }
+  if (failed.length) return <Message warn>We couldn't read the uploads. Check your internet connection, then reload the page.</Message>;
+  return <Message>No photos have been uploaded yet.</Message>;
+}

@@ -6,9 +6,9 @@ SPARC'd Next takes camera-trap photos from SD card to tagged data. A volunteer
 signs in, uploads a folder of photos to their own storage with the **Uploader**,
 and tags them with the **Tagger**. Each person's storage is one valid Camtrap DP
 1.0 package at all times. The **gate** gives each person their own login in
-front of storage that has one key for a whole project. The **Explorer** is a
-marimo notebook that reads Camtrap DP CSVs and shows a map and species
-dashboard.
+front of storage that has one key for a whole project. The **Explorer** shows
+everyone's tagged uploads on a map, with tables, charts and exports. **Admin**
+is the lab's people and settings.
 
 ## Layout
 
@@ -20,7 +20,8 @@ dashboard.
   (`local/`) and a server recipe (`deploy/`).
 - `apps/sparcd-home`: static start page at `/` with a button per app; plain
   HTML, no build.
-- `apps/sparcd-explorer`: marimo notebook, Python via uv.
+- `apps/sparcd-explorer`: the older marimo notebook, Python via uv. It reads the
+  old storage layout.
 - `packages/bucket` (`@sparcd/bucket`): sign-in, S3 client, package
   read/write, settings. The apps are built on it.
 - `packages/camtrap` (`@sparcd/camtrap`): the Camtrap DP data contract.
