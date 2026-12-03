@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Media } from '@sparcd/bucket';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
-import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, brightenFilter, clampZoom, contained, filterCounts, filtered, gridColumns, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, tileLabel, zoomAt } from '../src/tag/view';
+import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, NO_ADJUST, clampZoom, contained, filterCounts, filtered, gridColumns, isAdjusted, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, tileLabel, zoomAt } from '../src/tag/view';
 
 const box = { w: 800, h: 600 };
 const photo = { w: 800, h: 450 }; // a 16:9 photo in a 4:3 box, letterboxed top and bottom
@@ -46,7 +46,21 @@ describe('brighten', () => {
     expect([0, 1, 2].map(nextBrighten)).toEqual([1, 2, 0]);
     expect(BRIGHTEN.map((b) => b.label)).toEqual(['Brighten', 'Brighter', 'Brightest']);
     expect(BRIGHTEN.map((b) => b.gamma)).toEqual([1, 0.6, 0.4]);
-    expect([0, 1, 2].map(brightenFilter)).toEqual([undefined, 'url(#brighten-1)', 'url(#brighten-2)']);
+    expect([0, 1, 2].map((l) => photoFilter(l, NO_ADJUST))).toEqual([undefined, 'url(#brighten-1)', 'url(#brighten-2)']);
+  });
+});
+
+describe('adjust', () => {
+  it('filters only for the sliders that moved, after Brighten', () => {
+    expect(photoFilter(0, { ...NO_ADJUST, contrast: 150 })).toBe('contrast(150%)');
+    expect(photoFilter(1, { brightness: 120, contrast: 90, saturation: 0, hue: -30 })).toBe(
+      'url(#brighten-1) brightness(120%) contrast(90%) saturate(0%) hue-rotate(-30deg)',
+    );
+  });
+
+  it('knows whether any slider moved', () => {
+    expect(isAdjusted(NO_ADJUST)).toBe(false);
+    expect(isAdjusted({ ...NO_ADJUST, hue: 5 })).toBe(true);
   });
 });
 

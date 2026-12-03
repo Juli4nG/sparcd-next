@@ -3,7 +3,7 @@ import type { Media } from '@sparcd/bucket';
 import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Card } from '../data/card';
 import { useImageUrl } from './Photo';
-import { BRIGHTEN, DOUBLE_TAP_ZOOM, NO_ZOOM, ORIGINAL_AT, brightenFilter, clampZoom, contained, isVideo, zoomAt, type Size, type Zoom } from './view';
+import { BRIGHTEN, DOUBLE_TAP_ZOOM, NO_ZOOM, ORIGINAL_AT, clampZoom, contained, isVideo, zoomAt, type Size, type Zoom } from './view';
 
 type Point = { x: number; y: number };
 type Gesture = { start: Zoom; from: Point; dist: number; moved: boolean };
@@ -18,7 +18,7 @@ const mid = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
  * Past 1.5× the full-size original loads over view.jpg. A new photo remounts it, which resets the zoom.
  * A video plays over its view.jpg instead, without zoom; the still stays when it can't play.
  */
-export function BigPhoto({ card, photo, alt, brighten, onShown }: { card: Card; photo: Media; alt: string; brighten: number; onShown: () => void }) {
+export function BigPhoto({ card, photo, alt, filter, onShown }: { card: Card; photo: Media; alt: string; filter: string | undefined; onShown: () => void }) {
   // A failed load signs a fresh link once by itself; after that the person asks for it.
   const { url, failed, retry, onError } = useImageUrl(card, photo.mediaID, 'view');
   const video = isVideo(photo);
@@ -152,7 +152,7 @@ export function BigPhoto({ card, photo, alt, brighten, onShown }: { card: Card; 
       >
         <div
           data-testid="photo-layer"
-          style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})`, filter: brightenFilter(brighten) }}
+          style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})`, filter }}
           className={`absolute inset-0 ${glide ? 'transition-transform duration-200 ease-out motion-reduce:transition-none' : ''}`}
         >
           {url && (

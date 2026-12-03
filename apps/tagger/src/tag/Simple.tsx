@@ -9,12 +9,13 @@ import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
 import { bigPrimary, dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
+import { AdjustPanel } from './AdjustPanel';
 import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
-import { GridIcon, PhotoIcon, SunIcon } from './icons';
+import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { letterKeys, letterOf } from './keys';
-import { BRIGHTEN, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, type GridFilter } from './view';
+import { BRIGHTEN, NO_ADJUST, isAdjusted, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, type GridFilter } from './view';
 import { siteFavorites } from './favorites';
 import './simple.css';
 
@@ -127,6 +128,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
   const [brighten, setBrighten] = useState(0);
+  const [adjust, setAdjust] = useState(NO_ADJUST);
+  const [adjusting, setAdjusting] = useState(false);
+  const adjustButton = useRef<HTMLButtonElement>(null);
   const [moveOn, setMoveOn] = useMoveOn();
   const left = usePanelSide()[0] === 'left';
   const wide = useWide();
@@ -252,8 +256,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (digit > 0 && digit <= favorites.length) pickSpecies(favorites[digit - 1]);
     else if (digit === 0) apply(NOTHING);
     else if (letter) pickSpecies(letter);
-    // On a video the arrows seek.
-    else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
+    // On a video the arrows seek, and on a slider they move it.
+    else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video, input[type=range]')) return;
     else if (e.key === 'ArrowRight') go(focus + 1);
     else if (e.key === 'ArrowLeft') go(focus - 1);
     else if (e.key === '/') filterInput.current?.focus();
@@ -284,7 +288,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const photoPane = current && (
     <section key="photo" className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
       <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
-        <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} brighten={brighten} onShown={() => setLoaded(current.mediaID)} />
+        <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} filter={photoFilter(brighten, adjust)} onShown={() => setLoaded(current.mediaID)} />
         <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
         <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
       </div>
@@ -312,13 +316,41 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
             </span>
           )}
         </span>
-        <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
-          {BRIGHTEN[brighten].label}
-        </BarButton>
+        <div className="shrink-0 flex gap-1.5">
+          <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
+            {BRIGHTEN[brighten].label}
+          </BarButton>
+          <BarButton
+            buttonRef={adjustButton}
+            onClick={() => setAdjusting(!adjusting)}
+            expanded={adjusting}
+            pressed={isAdjusted(adjust)}
+            label={`Adjust the ${word}`}
+            icon={<SlidersIcon />}
+          >
+            Adjust
+          </BarButton>
+        </div>
         <BarButton onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
           Undo
         </BarButton>
       </div>
+      {adjusting && (
+        <AdjustPanel
+          word={word}
+          value={adjust}
+          onChange={setAdjust}
+          canReset={brighten > 0 || isAdjusted(adjust)}
+          onReset={() => {
+            setAdjust(NO_ADJUST);
+            setBrighten(0);
+          }}
+          onClose={() => {
+            setAdjusting(false);
+            adjustButton.current?.focus();
+          }}
+        />
+      )}
       <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />
     </section>
   );
@@ -661,24 +693,28 @@ function ViewButton({ on, onClick, icon, label }: { on: boolean; onClick: () => 
 }
 
 /** Square buttons under the photo; at phone width just the icon, named by `label`. */
-function BarButton({ onClick, label, title, icon, pressed, disabled, children }: {
+function BarButton({ onClick, label, title, icon, pressed, expanded, disabled, buttonRef, children }: {
   onClick: () => void;
   label: string;
   title?: string;
   icon: ReactNode;
   pressed?: boolean;
+  expanded?: boolean;
   disabled?: boolean;
+  buttonRef?: React.Ref<HTMLButtonElement>;
   children: ReactNode;
 }) {
   return (
     <button
+      ref={buttonRef}
       onClick={onClick}
-      aria-pressed={pressed}
+      aria-pressed={expanded === undefined ? pressed : undefined}
+      aria-expanded={expanded}
       aria-label={label}
       title={title}
       disabled={disabled}
       className={`shrink-0 h-9 min-w-9 px-2 sm:px-3 inline-flex items-center justify-center gap-2 border text-body ${
-        pressed ? 'bg-accentSoft border-accent text-ink' : 'bg-panel border-rule text-ink hover:border-ink'
+        pressed || expanded ? 'bg-accentSoft border-accent text-ink' : 'bg-panel border-rule text-ink hover:border-ink'
       } disabled:border-ruleSoft disabled:text-inkMute disabled:bg-transparent disabled:hover:border-ruleSoft ${focusRing}`}
     >
       {icon}
