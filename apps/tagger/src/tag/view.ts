@@ -75,9 +75,29 @@ export const BRIGHTEN = [
   { label: 'Brightest', state: 'brightest', gamma: 0.4 },
 ] as const;
 
-export const brightenFilter = (level: number): string | undefined => (level ? `url(#brighten-${level})` : undefined);
-
 export const nextBrighten = (level: number): number => (level + 1) % BRIGHTEN.length;
+
+// Adjust: the sliders, on top of Brighten. Like Brighten they last from photo to photo and only change what's on screen.
+
+export type Adjust = { brightness: number; contrast: number; saturation: number; hue: number };
+
+export const NO_ADJUST: Adjust = { brightness: 100, contrast: 100, saturation: 100, hue: 0 };
+
+export const SLIDERS: { id: keyof Adjust; label: string; min: number; max: number; unit: string; css: string; cssUnit: string }[] = [
+  { id: 'brightness', label: 'Brightness', min: 20, max: 300, unit: '%', css: 'brightness', cssUnit: '%' },
+  { id: 'contrast', label: 'Contrast', min: 20, max: 300, unit: '%', css: 'contrast', cssUnit: '%' },
+  { id: 'saturation', label: 'Saturation', min: 0, max: 300, unit: '%', css: 'saturate', cssUnit: '%' },
+  { id: 'hue', label: 'Hue', min: -180, max: 180, unit: '°', css: 'hue-rotate', cssUnit: 'deg' },
+];
+
+export const isAdjusted = (a: Adjust): boolean => SLIDERS.some((s) => a[s.id] !== NO_ADJUST[s.id]);
+
+/** The CSS filter for a Brighten level and the sliders; undefined when the photo shows as taken. */
+export function photoFilter(level: number, adjust: Adjust): string | undefined {
+  const parts = SLIDERS.filter((s) => adjust[s.id] !== NO_ADJUST[s.id]).map((s) => `${s.css}(${adjust[s.id]}${s.cssUnit})`);
+  if (level) parts.unshift(`url(#brighten-${level})`);
+  return parts.length ? parts.join(' ') : undefined;
+}
 
 // The grid of every photo in the upload.
 

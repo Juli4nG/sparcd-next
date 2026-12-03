@@ -13,6 +13,14 @@ export const PhotoIcon = () => (
   </svg>
 );
 
+export const SlidersIcon = () => (
+  <svg aria-hidden viewBox="0 0 20 20" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <path d="M2 6h9M15 6h3M2 14h3M9 14h9" />
+    <circle cx="13" cy="6" r="2" />
+    <circle cx="7" cy="14" r="2" />
+  </svg>
+);
+
 export const SunIcon = () => (
   <svg aria-hidden viewBox="0 0 20 20" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
     <circle cx="10" cy="10" r="3.5" fill="currentColor" />
