@@ -1,0 +1,102 @@
+import {
+  helperObservations,
+  humanPhotos,
+  limited,
+  readLab,
+  readPackageCached,
+  withHelperTags,
+  type Deployment,
+  type HelperTags,
+  type LabMember,
+  type Media,
+  type PackageRows,
+  type Session,
+  type Species,
+} from '@sparcd/bucket';
+import { bucketImages, byTime, newestFirst, ownCards, summaryOf, type Card, type CardSummary } from './card';
+import { draftKey, readDraft } from './draft';
+import { tagsFromRows, type PhotoTag } from './tags';
+
+/** What this person may tag of someone else's upload, and their own tags on it. */
+export type LabUpload = { deployment: Deployment; photos: Media[]; tags: Map<string, PhotoTag[]> };
+
+/**
+ * The uploads of one package that the person with this `code` may tag (FORMAT.md, Lab tagging): public photos nobody
+ * else has tagged, without those anyone else tagged Human. Photos they tagged themselves, or whose tags in `unsaved` still
+ * wait to be saved, stay theirs.
+ */
+export function labUploads(rows: PackageRows, helpers: HelperTags[], code: string, unsaved = new Set<string>()): LabUpload[] {
+  const tags = tagsFromRows(helpers.find((h) => h.code === code)?.observations ?? []);
+  const others = [rows.observations, ...helpers.filter((h) => h.code !== code).map((h) => h.observations)];
+  const human = humanPhotos(...others);
+  const taken = new Set(others.flatMap((list) => list.map((o) => o.mediaID)));
+  const photos = new Map<string, Media[]>();
+  for (const m of rows.media) {
+    const mine = tags.has(m.mediaID) || unsaved.has(m.mediaID);
+    if (m.filePublic !== 'true' || !m.filePath.startsWith(`Media/${m.mediaID}/`) || human.has(m.mediaID) || (taken.has(m.mediaID) && !mine)) continue;
+    const list = photos.get(m.deploymentID);
+    if (list) list.push(m);
+    else photos.set(m.deploymentID, [m]);
+  }
+  return ownCards(rows.deployments).flatMap((deployment) => {
+    const left = photos.get(deployment.deploymentID);
+    return left ? [{ deployment, photos: left, tags }] : [];
+  });
+}
+
+const PEOPLE = 4;
+
+/** `failed` names the people whose uploads couldn't be read; the others' are still here. */
+export type LabCards = { cards: CardSummary[]; failed: LabMember[] };
+
+/** Everyone else's uploads this person may tag, newest first. */
+export async function readLabCards(session: Session, species: Species[]): Promise<LabCards> {
+  const { tagging, people } = await readLab(session);
+  if (!tagging) return { cards: [], failed: [] };
+  const failed: LabMember[] = [];
+  const cards = await limited(people, PEOPLE, async (by) => {
+    try {
+      const rows = await readPackageCached(by.bucket);
+      const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations);
+      return labUploads(rows, helpers, session.code).map((u) => summaryOf(u.deployment, u.photos, u.tags, by));
+    } catch {
+      failed.push(by);
+      return [];
+    }
+  });
+  return { cards: cards.flat().sort((a, b) => newestFirst(a.deployment, b.deployment)), failed };
+}
+
+/** The last read's cards with this one's over them: a person whose package couldn't be read this time keeps what was shown. */
+export function keepShown(shown: LabCards | null, next: LabCards): LabCards {
+  const failed = new Set(next.failed.map((p) => p.code));
+  const kept = shown?.cards.filter((c) => c.by && failed.has(c.by.code)) ?? [];
+  if (!kept.length) return next;
+  return { ...next, cards: [...next.cards, ...kept].sort((a, b) => newestFirst(a.deployment, b.deployment)) };
+}
+
+/** Someone else's upload. Null when it isn't there, or nothing in it is left for this person. */
+export async function loadLabCard(session: Session, owner: string, deploymentID: string, species: Species[]): Promise<Card | null> {
+  const { tagging, people } = await readLab(session);
+  const lab = tagging && people.find((p) => p.code === owner);
+  if (!lab) return null;
+  const rows = await readPackageCached(lab.bucket);
+  const helpers = await helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID);
+  const unsaved = new Set(Object.keys(readDraft(draftKey(session.code, deploymentID, owner))));
+  const upload = labUploads(rows, helpers, session.code, unsaved).find((u) => u.deployment.deploymentID === deploymentID);
+  if (!upload) return null;
+  const { deployment, tags } = upload;
+  const photos = [...upload.photos].sort(byTime);
+  return {
+    deployment,
+    photos,
+    tags: new Map(photos.flatMap((m) => (tags.has(m.mediaID) ? [[m.mediaID, tags.get(m.mediaID)!]] : []))),
+    own: false,
+    imageUrl: bucketImages(lab.bucket, new Map(photos.map((m) => [m.mediaID, m.filePath]))),
+    site: {
+      cards: new Set(rows.deployments.filter((d) => d.locationID === deployment.locationID).map((d) => d.deploymentID)),
+      observations: withHelperTags(rows, helpers),
+    },
+    lab,
+  };
+}

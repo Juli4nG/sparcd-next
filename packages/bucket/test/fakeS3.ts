@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // A path-style S3 stand-in for `fetch`: objects in a Map, enough of
 // ListObjectsV2 and multipart for the client, every request recorded.
 export function fakeS3() {
@@ -6,6 +8,8 @@ export function fakeS3() {
   const requests: { method: string; url: URL; headers: Headers; body: Uint8Array }[] = [];
   const failures: number[] = [];
   const xml = (s: string) => new Response(s, { headers: { 'content-type': 'application/xml' } });
+
+  const tagOf = (body: Uint8Array) => `"${createHash('md5').update(body).digest('hex')}"`;
 
   async function fetch(input: Request): Promise<Response> {
     const url = new URL(input.url);
@@ -30,7 +34,9 @@ export function fakeS3() {
     }
     if (input.method === 'GET') {
       const o = objects.get(key);
-      return o ? new Response(o.body) : new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 });
+      const etag = o && tagOf(o.body);
+      if (etag && input.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { etag } });
+      return o ? new Response(o.body, { headers: { etag: etag! } }) : new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 });
     }
     const exists = input.headers.get('if-none-match') === '*' && objects.has(key);
     if (input.method === 'POST' && q.has('uploads')) {
@@ -48,7 +54,9 @@ export function fakeS3() {
       return xml('<CompleteMultipartUploadResult/>');
     }
     if (input.method === 'DELETE') return new Response(null, { status: 204 });
-    if (exists) return new Response('', { status: 412 });
+    const ifMatch = input.headers.get('if-match');
+    const old = objects.get(key);
+    if (exists || (ifMatch && (!old || tagOf(old.body) !== ifMatch))) return new Response('', { status: 412 });
     objects.set(key, { body, contentType: input.headers.get('content-type') ?? '' });
     return new Response('');
   }

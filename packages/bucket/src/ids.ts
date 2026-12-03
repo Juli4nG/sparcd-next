@@ -12,6 +12,9 @@ export const deploymentId = (locationID: string, date: string): string => `${loc
 /** `n` counts from 1 within one photo. */
 export const observationId = (mediaID: string, code: string, n: number): string => `${mediaID}-${code}-${n}`;
 
+/** The `n` of an observationID. Rows sort as text in a file, so `-10` comes before `-2` there. */
+export const observationNumber = (observationID: string): number => Number(observationID.slice(observationID.lastIndexOf('-') + 1));
+
 /** Shared by every row of a burst tagged at once. */
 export const burstEventId = (deploymentID: string, firstMediaID: string): string =>
   `${deploymentID}-${firstMediaID.slice(0, 12)}`;

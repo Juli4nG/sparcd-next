@@ -1,0 +1,118 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { expect, test, type Page, type Response } from '@playwright/test';
+import { AwsClient } from 'aws4fetch';
+import { openAdmin } from '../../apps/gate/cli.mjs';
+import { ORIGIN, localGateEnv } from '../../apps/gate/local/up.mjs';
+import { makeFolder, type Folder } from './photos';
+import { person } from './person';
+import { photoShown, signIn, tagFromFilter, uploadFolder } from './tagging';
+
+// Lea uploads, Gus sees it with no link and tags in it, and Lea takes his tags. Each step builds on the one before.
+test.describe.configure({ mode: 'serial' });
+
+const SPECIES_PICTURES = /^https:\/\/arizona\.box\.com\//;
+const EMPTY_SHA = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const SETTINGS = join(import.meta.dirname, '..', '..', 'apps', 'gate', 'settings-example', 'lab.json');
+/** The gate keeps `labTagging` and each owner's public photos for 30 s, and Home reads again every 20 s. */
+const SETTLES = 60_000;
+
+let lea: Page;
+let gus: Page;
+let folder: Folder;
+const tagSaves: Response[] = [];
+const helper = () => person('labHelper').code;
+
+async function labTagging(on: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), 'sparcd-lab-'));
+  const file = join(dir, 'lab.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(SETTINGS, 'utf8')), labTagging: on }));
+  await openAdmin(localGateEnv()).putSettings([file]);
+  rmSync(dir, { recursive: true, force: true });
+  const { code, password } = person('labHelper');
+  const aws = new AwsClient({ accessKeyId: code, secretAccessKey: password, service: 's3', region: 'us-east-1' });
+  const tagging = async () => (await (await aws.fetch(`${ORIGIN}/-/lab`, { headers: { 'x-amz-content-sha256': EMPTY_SHA } })).json()).tagging;
+  await expect.poll(tagging, { timeout: SETTLES }).toBe(on);
+}
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(2 * SETTLES);
+  // Two contexts, so each keeps its own sign-in.
+  lea = await (await browser.newContext()).newPage();
+  gus = await (await browser.newContext()).newPage();
+  for (const page of [lea, gus]) await page.context().route(SPECIES_PICTURES, (route) => route.abort());
+  gus.on('response', (r) => r.request().method() === 'PUT' && tagSaves.push(r));
+  folder = await makeFolder(lea, 'owl-canyon', 3, 12);
+  await labTagging(true);
+});
+
+test.afterAll(async () => {
+  test.setTimeout(2 * SETTLES);
+  await lea?.context().close();
+  await gus?.context().close();
+  if (folder) rmSync(dirname(folder.dir), { recursive: true, force: true });
+  await labTagging(false);
+});
+
+/** Lea's upload on Gus's Home; other people's uploads in the local stack may be listed too. */
+const leasRow = () => gus.getByTestId('lab-row').filter({ hasText: 'Uploaded by Lea' });
+
+test('Lea uploads three photos, and Gus sees them with no link', async () => {
+  await uploadFolder(lea, 'labOwner', folder);
+  await gus.goto('/tag/');
+  await signIn(gus, 'labHelper');
+  await expect(leasRow()).toHaveCount(1);
+  await expect(leasRow()).toContainText('3 left');
+  await expect(gus.getByTestId('card-row')).toHaveCount(0);
+  await expect(gus.getByRole('link', { name: 'Tag photos' })).toBeVisible();
+});
+
+test("Gus tags two of them, saving only his tags file in Lea's storage, and a reload keeps the place", async () => {
+  await leasRow().getByRole('link').click();
+  await expect(gus.getByText(/^Uploaded by Lea\./)).toBeVisible();
+  await expect(gus.getByRole('button', { name: 'Share' })).toHaveCount(0);
+  await tagFromFilter(gus, 1, 'Bobcat');
+  await tagFromFilter(gus, 2, 'Coyote');
+  await expect(gus.getByTestId('progress')).toContainText('2 / 3 tagged');
+  await expect(gus.locator('[data-save-status]')).toHaveText('Saved ✓');
+  const path = new RegExp(`^/sparcd-next-${person('labOwner').code}/tags/[a-z0-9-]+_\\d{4}-\\d{2}-\\d{2}/${helper()}\\.csv$`);
+  expect(tagSaves.length).toBeGreaterThan(0);
+  for (const r of tagSaves) {
+    expect(new URL(r.url()).pathname).toMatch(path);
+    expect(r.status()).toBe(200);
+  }
+  expect(new URL(gus.url()).hash).toMatch(new RegExp(`^#lab=${person('labOwner').code}/[a-z0-9-]+_`));
+  await gus.reload();
+  await expect(gus.getByTestId('progress')).toContainText('2 / 3 tagged');
+  await photoShown(gus, 3);
+  await gus.getByRole('link', { name: 'Back to uploads' }).click();
+  await expect(leasRow()).toContainText('1 left');
+});
+
+test("Lea sees Gus's tags on Home and uses them", async () => {
+  await lea.goto('/tag/');
+  const row = lea.getByTestId('card-row');
+  await expect(row.getByTestId('helpers')).toHaveText(`${helper()} tagged 2, all waiting for you`);
+  await expect(row).toContainText('3 left');
+  await row.getByRole('link').click();
+  await photoShown(lea, 1);
+  const offers = lea.getByRole('list', { name: "Others' tags on this photo" });
+  await expect(offers).toContainText(`${helper()}: Bobcat`);
+  await lea.getByRole('button', { name: `Use ${helper()}'s tags on 2 untagged photos` }).click();
+  await expect(lea.getByTestId('progress')).toContainText('2 / 3 tagged');
+  await expect(lea.locator('[data-save-status]')).toHaveText('Saved ✓');
+});
+
+test("a photo Lea tags Human leaves Gus's Home by itself", async () => {
+  test.setTimeout(2 * SETTLES);
+  await expect(leasRow()).toContainText('1 left');
+  await lea.keyboard.press('ArrowRight');
+  await lea.keyboard.press('ArrowRight');
+  await tagFromFilter(lea, 3, 'Human');
+  await expect(lea.locator('[data-save-status]')).toHaveText('Saved ✓');
+  // His own two tags stay his, so the upload is done for him.
+  await expect(leasRow()).toHaveCount(0, { timeout: SETTLES });
+  await gus.getByRole('button', { name: /^Tagged/ }).click();
+  await expect(leasRow()).toContainText('Done');
+});

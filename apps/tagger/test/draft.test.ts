@@ -33,6 +33,7 @@ describe('the draft kept in the browser', () => {
 
   it('is named by the person and the card', () => {
     expect(draftKey('ana', 'juniper-draw_2026-11-17')).toBe('sparcd-next.tagger.draft.ana.juniper-draw_2026-11-17');
+    expect(draftKey('ana', 'juniper-draw_2026-11-17', 'ben')).toBe('sparcd-next.tagger.draft.ana.ben/juniper-draw_2026-11-17');
   });
 
   it('writes the edits and reads them back', () => {

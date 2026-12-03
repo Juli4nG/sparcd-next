@@ -3,8 +3,8 @@ import { join } from 'node:path';
 
 export const PERSON_FILE = join(import.meta.dirname, '..', '.auth', 'person.json');
 
-/** `tester` runs the main flow; `owner` shares an upload with `helper`. */
-export const PEOPLE = { tester: ['e2e', 'E2E Tester'], owner: ['ana', 'Ana'], helper: ['ben', 'Ben'] } as const;
+/** `tester` runs the main flow; `owner` shares an upload with `helper`; `labOwner` and `labHelper` tag together in the lab. */
+export const PEOPLE = { tester: ['e2e', 'E2E Tester'], owner: ['ana', 'Ana'], helper: ['ben', 'Ben'], labOwner: ['lea', 'Lea'], labHelper: ['gus', 'Gus'] } as const;
 
 export type Role = keyof typeof PEOPLE;
 

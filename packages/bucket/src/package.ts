@@ -11,7 +11,7 @@ export type About = { personName: string; lab: Lab };
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 /** One writer per bucket across this browser's tabs (the Uploader and the Tagger share an origin). */
-const exclusive = <T>(bucket: Bucket, fn: () => Promise<T>): Promise<T> =>
+export const exclusive = <T>(bucket: Bucket, fn: () => Promise<T>): Promise<T> =>
   globalThis.navigator?.locks ? (navigator.locks.request(`sparcd-next:${bucket.name}`, fn) as Promise<T>) : fn();
 
 async function readFile<T extends Table>(bucket: Bucket, table: T) {
@@ -28,6 +28,19 @@ export async function readPackage(bucket: Bucket): Promise<PackageRows> {
     readTable(bucket, 'deployments'),
     readTable(bucket, 'media'),
     readTable(bucket, 'observations'),
+  ]);
+  return { deployments, media, observations };
+}
+
+const cachedTable = async <T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T]> =>
+  (await bucket.getCached(`${table}.csv`, (text) => parseTable(table, text))) ?? ([] as unknown as PackageRows[T]);
+
+/** `readPackage` for a screen that reads it again and again: a table that hasn't changed isn't downloaded or parsed again. */
+export async function readPackageCached(bucket: Bucket): Promise<PackageRows> {
+  const [deployments, media, observations] = await Promise.all([
+    cachedTable(bucket, 'deployments'),
+    cachedTable(bucket, 'media'),
+    cachedTable(bucket, 'observations'),
   ]);
   return { deployments, media, observations };
 }

@@ -384,7 +384,8 @@ It's rewritten whenever the CSVs change.
     to 192 MiB together; one bigger file goes alone.
   - Ceph ignores `If-None-Match` on CompleteMultipartUpload, so multipart
     under `Media/` would allow overwrites. The gate refuses it.
-- **Checkpoints.** The Uploader writes CSV rows every 250 photos and at the end.
+- **Checkpoints.** The Uploader writes CSV rows after the first 25 photos, then
+  every 250, and at the end.
   A row is written only once all three of its files are stored.
 - **Resume.** At the start, the Uploader lists `Media/` once. A photo whose
   `mediaID` is in `media.csv` is skipped. A photo with all three files stored
@@ -498,25 +499,36 @@ as its rows are in the owner's package.
 
 - The gate lets lab members read the owner's three tables and public photos
   (GATE.md), so nothing is copied: no share package, no signed links, and no
-  rows in the helper's own package. Positions are the ones in the owner's
-  `deployments.csv`, so a lab that rounds its sites is rounded here too. A
-  volunteer's own site keeps the position they gave.
-- Only photos and videos with `filePublic=true` and no stored `human`
-  observation are offered to others.
+  rows in the helper's own package. `media.csv` and `observations.csv` come as
+  stored. `deployments.csv` is rebuilt for them: positions rounded, and no
+  `share:` rows.
+- Only photos and videos with `filePublic=true`, no `human` observation and a
+  `filePath` under `Media/<their own mediaID>/` are offered to others. A
+  `human` observation counts whoever made it, the owner or any helper, and
+  whoever's tags win below; the helper who made it still has the photo.
 - A helper's tags on an upload are one file in the owner's bucket,
   `tags/<deploymentID>/<helper code>.csv`: the `observations.csv` header and
   that helper's current rows for the upload, with the owner's deploymentIDs.
-  The helper's Tagger rewrites the whole file on each save; this file is the
-  only copy, so a failed write is a failed save and is retried.
+  This file is the only copy, so a failed write is a failed save and is
+  retried. Each save reads the file and its ETag, replaces the rows of the
+  photos edited in that save, and writes the whole file with `If-Match` (or
+  `If-None-Match: *` when there was none). On a 412 it reads the file again and
+  reapplies the same photos, a few times at most, then fails.
 - A photo is left for a helper to tag when neither the owner nor another
   helper has tagged it. Photos they tagged themselves stay theirs to change.
 - Copies already made from a share (`share:<id>` deployments) belong to the
   person who was sent the share and aren't offered again.
 
 **Reading tags with helpers' included.** The owner's rows win, photo by photo.
-For a photo the owner hasn't tagged, the tags of the helper who tagged it last
-(`classificationTimestamp`) count, with `classifiedBy` the code in the file's
-name. `helperObservations` in `@sparcd/bucket` is the one reader of these
-files, shares' included; it drops rows a package can't hold, as for a share's
-drop box. The owner's Tagger offers them to adopt, which writes ordinary owner
+For a photo the owner hasn't tagged, one helper's whole set of tags counts: the
+set whose latest `classificationTimestamp` is newest, a time in the future
+counting as the oldest, and on a tie the code that sorts first. A helper who
+untags a photo withdraws only their own set, and the next helper's counts.
+
+`helperObservations` in `@sparcd/bucket` is the one reader of these files,
+shares' included. It keeps only a row's `observationType`, `scientificName`,
+`count` and `classificationTimestamp`, checked as for a share's drop box, and
+rebuilds the rest from the owner's media row and the code in the file's name,
+which is the `classifiedBy`. `eventID` is empty. A file it can't use is
+skipped. The owner's Tagger offers them to adopt, which writes ordinary owner
 rows. The Explorer and the Admin app count them without adopting.
