@@ -389,7 +389,9 @@ test("a video the browser can't play shows its still, and tags", async () => {
   await expect(page.getByText("This video can't play in this browser.")).toBeVisible();
   await expect(page.locator('video')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
-  await page.getByRole('button', { name: 'Blank', exact: true }).click();
+  // The lab's name for Blank finds it.
+  await page.getByRole('textbox', { name: 'Filter species' }).fill('ghost');
+  await page.keyboard.press('Enter');
   await expect(page.getByTestId('receipt')).toContainText(/Video [2-4] marked blank/);
   await saved();
   await expect(page.getByTestId('progress')).toContainText('2 / 4 tagged');

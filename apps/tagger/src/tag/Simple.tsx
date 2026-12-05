@@ -116,7 +116,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
-  const pickable = useMemo(() => species.filter((s) => s.observationType !== 'blank').sort((a, b) => a.name.localeCompare(b.name)), [species]);
+  // The lab's blank entry is listed under its own name too (SPARC'd calls it Ghost), so looking for that name finds Blank.
+  const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
   const letters = useMemo(() => letterKeys(species), [species]);
   const [query, setQuery] = useState('');
   const results = useSpeciesResults(pickable, query);

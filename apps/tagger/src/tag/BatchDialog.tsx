@@ -23,10 +23,11 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
 }) {
   const [count, setCount] = useState(1);
   const [query, setQuery] = useState('');
-  const results = useSpeciesResults(pickable, query);
+  const noBlank = counts.untagged === 0;
+  const listed = noBlank ? pickable.filter((s) => s.observationType !== 'blank') : pickable;
+  const results = useSpeciesResults(listed, query);
   const filterInput = useRef<HTMLInputElement>(null);
   const searching = !!query.trim();
-  const noBlank = counts.untagged === 0;
   const pick = (s: Species) => {
     if (s.observationType !== 'blank') onPick(speciesTag(s, count));
     else if (!noBlank) onPick(NOTHING);
@@ -100,8 +101,8 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
               </span>
             </button>
             <div role="group" aria-label="All species" className="flex flex-col gap-1.5">
-              <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
-              <SpeciesRows species={pickable} applied={NO_TAGS} letters={letters} onPick={pick} />
+              <Kicker>All species ({listed.length.toLocaleString()})</Kicker>
+              <SpeciesRows species={listed} applied={NO_TAGS} letters={letters} onPick={pick} />
             </div>
           </>
         )}

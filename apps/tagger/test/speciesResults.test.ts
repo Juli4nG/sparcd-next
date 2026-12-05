@@ -3,10 +3,10 @@ import { expect, it } from 'vitest';
 import { parseSpecies } from '@sparcd/bucket';
 import { speciesFuse, speciesMatches } from '../src/lib/useSpeciesResults';
 
-// The example lab list, as the species panel holds it: no Blank, sorted by name.
-const species = parseSpecies(readFileSync(new URL('../../gate/settings-example/species.json', import.meta.url), 'utf8'))
-  .filter((s) => s.observationType !== 'blank')
-  .sort((a, b) => a.name.localeCompare(b.name));
+// The example lab list, as the species panel holds it: sorted by name, its blank entry (Ghost) included.
+const species = parseSpecies(readFileSync(new URL('../../gate/settings-example/species.json', import.meta.url), 'utf8')).sort((a, b) =>
+  a.name.localeCompare(b.name),
+);
 const fuse = speciesFuse(species);
 const top = (query: string, n = 1) => speciesMatches(fuse, query).slice(0, n).map((s) => s.name);
 
@@ -17,6 +17,7 @@ it.each([
   ['coy', 'Coyote'],
   ['hum', 'Human'],
   ['bob', 'Bobcat'],
+  ['gho', 'Ghost'],
 ])('Enter on "%s" tags %s', (query, name) => {
   expect(top(query)).toEqual([name]);
 });
