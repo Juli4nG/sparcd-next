@@ -12,6 +12,12 @@ export class OldError extends Error {
   }
 }
 
+/** The old server refused the login. */
+export const isRefusal = (err: unknown) => err instanceof OldError && (err.status === 401 || err.status === 403);
+
+/** No reply came (fetch throws a TypeError), or the server failed: what was asked for may still be there. */
+export const isOutOfReach = (err: unknown) => err instanceof TypeError || (err instanceof OldError && err.status >= 500);
+
 /** An object as read: its text and ETag; `'same'` when it still has the ETag asked with; null when it isn't there. */
 export type Read = { text: string; etag: string } | 'same' | null;
 

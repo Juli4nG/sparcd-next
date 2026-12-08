@@ -48,15 +48,37 @@ describe("a camera's embedded thumbnail", () => {
     expect(exifThumbnail(Uint8Array.of(0x89, 0x50, 0x4e, 0x47))).toBeNull();
     expect(exifThumbnail(jpeg(Uint8Array.of(1, 2, 3, 4)))).toBeNull();
   });
+
+  it('is looked for inside its EXIF segment only', () => {
+    // The thumbnail is inside the segment, but IFD1, which points at it, is past the segment's end.
+    const tiff = new Uint8Array(52);
+    const v = new DataView(tiff.buffer);
+    v.setUint16(0, 0x4949);
+    v.setUint16(2, 42, true);
+    v.setUint32(4, 8, true);
+    v.setUint16(8, 0, true);
+    v.setUint32(10, 22, true);
+    tiff.set(THUMB, 14);
+    v.setUint16(22, 2, true);
+    for (const [at, tag, value] of [[24, 0x0201, 14], [36, 0x0202, THUMB.length]]) {
+      v.setUint16(at, tag, true);
+      v.setUint16(at + 2, 4, true);
+      v.setUint32(at + 4, 1, true);
+      v.setUint32(at + 8, value, true);
+    }
+    const app1 = [0xff, 0xe1, 0, 8 + 22, ...new TextEncoder().encode('Exif'), 0, 0, ...tiff];
+    expect(exifThumbnail(Uint8Array.from([0xff, 0xd8, ...app1, 0xff, 0xd9]))).toBeNull();
+  });
 });
 
 describe("an old photo's grid picture", () => {
-  function source(photo: Uint8Array, kept?: Blob) {
+  function source(photo: Uint8Array, kept?: Blob, decodes = true) {
     const s = {
       kept: vi.fn(async () => kept),
       keep: vi.fn(),
       fetch: vi.fn(async (_signal: AbortSignal, range?: string) => new Response((range ? photo.slice(0, HEAD_BYTES) : photo) as Uint8Array<ArrayBuffer>)),
       shrink: vi.fn(async (_original: Blob) => new Blob(['small'])),
+      decodes: vi.fn(async (_picture: Blob) => decodes),
     } satisfies ThumbSource;
     return s;
   }
@@ -86,6 +108,14 @@ describe("an old photo's grid picture", () => {
     expect(s.fetch.mock.calls.map((c) => c[1])).toEqual([`bytes=0-${HEAD_BYTES - 1}`, undefined]);
     expect(await bytes(s.shrink.mock.calls[0][0])).toEqual(photo);
     expect(s.keep).toHaveBeenCalledWith(thumb);
+  });
+
+  it("is the photo made small when its camera's own doesn't decode, and only that is kept", async () => {
+    const s = source(jpeg(THUMB), undefined, false);
+    const thumb = await oldThumbnail(s, new AbortController().signal);
+    expect(await bytes(s.decodes.mock.calls[0][0])).toEqual(THUMB);
+    expect(await thumb.text()).toBe('small');
+    expect(s.keep.mock.calls).toEqual([[thumb]]);
   });
 
   it('asks for nothing once its tile has gone', async () => {

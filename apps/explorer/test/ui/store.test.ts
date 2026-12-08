@@ -75,6 +75,15 @@ describe('a read', () => {
     expect(useStore.getState().model).not.toBe(before);
   });
 
+  it('keeps the model and the map highlight when no old data is let go', () => {
+    open(alpha, bravo);
+    const before = useStore.getState().model;
+    useStore.getState().setHighlight([0]);
+    useStore.getState().setOld(null);
+    expect(useStore.getState().model).toBe(before);
+    expect(useStore.getState().highlight).toEqual([0]);
+  });
+
   it('carries the filters, and keeps "only these" when a new person brings more', () => {
     open(alpha, bravo);
     const two = useStore.getState().model!;

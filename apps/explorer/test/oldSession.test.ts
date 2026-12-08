@@ -5,7 +5,7 @@
 import { serializeDeployments, serializeMedia } from '@sparcd/camtrap';
 import type { Session } from '@sparcd/bucket';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { keepUpload } from '../src/old/cache';
+import { MAX_THUMBS, keepThumb, keepUpload, keptThumb } from '../src/old/cache';
 import { converter, uploadId } from '../src/old/load';
 import {
   cancelOld,
@@ -22,7 +22,7 @@ import {
 import { useStore } from '../src/store';
 
 // The browser pieces the bridge uses: this tab's storage, IndexedDB, and the channels between tabs.
-const { tab, local, stores, otherTab } = vi.hoisted(() => {
+const { tab, local, stores, otherTab, closeOtherTabs } = vi.hoisted(() => {
   const storage = () => {
     const data = new Map<string, string>();
     return {
@@ -53,6 +53,21 @@ const { tab, local, stores, otherTab } = vi.hoisted(() => {
       put: (v: unknown, k: string) => request(() => void data.set(k, v)),
       delete: (k: string) => request(() => void data.delete(k)),
       clear: () => request(() => data.clear()),
+      count: () => request(() => data.size),
+      // The one index: thumbnails by when they were kept.
+      index: () => ({
+        openCursor: () => {
+          const byAge = [...data].sort(([, a], [, b]) => (a as { at: number }).at - (b as { at: number }).at);
+          const r: { result?: unknown; onsuccess?: () => void } = {};
+          const at = (i: number) =>
+            queueMicrotask(() => {
+              r.result = i < byAge.length ? { delete: () => data.delete(byAge[i][0]), continue: () => at(i + 1) } : null;
+              r.onsuccess?.();
+            });
+          at(0);
+          return r;
+        },
+      }),
     };
   };
   const db = {
@@ -82,7 +97,11 @@ const { tab, local, stores, otherTab } = vi.hoisted(() => {
   vi.stubGlobal('localStorage', local);
   vi.stubGlobal('indexedDB', { open: () => request(() => db) });
   vi.stubGlobal('BroadcastChannel', Channel);
-  return { tab, local, stores, otherTab: (name: string) => new Channel(name) };
+  // Tabs a test opens close before the next test.
+  const opened: Channel[] = [];
+  const otherTab = (name: string) => opened[opened.push(new Channel(name)) - 1];
+  const closeOtherTabs = () => opened.splice(0).forEach((c) => channels.delete(c));
+  return { tab, local, stores, otherTab, closeOtherTabs };
 });
 
 const ENDPOINT = 'https://old.example.org';
@@ -96,8 +115,21 @@ const SESSION = { code: 'ana', name: 'Ana', settings: { getText: async () => nul
 
 const kept = (name: string) => stores.get(name)?.size ?? 0;
 
-/** Old storage with one collection of one upload, answering 304 to its ETag; every request is kept. */
-function oldStorage(hold?: Promise<void>): Request[] {
+const unchanged = (req: Request) => (req.headers.get('if-none-match') === '"1"' ? new Response(null, { status: 304 }) : new Response('', { status: 404 }));
+
+const named = () => new Response('{"nameProperty":"Canyon Cameras"}', { headers: { etag: '"1"' } });
+
+/**
+ * Old storage with `buckets` (one collection of one upload), answering its
+ * collection.json with `collection` and its upload's files with `upload`, by
+ * default 304 to their ETag; every request is kept.
+ */
+function oldStorage({
+  hold,
+  buckets = [BUCKET],
+  collection = named,
+  upload = unchanged,
+}: { hold?: Promise<void>; buckets?: string[]; collection?: () => Response; upload?: (req: Request) => Response } = {}): Request[] {
   const requests: Request[] = [];
   vi.stubGlobal(
     'fetch',
@@ -105,10 +137,10 @@ function oldStorage(hold?: Promise<void>): Request[] {
       requests.push(req);
       await hold;
       const url = new URL(req.url);
-      if (url.pathname.endsWith('/collection.json')) return new Response('{"nameProperty":"Canyon Cameras"}', { headers: { etag: '"1"' } });
+      if (url.pathname.endsWith('/collection.json')) return collection();
       if (url.searchParams.get('list-type')) return new Response(`<ListBucketResult><CommonPrefixes><Prefix>${UPLOAD}</Prefix></CommonPrefixes></ListBucketResult>`);
-      if (url.pathname.includes('/Uploads/')) return req.headers.get('if-none-match') === '"1"' ? new Response(null, { status: 304 }) : new Response('', { status: 404 });
-      return new Response(`<ListAllMyBucketsResult><Buckets><Bucket><Name>${BUCKET}</Name></Bucket></Buckets></ListAllMyBucketsResult>`);
+      if (url.pathname.includes('/Uploads/')) return upload(req);
+      return new Response(`<ListAllMyBucketsResult><Buckets>${buckets.map((b) => `<Bucket><Name>${b}</Name></Bucket>`).join('')}</Buckets></ListAllMyBucketsResult>`);
     }),
   );
   return requests;
@@ -129,7 +161,10 @@ const saved = (over: object = {}) =>
 
 const settle = () => new Promise((r) => setTimeout(r));
 
+type Ask = { type: 'ask'; id: string; owner: string; endpoint: string };
+
 beforeEach(async () => {
+  closeOtherTabs();
   signOutOld();
   await settle();
   tab.clear();
@@ -204,7 +239,7 @@ describe('after a reload', () => {
     await keepUpload(upload, new AbortController().signal);
     tab.setItem(LOGIN_KEY, saved());
     let answer!: () => void;
-    const requests = oldStorage(new Promise((r) => (answer = r)));
+    const requests = oldStorage({ hold: new Promise((r) => (answer = r)) });
     const restoring = restoreOld(SESSION, ENDPOINT);
     await vi.waitFor(() => expect(useStore.getState().old).not.toBeNull());
     const shown = useStore.getState().old!;
@@ -219,32 +254,109 @@ describe('after a reload', () => {
     expect(asked.map((r) => r.headers.get('if-none-match'))).toEqual(['"1"', '"1"', '"1"', '"1"']);
   });
 
-  it('skips a kept upload whose photos are all outside the dates', async () => {
+  it('checks a kept upload whose photos are all outside the dates with its ETags only', async () => {
     await keepUpload(await keptUpload(), new AbortController().signal);
     tab.setItem(LOGIN_KEY, saved({ from: '2023-01-01', to: '2023-12-31' }));
     const requests = oldStorage();
     await restoreOld(SESSION, ENDPOINT);
-    expect(requests.some((r) => r.url.includes('UploadMeta.json'))).toBe(false);
+    const asked = requests.filter((r) => r.url.includes('/Uploads/') && !r.url.includes('list-type'));
+    expect(asked.map((r) => r.headers.get('if-none-match'))).toEqual(['"1"', '"1"', '"1"', '"1"']);
     expect(useStore.getState().old!.people[0].rows.media).toHaveLength(0);
+  });
+
+  it('lets a picked collection the old login no longer lists go from what is shown, the picks and this device', async () => {
+    await keepUpload(await keptUpload(), new AbortController().signal);
+    tab.setItem(LOGIN_KEY, saved());
+    // Out of reach for now: it stays.
+    oldStorage({ collection: () => new Response('', { status: 503 }) });
+    await restoreOld(SESSION, ENDPOINT);
+    expect(useStore.getState().old!.people[0].rows.media).toHaveLength(1);
+    expect(useOld.getState().picked).toEqual([UUID]);
+    signOutOld(false);
+    await settle();
+    await keepUpload(await keptUpload(), new AbortController().signal);
+    tab.setItem(LOGIN_KEY, saved());
+    oldStorage({ buckets: [] });
+    await restoreOld(SESSION, ENDPOINT);
+    expect(useStore.getState().old).toBeNull();
+    expect(useOld.getState().picked).toEqual([]);
+    expect(JSON.parse(tab.getItem(LOGIN_KEY)!).picked).toEqual([]);
+    expect(JSON.parse(local.getItem('sparcd-next.old-sparcd-picks')!).picked).toEqual([]);
+    await settle();
+    expect(kept('uploads')).toBe(0);
+  });
+
+  it('lets an upload the old login may no longer read go, and keeps one out of reach', async () => {
+    for (const [status, rows] of [[503, 1], [403, 0]]) {
+      await keepUpload(await keptUpload(), new AbortController().signal);
+      tab.setItem(LOGIN_KEY, saved());
+      oldStorage({ upload: () => new Response('', { status }) });
+      await restoreOld(SESSION, ENDPOINT);
+      expect(useStore.getState().old!.people[0].rows.media).toHaveLength(rows);
+      await settle();
+      expect(kept('uploads')).toBe(rows);
+      signOutOld();
+      await settle();
+    }
   });
 });
 
 describe('a new tab', () => {
-  it("gets the old login from a tab that has it, for the same Next person only, and never in localStorage", async () => {
+  it('asks for the old login as its Next person and old server, takes only the reply to its ask, and never keeps it in localStorage', async () => {
     oldStorage();
     const other = otherTab('sparcd-next-old-sparcd');
-    let owner = 'ben';
+    const asked: Ask[] = [];
     other.addEventListener('message', ({ data }) => {
-      if ((data as { type: string }).type === 'ask') other.postMessage({ type: 'login', saved: JSON.parse(saved({ owner })) });
+      const ask = data as Ask;
+      if (ask.type !== 'ask') return;
+      asked.push(ask);
+      other.postMessage({ type: 'login', id: `not-${ask.id}`, saved: JSON.parse(saved({ login: 'someone-else' })) });
+      other.postMessage({ type: 'login', id: ask.id, saved: JSON.parse(saved({ picked: undefined })) });
     });
     followOtherTabs()();
     await restoreOld(SESSION, ENDPOINT);
-    expect(useOld.getState().server).toBeNull();
-    owner = 'ana';
-    await restoreOld(SESSION, ENDPOINT);
+    expect(asked).toEqual([{ type: 'ask', id: expect.any(String), owner: 'ana', endpoint: ENDPOINT }]);
     expect(useOld.getState().server?.login).toBe('oldlogin');
     expect(tab.getItem(LOGIN_KEY)).toContain('oldpass');
     expect(local.values().join()).not.toContain('oldpass');
+  });
+
+  it('hands its old login only to a tab signed in to Next as the same person, for the same old server', async () => {
+    oldStorage();
+    followOtherTabs()();
+    await signInOld(ENDPOINT, 'oldlogin', 'oldpass');
+    const other = otherTab('sparcd-next-old-sparcd');
+    const replies: { id: string; saved: { password: string } }[] = [];
+    other.addEventListener('message', ({ data }) => replies.push(data as (typeof replies)[number]));
+    other.postMessage({ type: 'ask', id: '1', owner: 'ben', endpoint: ENDPOINT });
+    other.postMessage({ type: 'ask', id: '2', owner: 'ana', endpoint: 'https://other.example.org' });
+    other.postMessage({ type: 'ask', id: '3', owner: 'ana', endpoint: ENDPOINT });
+    expect(replies.map((r) => [r.id, r.saved.password])).toEqual([['3', 'oldpass']]);
+  });
+
+  it('brings no old login back from a reply landing after the old sign-out or another Next sign-in, and waits for no other ask', async () => {
+    oldStorage();
+    const other = otherTab('sparcd-next-old-sparcd');
+    const asked: Ask[] = [];
+    other.addEventListener('message', ({ data }) => (data as Ask).type === 'ask' && asked.push(data as Ask));
+    const reply = (ask: Ask) => other.postMessage({ type: 'login', id: ask.id, saved: JSON.parse(saved({ picked: undefined })) });
+    for (const end of [() => signOutOld(), () => useStore.getState().setSession({ ...SESSION, code: 'ben' } as Session)]) {
+      asked.length = 0;
+      useStore.getState().setSession(SESSION);
+      const restoring = restoreOld(SESSION, ENDPOINT);
+      end();
+      await restoring;
+      reply(asked[0]);
+      expect(useOld.getState().server).toBeNull();
+      expect(tab.getItem(LOGIN_KEY)).toBeNull();
+    }
+    // Two at once: each is answered by its own reply, not left to time out.
+    asked.length = 0;
+    useStore.getState().setSession(SESSION);
+    const both = Promise.all([restoreOld(SESSION, ENDPOINT), restoreOld(SESSION, ENDPOINT)]);
+    asked.forEach(reply);
+    expect(await Promise.race([both.then(() => 'answered'), new Promise((r) => setTimeout(r, 100, 'timed out'))])).toBe('answered');
+    expect(useOld.getState().server?.login).toBe('oldlogin');
   });
 
   it('signs out of old SPARC\'d when another tab does, and tells the others when it does', async () => {
@@ -260,6 +372,20 @@ describe('a new tab', () => {
     await signInOld(ENDPOINT, 'oldlogin', 'oldpass');
     signOutOld();
     expect(heard).toContainEqual({ type: 'signout' });
+  });
+});
+
+describe('grid pictures kept on this device', () => {
+  it('are a set number at most, the oldest let go first', async () => {
+    const thumbs = new Map<string, unknown>();
+    stores.set('thumbs', thumbs);
+    const blob = new Blob(['small']);
+    for (let i = 0; i < MAX_THUMBS; i++) thumbs.set(`t${i}`, { at: i, blob });
+    await keepThumb('newest', blob, new AbortController().signal);
+    await settle();
+    expect(thumbs.size).toBe(MAX_THUMBS);
+    expect([thumbs.has('t0'), thumbs.has('t1')]).toEqual([false, true]);
+    expect(await keptThumb('newest')).toBe(blob);
   });
 });
 

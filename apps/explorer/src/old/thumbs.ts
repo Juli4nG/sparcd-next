@@ -22,7 +22,7 @@ export function exifThumbnail(bytes: Uint8Array): Uint8Array | null {
       if (marker >> 8 !== 0xff || marker === 0xffda) return null;
       const size = view.getUint16(at + 2);
       if (marker === 0xffe1 && view.getUint32(at + 4) === 0x45786966 && view.getUint16(at + 8) === 0) {
-        return inTiff(bytes, view, at + 10, Math.min(at + 2 + size, bytes.byteLength));
+        return inTiff(bytes.subarray(at + 10, at + 2 + size));
       }
       at += 2 + size;
     }
@@ -32,12 +32,14 @@ export function exifThumbnail(bytes: Uint8Array): Uint8Array | null {
   }
 }
 
-function inTiff(bytes: Uint8Array, view: DataView, tiff: number, end: number): Uint8Array | null {
-  const order = view.getUint16(tiff);
+/** The thumbnail in an APP1 segment's TIFF; a read past the segment throws. */
+function inTiff(tiff: Uint8Array): Uint8Array | null {
+  const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
+  const order = view.getUint16(0);
   if (order !== 0x4949 && order !== 0x4d4d) return null;
   const little = order === 0x4949;
-  const u16 = (at: number) => view.getUint16(tiff + at, little);
-  const u32 = (at: number) => view.getUint32(tiff + at, little);
+  const u16 = (at: number) => view.getUint16(at, little);
+  const u32 = (at: number) => view.getUint32(at, little);
   if (u16(2) !== 42) return null;
   const ifd0 = u32(4);
   const ifd1 = u32(ifd0 + 2 + u16(ifd0) * 12);
@@ -50,9 +52,8 @@ function inTiff(bytes: Uint8Array, view: DataView, tiff: number, end: number): U
     if (tag === 0x0201) offset = u32(entry + 8);
     else if (tag === 0x0202) length = u32(entry + 8);
   }
-  const start = tiff + offset;
-  if (!offset || !length || start + length > end) return null;
-  const thumb = bytes.subarray(start, start + length);
+  if (!offset || !length || offset + length > tiff.byteLength) return null;
+  const thumb = tiff.subarray(offset, offset + length);
   return thumb[0] === 0xff && thumb[1] === 0xd8 ? thumb : null;
 }
 
@@ -64,18 +65,33 @@ export type ThumbSource = {
   fetch(signal: AbortSignal, range?: string): Promise<Response>;
   /** The photo made `THUMB_PX` wide. */
   shrink(original: Blob): Promise<Blob>;
+  /** Whether a picture decodes. */
+  decodes(picture: Blob): Promise<boolean>;
 };
 
-/** An old photo's thumbnail: as kept, else the one its camera embedded, else the photo made small. Kept for next time. */
+/**
+ * An old photo's thumbnail: as kept, else the one its camera embedded when it
+ * decodes, else the photo made small. Kept for next time.
+ */
 export async function oldThumbnail(source: ThumbSource, signal: AbortSignal): Promise<Blob> {
   const had = await source.kept();
   if (had) return had;
   signal.throwIfAborted();
   const head = await source.fetch(signal, `bytes=0-${HEAD_BYTES - 1}`);
   const embedded = exifThumbnail(new Uint8Array(await head.arrayBuffer()));
-  const thumb = embedded ? new Blob([embedded as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }) : await source.shrink(await (await source.fetch(signal)).blob());
+  const small = embedded && new Blob([embedded as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' });
+  const thumb = small && (await source.decodes(small)) ? small : await source.shrink(await (await source.fetch(signal)).blob());
   source.keep(thumb);
   return thumb;
+}
+
+export async function decodes(picture: Blob): Promise<boolean> {
+  try {
+    (await createImageBitmap(picture)).close();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A photo `THUMB_PX` wide, as a small JPEG; the decoded original is let go at once. */

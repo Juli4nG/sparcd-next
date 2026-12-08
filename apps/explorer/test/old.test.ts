@@ -25,7 +25,7 @@ import { convertUpload, labSites, oldTimestamp, siteFinder, speciesMatcher, type
 import type { KeptUpload } from '../src/old/cache';
 import { datePresets, reachesPast } from '../src/old/dates';
 import { assemble, converter, loadCollections, readUpload, uploadId } from '../src/old/load';
-import { OldServer } from '../src/old/server';
+import { OldError, OldServer } from '../src/old/server';
 import { deployment, media, observation, person } from './support/fixtures';
 
 const UUID = '0c0ffee0-0000-4000-8000-00000000abcd';
@@ -570,7 +570,7 @@ describe('the old storage, read again', () => {
     expect(await reading).toBeNull();
   });
 
-  it("doesn't ask about a kept upload whose photos all fall outside the dates, and lets go of one no longer there", async () => {
+  it("doesn't wait for a kept upload whose photos all fell outside the dates, and lets go of one no longer there", async () => {
     const s = storage();
     const c = await conv();
     const kept = new Map<string, KeptUpload>();
@@ -579,14 +579,67 @@ describe('the old storage, read again', () => {
       kept.set(u.id, u);
     }
     s.asked.length = 0;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const read = s.read.getMockImplementation()!;
+    s.read.mockImplementation(async (bucket, k, etag) => {
+      if (k.startsWith(LATER)) await held;
+      return read(bucket, k, etag);
+    });
     const options = { from: '2024-01-01', to: '2024-12-31', kept, onProgress: () => {} };
-    const { data, changed } = await loadCollections(s.server, [canyon], c, options);
+    const { data, changed, later } = await loadCollections(s.server, [canyon], c, options);
     expect(changed).toBe(false);
-    expect(s.asked.map((a) => a.key).every((k) => k.startsWith(UPLOAD))).toBe(true);
     expect(data.people[0].rows.media.map((m) => m.fileName)).toEqual(['jan.jpg', 'mar.jpg']);
+    // Checked after the rest, with its ETags only.
+    release();
+    expect(await later).toBeNull();
+    expect(s.asked.filter((a) => a.key.startsWith(LATER)).map((a) => a.etag)).toEqual(['"1"', '"1"', '"1"', '"1"']);
 
     delete s.stored[`${LATER}UploadMeta.json`];
     expect((await loadCollections(s.server, [canyon], c, options)).changed).toBe(true);
+  });
+
+  it('brings in an upload skipped for its dates once its times, mended on the server, fit them', async () => {
+    const s = storage();
+    const c = await conv();
+    const u = (await readUpload(s.server, c, BUCKET, LATER, undefined))!;
+    s.stored[`${LATER}media.csv`] = oldMedia('XQZ07', [['old.jpg', '2024-05-01T08:00:00']]);
+    s.etags[`${LATER}media.csv`] = '"2"';
+    const options = { from: '2024-01-01', to: '2024-12-31', kept: new Map([[u.id, u]]), onProgress: () => {} };
+    const { data, later } = await loadCollections(s.server, [canyon], c, options);
+    expect(data.people[0].rows.media.map((m) => m.fileName)).toEqual(['jan.jpg', 'mar.jpg']);
+    expect((await later)!.people[0].rows.media.map((m) => m.fileName)).toEqual(['old.jpg', 'jan.jpg', 'mar.jpg']);
+  });
+
+  it('never skips a kept upload with no readable time, whatever the dates', async () => {
+    const s = storage();
+    s.stored[`${LATER}media.csv`] = oldMedia('XQZ07', [['old.jpg', '2022-02-30T08:00:00']]);
+    const c = await conv();
+    const u = (await readUpload(s.server, c, BUCKET, LATER, undefined))!;
+    expect(u.first).toBeNull();
+    s.asked.length = 0;
+    let total: number | null = null;
+    const options = { from: '2024-01-01', to: '2024-01-31', kept: new Map([[u.id, u]]), onProgress: (_: number, t: number | null) => (total = t) };
+    await loadCollections(s.server, [canyon], c, options);
+    // Both uploads were waited for, the kept one asked about with its ETags.
+    expect(total).toBe(2);
+    expect(s.asked.filter((a) => a.key.startsWith(LATER)).map((a) => a.etag)).toEqual(['"1"', '"1"', '"1"', '"1"']);
+  });
+
+  it('lets go of a kept upload the login may no longer read, and keeps one out of reach', async () => {
+    const s = storage();
+    const c = await conv();
+    const u = (await readUpload(s.server, c, BUCKET, UPLOAD, undefined))!;
+    const options = { from: '2024-01-01', to: '2024-12-31', kept: new Map([[u.id, u]]), onProgress: () => {} };
+    for (const [err, photos] of [[new TypeError('Failed to fetch'), 2], [new OldError(503), 2], [new OldError(403), 0]] as const) {
+      s.read.mockImplementation(async (_bucket, k) => {
+        if (k.startsWith(UPLOAD)) throw err;
+        return null;
+      });
+      const { data } = await loadCollections(s.server, [canyon], c, options);
+      expect(data.people[0].rows.media).toHaveLength(photos);
+      expect(data.failed).toBe(photos ? 0 : 1);
+    }
   });
 
   it('cuts kept uploads to the dates, and counts what the lab\'s lists lack', async () => {

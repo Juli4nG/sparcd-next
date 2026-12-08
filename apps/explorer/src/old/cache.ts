@@ -10,6 +10,12 @@ const OBJECTS = 'objects';
 const UPLOADS = 'uploads';
 const THUMBS = 'thumbs';
 const STORES = [OBJECTS, UPLOADS, THUMBS];
+/** The thumbnails' index by when each was kept. */
+const BY_AGE = 'at';
+/** Thumbnails kept at most, the oldest let go first, so they can't crowd out the converted uploads. */
+export const MAX_THUMBS = 20_000;
+
+type KeptThumb = { at: number; blob: Blob };
 
 export type Kept = { etag: string; text: string };
 
@@ -39,9 +45,13 @@ let opened: Promise<IDBDatabase | null> | null = null;
 function db(): Promise<IDBDatabase | null> {
   opened ??= new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB, 2);
+      const req = indexedDB.open(DB, 3);
       req.onupgradeneeded = () => {
-        for (const name of STORES) if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
+        const d = req.result;
+        for (const name of [OBJECTS, UPLOADS]) if (!d.objectStoreNames.contains(name)) d.createObjectStore(name);
+        // Version 2 kept thumbnails with no time to let the oldest go by.
+        if (d.objectStoreNames.contains(THUMBS)) d.deleteObjectStore(THUMBS);
+        d.createObjectStore(THUMBS).createIndex(BY_AGE, 'at');
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
@@ -81,8 +91,25 @@ export const keptUploads = async (): Promise<KeptUpload[]> => (await run<KeptUpl
 export const keepUpload = (upload: KeptUpload, session: AbortSignal): Promise<unknown> => write(UPLOADS, session, (s) => s.put(upload, upload.id));
 export const dropUpload = (id: string, session: AbortSignal): Promise<unknown> => write(UPLOADS, session, (s) => s.delete(id));
 
-export const keptThumb = (id: string): Promise<Blob | undefined> => run<Blob>(THUMBS, 'readonly', (s) => s.get(id));
-export const keepThumb = (id: string, thumb: Blob, session: AbortSignal): Promise<unknown> => write(THUMBS, session, (s) => s.put(thumb, id));
+export const keptThumb = async (id: string): Promise<Blob | undefined> => (await run<KeptThumb>(THUMBS, 'readonly', (s) => s.get(id)))?.blob;
+
+/** Keeps a thumbnail, and lets the oldest go past `MAX_THUMBS`. */
+export const keepThumb = (id: string, blob: Blob, session: AbortSignal): Promise<unknown> =>
+  write(THUMBS, session, (s) => {
+    const put = s.put({ at: Date.now(), blob } satisfies KeptThumb, id);
+    const count = s.count();
+    count.onsuccess = () => {
+      let over = count.result - MAX_THUMBS;
+      if (over <= 0) return;
+      const oldest = s.index(BY_AGE).openCursor();
+      oldest.onsuccess = () => {
+        if (!oldest.result || over-- <= 0) return;
+        oldest.result.delete();
+        oldest.result.continue();
+      };
+    };
+    return put;
+  });
 
 /** Nothing of the old storage stays on this device once its login is let go. */
 export const forgetAll = (): Promise<unknown> =>

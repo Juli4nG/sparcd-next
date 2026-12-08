@@ -7,7 +7,7 @@ import type { LoadedPerson } from '@/data/people';
 import { dropUpload, keepUpload, type KeptUpload } from './cache';
 import type { OldData } from './combine';
 import { convertUpload, labSites, siteFinder, speciesMatcher } from './convert';
-import type { OldServer, Read } from './server';
+import { isOutOfReach, isRefusal, type OldServer, type Read } from './server';
 
 /** Uploads, or collections, read at once; each upload asks for its four files together. */
 const IN_FLIGHT = 16;
@@ -22,10 +22,15 @@ const ALL_DATES = { from: '0000-01-01', to: '9999-12-31' };
 
 export type Collection = { uuid: string; bucket: string; name: string };
 
-/** The collections this login can read, by name. A bucket it can't read is counted in `skipped`. */
-export async function listCollections(server: OldServer): Promise<{ collections: Collection[]; skipped: number }> {
+/**
+ * The collections this login can read, by name. A bucket it can't read is
+ * counted in `skipped`; `unreached` of those may still be readable, as the
+ * server didn't answer or failed.
+ */
+export async function listCollections(server: OldServer): Promise<{ collections: Collection[]; skipped: number; unreached: number }> {
   const buckets = (await server.listBuckets()).filter((b) => BUCKET.test(b));
   let skipped = 0;
+  let unreached = 0;
   const found = await limited(buckets, IN_FLIGHT, async (bucket) => {
     const uuid = BUCKET.exec(bucket)![1];
     try {
@@ -33,13 +38,14 @@ export async function listCollections(server: OldServer): Promise<{ collections:
       if (text === null) throw new Error('no collection.json');
       const meta = JSON.parse(text) as { nameProperty?: string; name?: string };
       return { uuid, bucket, name: (meta.nameProperty || meta.name || uuid).trim() };
-    } catch {
+    } catch (err) {
       skipped++;
+      if (isOutOfReach(err)) unreached++;
       return null;
     }
   });
   const collections = found.filter((c) => c !== null).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.bucket.localeCompare(b.bucket));
-  return { collections, skipped };
+  return { collections, skipped, unreached };
 }
 
 /** An upload's key on this device: the server, the collection's bucket and the upload's prefix. */
@@ -169,6 +175,9 @@ export function assemble(endpoint: string, picked: Collection[], uploads: KeptUp
   return { people, species, from, to, failed, unknownSites: unknownSites.size, untimed };
 }
 
+/** An upload as listed, or as this device kept it when its collection couldn't be listed. */
+type Listed = { c: Collection; prefix: string; unlisted?: boolean };
+
 /** `done` of `total` uploads read; `total` is null while the collections are still being listed. */
 export type Progress = (done: number, total: number | null) => void;
 
@@ -184,56 +193,79 @@ export type LoadOptions = {
 
 /**
  * The picked collections' uploads between the dates. A kept upload whose
- * photos all fall outside them isn't asked about. `changed` is false when
- * every upload is as kept. What changed is kept, and what's gone let go.
+ * photos all fell outside them is checked after the rest and not waited for:
+ * `later` is the data again when one of those changed, else null. `changed`
+ * is false when every upload waited for is as kept. What changed is kept,
+ * and what's gone or refused let go.
  */
 export async function loadCollections(
   server: OldServer,
   picked: Collection[],
   conv: Converter,
   { from, to, kept, onProgress, signal }: LoadOptions,
-): Promise<{ data: OldData; changed: boolean }> {
+): Promise<{ data: OldData; changed: boolean; later: Promise<OldData | null> }> {
   let failed = 0;
   let changed = false;
   onProgress(0, null);
-  const listed = await limited(picked, IN_FLIGHT, async (c) => {
+  const listed = await limited(picked, IN_FLIGHT, async (c): Promise<Listed[]> => {
     try {
       return (await server.listFolders(c.bucket, `Collections/${c.uuid}/Uploads/`, signal)).map((prefix) => ({ c, prefix }));
-    } catch {
-      // A collection that can't be listed keeps what this device has of it.
+    } catch (err) {
       failed++;
+      // A collection the login may no longer read lets go of what this device has of it; one out of reach keeps it.
+      if (isRefusal(err)) return [];
       const start = uploadId(server.endpoint, c.bucket, '');
       return [...kept.values()].filter((u) => u.id.startsWith(start)).map((u) => ({ c, prefix: u.id.slice(start.length), unlisted: true }));
     }
   });
   const uploads = listed.flat();
-  let done = 0;
-  onProgress(0, uploads.length);
-  const read = await limited(uploads, IN_FLIGHT, async (upload) => {
-    const { c, prefix } = upload;
-    const had = kept.get(uploadId(server.endpoint, c.bucket, prefix));
+  const idOf = ({ c, prefix }: Listed) => uploadId(server.endpoint, c.bucket, prefix);
+  const check = async (upload: Listed): Promise<KeptUpload | null> => {
+    const had = kept.get(idOf(upload));
+    if (upload.unlisted) return had!;
     try {
-      if ('unlisted' in upload || (had?.basis === conv.basis && outside(had, from, to))) return had!;
-      const got = await readUpload(server, conv, c.bucket, prefix, had, signal);
+      const got = await readUpload(server, conv, upload.c.bucket, upload.prefix, had, signal);
       if (got !== (had ?? null)) {
         changed = true;
         if (got) void keepUpload(got, server.session);
         else void dropUpload(had!.id, server.session);
       }
       return got;
-    } catch {
-      // A kept upload that can't be checked stays as it was.
-      if (!had) failed++;
-      return had ?? null;
+    } catch (err) {
+      // A kept upload out of reach stays as it was; one the login may no longer read is let go.
+      if (had && !isRefusal(err)) return had;
+      failed++;
+      if (had) {
+        changed = true;
+        void dropUpload(had.id, server.session);
+      }
+      return null;
+    }
+  };
+  // An upload with no readable time is never skipped: its photos' times may have been mended since.
+  const skips = (upload: Listed) => {
+    const had = kept.get(idOf(upload));
+    return !upload.unlisted && had?.basis === conv.basis && had.first !== null && outside(had, from, to);
+  };
+  const now = uploads.filter((u) => !skips(u));
+  const skipped = uploads.filter(skips);
+  const hadSkipped = skipped.map((u) => kept.get(idOf(u))!);
+  let done = 0;
+  onProgress(0, now.length);
+  const read = await limited(now, IN_FLIGHT, async (upload) => {
+    try {
+      return await check(upload);
     } finally {
-      onProgress(++done, uploads.length);
+      onProgress(++done, now.length);
     }
   });
-  const listedIds = new Set(uploads.map(({ c, prefix }) => uploadId(server.endpoint, c.bucket, prefix)));
+  const listedIds = new Set(uploads.map(idOf));
   for (const id of kept.keys()) {
     if (listedIds.has(id)) continue;
     changed = true;
     void dropUpload(id, server.session);
   }
-  return { data: assemble(server.endpoint, picked, read.filter((u) => u !== null), from, to, failed), changed };
+  const shown = (others: (KeptUpload | null)[]) => assemble(server.endpoint, picked, [...read, ...others].filter((u) => u !== null), from, to, failed);
+  const later = limited(skipped, IN_FLIGHT, check).then((again) => (again.some((u, i) => u !== hadSkipped[i]) ? shown(again) : null));
+  return { data: shown(hadSkipped), changed, later };
 }

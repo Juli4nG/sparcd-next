@@ -10,8 +10,8 @@ import type { Thumb } from '@/data';
 import { useStore } from '@/store';
 import { forgetAll, keepThumb, keptThumb, keptUploads } from './cache';
 import { assemble, converter, keptOf, listCollections, loadCollections, type Collection } from './load';
-import { OldError, OldServer } from './server';
-import { dataUrl, oldThumbnail, shrink } from './thumbs';
+import { isRefusal, OldServer } from './server';
+import { dataUrl, decodes, oldThumbnail, shrink } from './thumbs';
 
 const LOGIN_KEY = 'sparcd-next.old-sparcd';
 /** The collections last read, for each Next person and server: no secret, so it outlives the login. */
@@ -33,7 +33,8 @@ type Saved = {
   to?: string;
 };
 
-type Message = { type: 'ask' } | { type: 'login'; saved: Saved } | { type: 'signout' };
+/** An ask names the Next person and old server it's for, and its reply answers that ask only. */
+type Message = { type: 'ask'; id: string; owner: string; endpoint: string } | { type: 'login'; id: string; saved: Saved } | { type: 'signout' };
 
 type OldState = {
   server: OldServer | null;
@@ -69,10 +70,15 @@ let loading = new AbortController();
  */
 let oldSession = { n: 0, requests: new AbortController() };
 
+/** Asks to other tabs still waiting for a reply, by ID. */
+const asks = new Map<string, (saved: Saved | null) => void>();
+
 function endSession(): void {
   loading.abort();
   oldSession.requests.abort();
   oldSession = { n: oldSession.n + 1, requests: new AbortController() };
+  // A reply landing after this brings no login back.
+  for (const done of asks.values()) done(null);
 }
 
 const read = (): Saved | null => {
@@ -114,7 +120,6 @@ function remember(picked: string[], from: string, to: string): void {
 }
 
 let channel: BroadcastChannel | null = null;
-let answer: ((saved: Saved) => void) | null = null;
 
 function tabs(): BroadcastChannel | null {
   if (typeof BroadcastChannel === 'undefined') return null;
@@ -123,33 +128,36 @@ function tabs(): BroadcastChannel | null {
     channel.addEventListener('message', ({ data }: MessageEvent<Message>) => {
       if (data.type === 'ask') {
         const saved = read();
-        if (saved && useOld.getState().server) channel!.postMessage({ type: 'login', saved } satisfies Message);
-      } else if (data.type === 'login') answer?.(data.saved);
+        const { server } = useOld.getState();
+        if (saved && server && data.owner === useStore.getState().session?.code && data.endpoint === server.endpoint) {
+          channel!.postMessage({ type: 'login', id: data.id, saved } satisfies Message);
+        }
+      } else if (data.type === 'login') asks.get(data.id)?.(data.saved);
       else if (data.type === 'signout') signOutOld(false);
     });
   }
   return channel;
 }
 
-/** The old login of another open tab that `fits`, or null when none answers. */
-function askOtherTabs(fits: (saved: Saved) => boolean): Promise<Saved | null> {
+/** The old login of another open tab signed in to Next as `owner` and to `endpoint`, or null when none answers. */
+function askOtherTabs(owner: string, endpoint: string): Promise<Saved | null> {
   const ch = tabs();
   if (!ch) return Promise.resolve(null);
+  const id = Math.random().toString(36).slice(2);
   return new Promise((resolve) => {
     const done = (saved: Saved | null) => {
       clearTimeout(timer);
-      answer = null;
+      asks.delete(id);
       resolve(saved);
     };
     const timer = setTimeout(() => done(null), ASK_MS);
-    answer = (saved) => fits(saved) && done(saved);
-    ch.postMessage({ type: 'ask' } satisfies Message);
+    asks.set(id, done);
+    ch.postMessage({ type: 'ask', id, owner, endpoint } satisfies Message);
   });
 }
 
 const REFUSED = "That username or password didn't work.";
 const UNREACHABLE = "We couldn't reach the old SPARC'd server. Check your internet connection and try again.";
-const isRefusal = (err: unknown) => err instanceof OldError && (err.status === 401 || err.status === 403);
 
 /** Sign in to the old server and list its collections. Resolves to a sentence for the person when it fails. */
 export async function signInOld(endpoint: string, login: string, password: string): Promise<string | null> {
@@ -190,7 +198,7 @@ export async function loadOld(picked: string[], from: string, to: string): Promi
   try {
     const chosen = collections.filter((c) => picked.includes(c.uuid));
     const [conv, kept] = await Promise.all([converterNow(), keptUploads()]);
-    const { data } = await loadCollections(server, chosen, conv, {
+    const { data, later } = await loadCollections(server, chosen, conv, {
       from,
       to,
       kept: keptOf(kept, server.endpoint, chosen),
@@ -201,6 +209,8 @@ export async function loadOld(picked: string[], from: string, to: string): Promi
     useOld.setState({ picked, from, to, progress: null });
     useStore.getState().setOld(data);
     remember(picked, from, to);
+    const again = await later;
+    if (again && mine === generation) useStore.getState().setOld(again);
   } catch {
     if (mine === generation) useOld.setState({ progress: null, error: "We couldn't read the old SPARC'd data. Check your internet connection and try again." });
   }
@@ -215,9 +225,11 @@ export function cancelOld(): void {
 
 /**
  * Show what this device kept of the picked collections at once, with no
- * request, then ask the server what changed and swap in only that.
+ * request, then ask the server what changed and swap in only that. A picked
+ * collection `listing` no longer has goes from what's shown, the picks and
+ * this device.
  */
-async function showKept(picked: string[], from: string, to: string): Promise<void> {
+async function showKept(picked: string[], from: string, to: string, listing: Promise<Collection[] | null>): Promise<void> {
   const { server, collections } = useOld.getState();
   const mine = start();
   const { signal } = loading;
@@ -227,8 +239,21 @@ async function showKept(picked: string[], from: string, to: string): Promise<voi
   useOld.setState({ picked, from, to, checking: true });
   if (kept.size) useStore.getState().setOld(assemble(server!.endpoint, chosen, [...kept.values()], from, to));
   try {
-    const { data, changed } = await loadCollections(server!, chosen, await converterNow(), { from, to, kept, signal, onProgress: () => {} });
-    if (mine === generation && (changed || data.failed || !kept.size)) useStore.getState().setOld(data);
+    const listed = await listing;
+    const still = listed ? chosen.filter((c) => listed.some((l) => l.uuid === c.uuid)) : chosen;
+    if (mine !== generation) return;
+    const gone = still.length < chosen.length;
+    if (gone) {
+      picked = still.map((c) => c.uuid);
+      useOld.setState({ picked });
+      remember(picked, from, to);
+    }
+    // The kept uploads of a collection gone aren't listed, so the load lets them go.
+    const { data, changed, later } = await loadCollections(server!, still, await converterNow(), { from, to, kept, signal, onProgress: () => {} });
+    if (mine !== generation) return;
+    if (gone || changed || data.failed || !kept.size) useStore.getState().setOld(still.length ? data : null);
+    const again = await later;
+    if (again && mine === generation) useStore.getState().setOld(again);
   } catch {
     // What was kept stays shown.
   } finally {
@@ -236,18 +261,24 @@ async function showKept(picked: string[], from: string, to: string): Promise<voi
   }
 }
 
-/** The collections again, in the background: a login the server now refuses is let go. */
-async function checkCollections(server: OldServer): Promise<void> {
+/**
+ * The collections again, in the background, or null when they couldn't all be
+ * listed: a login the server now refuses is let go.
+ */
+async function checkCollections(server: OldServer): Promise<Collection[] | null> {
   try {
-    const { collections, skipped } = await listCollections(server);
-    if (useOld.getState().server !== server) return;
+    const { collections, skipped, unreached } = await listCollections(server);
+    if (useOld.getState().server !== server) return null;
     useOld.setState({ collections, skipped });
     const saved = read();
     if (saved) save({ ...saved, collections, skipped });
+    return unreached ? null : collections;
   } catch (err) {
-    if (useOld.getState().server !== server || !isRefusal(err)) return;
-    signOutOld();
-    useOld.setState({ error: "Your old SPARC'd login no longer works. Sign in again to add old data." });
+    if (useOld.getState().server === server && isRefusal(err)) {
+      signOutOld();
+      useOld.setState({ error: "Your old SPARC'd login no longer works. Sign in again to add old data." });
+    }
+    return null;
   }
 }
 
@@ -272,14 +303,13 @@ export function signOutOld(everywhere = true): void {
  * at once and checked with the server after.
  */
 export async function restoreOld(session: Session, endpoint: string): Promise<void> {
-  const fits = (s: Saved) => s.owner === session.code && s.endpoint === endpoint;
-  const saved = read() ?? (await askOtherTabs(fits));
-  if (!saved || !fits(saved) || useOld.getState().server) return;
+  const saved = read() ?? (await askOtherTabs(session.code, endpoint));
+  if (!saved || saved.owner !== session.code || saved.endpoint !== endpoint || useOld.getState().server) return;
   save(saved);
   const server = new OldServer(endpoint, saved.login, saved.password, oldSession.requests.signal);
   useOld.setState({ ...EMPTY, server, collections: saved.collections, skipped: saved.skipped });
-  void checkCollections(server);
-  if (saved.picked?.length && saved.from && saved.to) await showKept(saved.picked, saved.from, saved.to);
+  const listing = checkCollections(server);
+  if (saved.picked?.length && saved.from && saved.to) await showKept(saved.picked, saved.from, saved.to, listing);
 }
 
 /**
@@ -338,6 +368,7 @@ export async function oldThumb(key: string, signal: AbortSignal): Promise<Thumb>
       keep: (blob) => void keepThumb(id, blob, server.session),
       fetch: (s, range) => server.photo(bucket, object, s, range),
       shrink,
+      decodes,
     },
     signal,
   );

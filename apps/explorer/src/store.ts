@@ -238,6 +238,7 @@ export const useStore = create<State>((set, get) => ({
     rebuild();
   },
   setOld: (old) => {
+    if (!old && !get().old) return;
     set({ old });
     if (get().settings) rebuild();
   },
