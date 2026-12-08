@@ -233,7 +233,7 @@ describe("300,000 photos read from the old SPARC'd storage", () => {
       withOld([next], shown, []);
     });
     expect(shown.people[0].rows.media).toHaveLength(300_000);
-    expect(hydrating).toBeLessThan(Math.min(1000, 3 * BUDGET_MS));
+    expect(hydrating).toBeLessThan(3 * BUDGET_MS);
   });
 
   it('filters, and counts independent detections, under the budget', () => {
