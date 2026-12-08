@@ -65,6 +65,9 @@ test('loads one collection and counts it with Next, a photo in both once', async
   await expect(sidebar().getByTestId('old-summary')).toHaveText(/^1 collection · \w{3} \d{4} to \w{3} \d{4} · 3 photos$/);
   await page.getByRole('tab', { name: 'Photos' }).click();
   await expect(photoCount()).toHaveText('4 photos');
+  // Old photos' tiles are small pictures made in the browser, not the originals.
+  await expect(page.locator('.tile img[src^="data:image/jpeg"]')).toHaveCount(3);
+  await expect(page.locator('.collname')).toContainText('+ 1 old collection');
   await page.locator('#fsec-people').click();
   const people = page.getByRole('dialog', { name: 'People' });
   await expect(people.getByRole('heading', { name: "Old SPARC'd collections" })).toBeVisible();
@@ -103,6 +106,9 @@ test('counts independent detections by the interval, and exports both sources', 
 test('a reload keeps the old login and reads the same again; signing out of it drops its photos', async () => {
   await page.reload();
   await expect(sidebar().getByTestId('old-summary')).toContainText('3 photos');
+  await page.getByRole('tab', { name: 'Photos' }).click();
+  await expect(page.locator('.tile img[src^="data:image/jpeg"]')).toHaveCount(3);
+  await expect(sidebar().getByText("Checking old SPARC'd for changes…")).toHaveCount(0);
   await sidebar().getByRole('button', { name: "Sign out of old SPARC'd" }).click();
   await expect(sidebar().getByTestId('old-summary')).toHaveCount(0);
   await expect(sidebar().getByRole('button', { name: "Add old SPARC'd data" })).toBeVisible();
