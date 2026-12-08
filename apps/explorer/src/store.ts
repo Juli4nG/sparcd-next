@@ -9,6 +9,7 @@ import {
   carryFilters,
   clearFilter,
   resetFilters,
+  sameRead,
   type FilterDimension,
   type FilterState,
   type LabRead,
@@ -230,7 +231,10 @@ export const useStore = create<State>((set, get) => ({
   // filter that showed only a few.
   applyRead: ({ settings, people, failed }) => {
     const loaded = people.filter((p) => p.rows.deployments.length);
-    set({ settings, loaded, failed, checking: false, checkedAt: Date.now() });
+    const done = { failed, checking: false, checkedAt: Date.now() };
+    // Coming back to the tab usually finds nothing new; building the model again would freeze the page for nothing.
+    if (get().model && sameRead(get().settings, get().loaded, { settings, people: loaded })) return set(done);
+    set({ settings, loaded, ...done });
     rebuild();
   },
   setOld: (old) => {

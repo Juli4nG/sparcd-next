@@ -63,6 +63,18 @@ describe('a read', () => {
     expect(useStore.getState().model!.species[0].name).toBe('Bobcat (renamed)');
   });
 
+  it("keeps the model when a read brings nothing new, the same rows again or helpers' tags made again", () => {
+    open(alpha, bravo);
+    const before = useStore.getState().model;
+    const again = (p: LoadedPerson): LoadedPerson => ({ ...p, rows: { ...p.rows, observations: p.rows.observations.map((o) => ({ ...o })) } });
+    useStore.getState().applyRead(read([again(alpha), bravo], ['Cleo']));
+    expect(useStore.getState().model).toBe(before);
+    expect(useStore.getState().failed).toEqual(['Cleo']);
+    const retagged = { ...alpha, rows: { ...alpha.rows, observations: alpha.rows.observations.map((o) => ({ ...o, count: '2' })) } };
+    useStore.getState().applyRead(read([retagged, bravo]));
+    expect(useStore.getState().model).not.toBe(before);
+  });
+
   it('carries the filters, and keeps "only these" when a new person brings more', () => {
     open(alpha, bravo);
     const two = useStore.getState().model!;

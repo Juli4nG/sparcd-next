@@ -130,12 +130,18 @@ function SidePicker({ dim, onClose }: { dim: PickerDim; onClose: (refocus: boole
   );
 }
 
+/** How long the interval field waits after a keystroke before everything counts again. */
+const INTERVAL_WAIT_MS = 200;
+
 /** The detection interval the independent detections use, in whole minutes; remembered in this browser. */
 function IntervalField() {
   const interval = useStore((s) => s.interval);
   const setInterval = useStore((s) => s.setInterval);
   const [text, setText] = useState(String(interval));
   useEffect(() => setText(String(interval)), [interval]);
+  // Every count follows the interval: typing 120 counts once, not at 1, 12 and 120.
+  const typing = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(typing.current), []);
   return (
     <div className="side-field">
       <label htmlFor="interval" className="fsec-label">
@@ -151,10 +157,16 @@ function IntervalField() {
         value={text}
         onChange={(e) => {
           setText(e.target.value);
+          clearTimeout(typing.current);
           const minutes = Number(e.target.value);
-          if (e.target.value.trim() && Number.isInteger(minutes) && minutes >= 0) setInterval(minutes);
+          if (e.target.value.trim() && Number.isInteger(minutes) && minutes >= 0) typing.current = setTimeout(() => setInterval(minutes), INTERVAL_WAIT_MS);
         }}
-        onBlur={() => setText(String(interval))}
+        onBlur={() => {
+          clearTimeout(typing.current);
+          const minutes = Number(text);
+          if (text.trim() && Number.isInteger(minutes) && minutes >= 0) setInterval(minutes);
+          else setText(String(interval));
+        }}
       />
       <p className="fine">0 counts every tagged photo.</p>
     </div>

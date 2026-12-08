@@ -56,6 +56,25 @@ async function readPerson({ code, name, bucket }: LabMember, species: Species[],
   return { code, name, bucket: bucket.name, rows: countedRows(rows, helpers, seesAll) };
 }
 
+// Rows of a table that didn't change are the very objects read before; helpers' tags are made again, field for field.
+const sameRow = (a: object, b: object) =>
+  a === b || (Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, v]) => (b as Record<string, unknown>)[k] === v));
+const sameRows = (a: object[], b: object[]) => a.length === b.length && a.every((row, i) => sameRow(row, b[i]));
+
+/** A read brought just what is shown already: the model needn't be built again. */
+export function sameRead(settings: LabSettings | null, loaded: LoadedPerson[], next: { settings: LabSettings; people: LoadedPerson[] }): boolean {
+  const { people } = next;
+  return (
+    JSON.stringify(settings) === JSON.stringify(next.settings) &&
+    loaded.length === people.length &&
+    loaded.every((p, i) => {
+      const q = people[i];
+      const { rows } = p;
+      return p.code === q.code && p.name === q.name && p.bucket === q.bucket && sameRows(rows.deployments, q.rows.deployments) && sameRows(rows.media, q.rows.media) && sameRows(rows.observations, q.rows.observations);
+    })
+  );
+}
+
 /**
  * Everyone's packages, this person's first. A person whose package can't be
  * read is left out and named in `failed`. Nothing is kept on the device:
