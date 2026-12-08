@@ -129,7 +129,7 @@ function PickStep({ onLoaded }: { onLoaded: () => void }) {
       </fieldset>
       <fieldset>
         <legend className={label}>Photos taken from / to</legend>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <input type="date" aria-label="Photos taken from" className={input} value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} required />
           <input type="date" aria-label="Photos taken to" className={input} value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} required />
         </div>

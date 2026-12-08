@@ -1,0 +1,127 @@
+import { readFileSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { makeFolder, type Folder } from './photos';
+import { NAME, OLD, SITE, env, offerOldData, seedOldCollection, unzip } from './oldSparcd';
+import { signIn, uploadFolder } from './tagging';
+
+// Ola uploads two photos to Next, and an old-layout collection sits in the
+// local MinIO, which plays the old SPARC'd server. The Explorer reads both.
+test.describe.configure({ mode: 'serial' });
+
+const SPECIES_PICTURES = /^https:\/\/arizona\.box\.com\//;
+
+let page: Page;
+let folder: Folder;
+let oldPhotos: Folder;
+
+const sidebar = () => page.getByTestId('old-sparcd');
+const photoCount = () => page.locator('.rowcount');
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(120_000);
+  page = await browser.newPage();
+  await page.context().route(SPECIES_PICTURES, (route) => route.abort());
+  folder = await makeFolder(page, SITE, 2, 30);
+  oldPhotos = await makeFolder(page, SITE, 2, 30);
+  await uploadFolder(page, 'oldReader', folder);
+  await seedOldCollection(folder, oldPhotos);
+});
+
+test.afterAll(async () => {
+  await page?.close();
+  for (const f of [folder, oldPhotos]) if (f) rmSync(dirname(f.dir), { recursive: true, force: true });
+});
+
+test("the Explorer offers old SPARC'd data only when the lab names a server", async () => {
+  await page.goto('/explore/');
+  await expect(page.getByText('Detection interval (minutes)')).toBeVisible();
+  await expect(sidebar()).toHaveCount(0);
+  await offerOldData(page);
+  await page.reload();
+  await expect(sidebar().getByRole('button', { name: "Add old SPARC'd data" })).toBeVisible();
+});
+
+test('signs in with the old login, apart from the Next one, and lists its collections', async () => {
+  await sidebar().getByRole('button', { name: "Add old SPARC'd data" }).click();
+  const dialog = page.getByRole('dialog', { name: "Old SPARC'd data" });
+  await expect(dialog.getByTestId('old-server')).toHaveText(OLD);
+  await dialog.getByLabel('Username').fill(env.S3_ACCESS_KEY_ID);
+  await dialog.getByLabel('Password').fill('not-the-password');
+  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText("That username or password didn't work.");
+  await dialog.getByLabel('Password').fill(env.S3_SECRET_ACCESS_KEY);
+  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await expect(dialog.getByRole('checkbox', { name: NAME })).toBeVisible();
+  await expect(dialog.getByLabel('Photos taken from')).not.toHaveValue('');
+});
+
+test('loads one collection and counts it with Next, a photo in both once', async () => {
+  const dialog = page.getByRole('dialog', { name: "Old SPARC'd data" });
+  await dialog.getByRole('checkbox', { name: NAME }).check();
+  await dialog.getByRole('button', { name: 'Load' }).click();
+  await expect(dialog).toHaveCount(0);
+  // Three of its photos are in the last 12 months; the fourth is two years old.
+  await expect(sidebar().getByTestId('old-summary')).toHaveText(/^1 collection · \w{3} \d{4} to \w{3} \d{4} · 3 photos$/);
+  await page.getByRole('tab', { name: 'Photos' }).click();
+  await expect(photoCount()).toHaveText('4 photos');
+  await page.locator('#fsec-people').click();
+  const people = page.getByRole('dialog', { name: 'People' });
+  await expect(people.getByRole('heading', { name: "Old SPARC'd collections" })).toBeVisible();
+  await expect(people.getByRole('checkbox', { name: NAME })).toBeChecked();
+  await page.keyboard.press('Escape');
+});
+
+test('counts independent detections by the interval, and exports both sources', async () => {
+  await page.getByRole('tab', { name: 'Species' }).click();
+  const bobcat = page.getByRole('row', { name: /Bobcat/ });
+  const independent = async () => {
+    const heads = await page.getByRole('columnheader').allInnerTexts();
+    return (await bobcat.getByRole('cell').allInnerTexts())[heads.findIndex((h) => h.startsWith('Independent detections'))];
+  };
+  await expect.poll(independent).toBe('2');
+  await page.getByLabel('Detection interval (minutes)').fill('180');
+  await expect.poll(independent).toBe('1');
+  await page.getByLabel('Detection interval (minutes)').fill('60');
+
+  await page.locator('#reportbtn').click();
+  const report = page.getByRole('dialog', { name: 'Report preview' });
+  await expect(report.getByRole('region', { name: 'Data checks' })).toContainText("1 photo was in both old SPARC'd and Next; each counted once.");
+  await report.getByRole('button', { name: 'More formats' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'CSV files (.zip)' }).click()]);
+  const files = unzip(readFileSync((await download.path())!));
+  expect(Object.keys(files)).toContain('species-by-location.csv');
+  // The first line of each item holds its number; the Definitions under them repeat the names.
+  const summary = (item: string) => files['summary.csv'].split('\r\n').find((l) => l.startsWith(`${item},`))!.split(',')[1];
+  expect(['Photos', 'Photos with identifiable animals', 'Independent detections'].map(summary)).toEqual(['4', '2', '2']);
+  const photos = files['photos.csv'].split('\r\n').filter(Boolean);
+  const source = photos[0].split(',').indexOf('Source');
+  expect(photos.slice(1).map((l) => l.split(',')[source]).sort()).toEqual([NAME, NAME, NAME, 'Next']);
+  await report.getByRole('button', { name: 'Close' }).click();
+});
+
+test('a reload keeps the old login and reads the same again; signing out of it drops its photos', async () => {
+  await page.reload();
+  await expect(sidebar().getByTestId('old-summary')).toContainText('3 photos');
+  await sidebar().getByRole('button', { name: "Sign out of old SPARC'd" }).click();
+  await expect(sidebar().getByTestId('old-summary')).toHaveCount(0);
+  await expect(sidebar().getByRole('button', { name: "Add old SPARC'd data" })).toBeVisible();
+  await page.getByRole('tab', { name: 'Photos' }).click();
+  await expect(photoCount()).toHaveText('2 photos');
+  await page.reload();
+  await expect(sidebar().getByRole('button', { name: "Add old SPARC'd data" })).toBeVisible();
+});
+
+test("the Explorer's own sign-out lets the old login go too", async () => {
+  await sidebar().getByRole('button', { name: "Add old SPARC'd data" }).click();
+  const dialog = page.getByRole('dialog', { name: "Old SPARC'd data" });
+  await dialog.getByLabel('Username').fill(env.S3_ACCESS_KEY_ID);
+  await dialog.getByLabel('Password').fill(env.S3_SECRET_ACCESS_KEY);
+  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await expect(dialog.getByRole('checkbox', { name: NAME })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Logout' }).click();
+  expect(await page.evaluate(() => sessionStorage.getItem('sparcd-next.old-sparcd'))).toBeNull();
+  await signIn(page, 'oldReader');
+  await expect(sidebar().getByRole('button', { name: "Add old SPARC'd data" })).toBeVisible();
+});

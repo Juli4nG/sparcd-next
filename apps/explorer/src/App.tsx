@@ -4,6 +4,7 @@ import type { Session } from '@sparcd/bucket';
 import { DisplaySettings } from './components/DisplaySettings';
 import { Workspace } from './components/Workspace';
 import { checkForUploads, rereadWhenShown } from './lib/opening';
+import { OldSparcdSection } from './old/OldSparcd';
 import { restoreOld, signOutOld } from './old/state';
 import { useStore } from './store';
 
@@ -52,5 +53,13 @@ function Explorer({ session }: { session: Session }) {
     return <Message>{progress && progress.total > 1 ? `Reading uploads: ${progress.done} of ${progress.total} people…` : 'Reading uploads…'}</Message>;
   }
   if (failed.length) return <Message warn>We couldn't read the uploads. Check your internet connection, then reload the page.</Message>;
-  return <Message>No photos have been uploaded yet.</Message>;
+  if (!oldStorage) return <Message>No photos have been uploaded yet.</Message>;
+  return (
+    <div className="h-full grid grid-rows-[1fr_auto] bg-paper">
+      <Message>No photos have been uploaded yet.</Message>
+      <div className="oldempty">
+        <OldSparcdSection />
+      </div>
+    </div>
+  );
 }
