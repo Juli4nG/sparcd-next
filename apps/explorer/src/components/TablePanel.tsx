@@ -314,11 +314,15 @@ export function TablePanel() {
     const add = <R,>(list: R[], of: (r: R) => number) => list.reduce((n, r) => n + of(r), 0);
     if (view === 'species') {
       const list = rows as SpeciesRow[];
+      const sum = summarize(model, result, grouping);
       return {
         dets: add(list, (r) => r.detections),
         animals: add(list, (r) => r.animals),
-        locs: summarize(model, result, grouping).locations,
+        locs: sum.locations,
         share: '100.0%',
+        independent: add(list, (r) => r.independent),
+        indShare: '100.0%',
+        per100: sum.activeDays ? ((add(list, (r) => r.independent) / sum.activeDays) * 100).toFixed(1) : '—',
       };
     }
     if (view !== 'locations') return {};
@@ -328,6 +332,8 @@ export function TablePanel() {
       tagged: add(list, (r) => r.tagged),
       untagged: add(list, (r) => r.photos - r.tagged),
       dets: add(list, (r) => r.detections),
+      identifiable: add(list, (r) => r.identifiable),
+      independent: add(list, (r) => r.independent),
       days: add(list, (r) => r.activeDays),
       sites: add(list, (r) => r.sites.length),
       species: summarize(model, result, grouping).species,

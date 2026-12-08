@@ -190,8 +190,8 @@ describe('locationRows', () => {
 describe('speciesRows', () => {
   it('counts detections, photos, animals and locations per species, most detected first', () => {
     expect(speciesRows(model, result, separate)).toEqual([
-      { species: 0, detections: 2, photos: 2, animals: 3, locations: 2, firstDate: '2023-01-01', lastDate: '2024-05-01' },
-      { species: 1, detections: 1, photos: 1, animals: 1, locations: 1, firstDate: '2023-01-01', lastDate: '2023-01-01' },
+      expect.objectContaining({ species: 0, detections: 2, photos: 2, animals: 3, locations: 2, firstDate: '2023-01-01', lastDate: '2024-05-01' }),
+      expect.objectContaining({ species: 1, detections: 1, photos: 1, animals: 1, locations: 1, firstDate: '2023-01-01', lastDate: '2023-01-01' }),
     ]);
   });
 });

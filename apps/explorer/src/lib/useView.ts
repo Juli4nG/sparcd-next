@@ -29,9 +29,10 @@ export function useView() {
   const model = useStore((s) => s.model)!;
   const filters = useStore((s) => s.filters);
   const separate = useStore((s) => s.separate);
+  const interval = useStore((s) => s.interval);
   const result = filtered(model, filters);
   return useMemo(
-    () => ({ model, filters, result, grouping: { separate }, multi: model.people.length > 1, active: isFiltered(filters) }),
-    [model, filters, result, separate],
+    () => ({ model, filters, result, grouping: { separate, interval }, multi: model.people.length > 1, active: isFiltered(filters) }),
+    [model, filters, result, separate, interval],
   );
 }

@@ -7,6 +7,7 @@ import {
   peopleTable,
   csvFiles,
   exportFileName,
+  intervalWords,
   isoDate,
   orderedLocations,
   precisionWords,
@@ -29,7 +30,7 @@ import { filterWords, matchLegend } from '@/lib/filterLabels';
 import { fmtN, formatPosition } from '@/lib/format';
 import { countByMonth, monthLabel, yearOf } from '@/lib/months';
 import { storageUrl } from '@/lib/opening';
-import { ACTIVE_DAYS_HELP, tableOrder } from '@/lib/tables';
+import { ACTIVE_DAYS_HELP, IDENTIFIABLE_HELP, INDEPENDENT_HELP, tableOrder } from '@/lib/tables';
 import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
 import { HourChart, useWidth } from './Charts';
@@ -169,7 +170,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
   const session = useStore((s) => s.session!);
   const me = session.name;
   const { lab } = useStore((s) => s.settings!);
-  const loaded = useStore((s) => s.loaded);
+  const counted = useStore((s) => s.counted);
   const mapMode = useStore((s) => s.mapMode);
   const basemap = basemapOf(useStore((s) => s.basemap));
   const checks = useDataChecks();
@@ -189,7 +190,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
     () => tableOrder({ model, display, totalDetections: result.detections.length }, sorting, multi),
     [model, display, result, sorting, multi],
   );
-  const opts: ExportOptions = { ...display, separate: grouping.separate, order };
+  const opts: ExportOptions = { ...display, separate: grouping.separate, interval: grouping.interval, order };
   const facts: ReportFacts = {
     people: names.join(', '),
     filters: words,
@@ -200,6 +201,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
   const sum = useMemo(() => summarize(model, result, grouping), [model, result, grouping]);
   const allLocations = useMemo(() => summarize(model, applyFilters(model, NO_FILTERS), grouping).locations, [model, grouping]);
   const species = useMemo(() => speciesTable(model, result, opts), [model, result, grouping, order]);
+  const speciesCol = (name: string) => species.columns.indexOf(name);
   const locations = useMemo(() => orderedLocations(model, result, opts), [model, result, grouping, order]);
   const byPerson = useMemo(() => peopleTable(model, result, opts, filters.people.hidden), [model, result, grouping, filters.people]);
   const hours = useMemo(() => hourCounts(model, result.detections), [model, result]);
@@ -297,10 +299,10 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
       if (format === 'xlsx') {
         saveBlob(exportFileName(names, 'report.xlsx', prepared), await xlsxBlob(spreadsheetTables(model, result, opts, facts, filters.people.hidden)));
       } else if (format === 'csv') {
-        saveBlob(exportFileName(names, 'csv.zip', prepared), await zipBlob(csvFiles(model, result, opts)));
+        saveBlob(exportFileName(names, 'csv.zip', prepared), await zipBlob(csvFiles(model, result, opts, facts, filters.people.hidden)));
       } else {
         const name = exportFileName(names, 'camtrap-dp.zip', prepared);
-        const files = camtrapPackage(model, loaded, result, display, {
+        const files = camtrapPackage(model, counted, result, display, {
           name: slug(name.replace(/\.zip$/, '')),
           title: names.length > 1 ? lab.title : `Photos from ${names[0]}`,
           lab,
@@ -419,8 +421,18 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
                 </dd>
               </div>
               <div>
+                <dt title={IDENTIFIABLE_HELP}>Photos with identifiable animals</dt>
+                <dd>{fmtN(sum.identifiable)}</dd>
+              </div>
+              <div>
                 <dt>Detections</dt>
                 <dd>{fmtN(sum.detections)}</dd>
+              </div>
+              <div>
+                <dt title={INDEPENDENT_HELP}>Independent detections</dt>
+                <dd>
+                  {fmtN(sum.independent)} <small>{intervalWords(grouping.interval)}</small>
+                </dd>
               </div>
               <div>
                 <dt>Species</dt>
@@ -489,16 +501,32 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
             'Species',
             <ReportTable
               className="sp"
-              head={[['Common name'], ['Scientific name'], ['Detections', true], ['Animals counted', true], ['Locations', true], ['First seen'], ['Last seen']]}
-              rows={species.rows.map(([common, sci, dets, animals, , locs, first, last]) => [
-                dash(common),
-                dash(sci),
-                dets as number,
-                animals as number,
-                locs as number,
-                dash(first),
-                dash(last),
-              ])}
+              head={[
+                ['Common name'],
+                ['Scientific name'],
+                ['Detections', true],
+                ['Independent detections', true],
+                ['Per 100 camera-days', true],
+                ['Animals counted', true],
+                ['Locations', true],
+                ['First seen'],
+                ['Last seen'],
+              ]}
+              rows={species.rows.map((r) => {
+                const v = (name: string) => r[speciesCol(name)];
+                const per100 = v('Per 100 camera-days') as number | null;
+                return [
+                  dash(v('Common name')),
+                  dash(v('Scientific name')),
+                  v('Detections') as number,
+                  v('Independent detections') as number,
+                  per100 === null ? '—' : per100.toFixed(1),
+                  v('Animals counted') as number,
+                  v('Locations') as number,
+                  dash(v('First seen')),
+                  dash(v('Last seen')),
+                ];
+              })}
             />,
           )}
           {section(

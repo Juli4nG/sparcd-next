@@ -8,8 +8,10 @@ import type { FilterResult } from './filters';
 import { locationKeyOf, type Model } from './model';
 import { slug } from './slug';
 import {
+  DEFAULT_INTERVAL,
   countSpecies,
   detectionRows,
+  independentDetections,
   locationRows,
   matchingFirst,
   photoRows,
@@ -34,6 +36,8 @@ export type TableOrder = { locations: Reorder<LocationRow>; species: Reorder<Spe
 export type ExportOptions = Display & {
   /** "Show each location ID separately". */
   separate: boolean;
+  /** The detection interval in minutes; 60 when left out. */
+  interval?: number;
   /** The page's order; each table's own order when left out. */
   order?: TableOrder;
 };
@@ -62,6 +66,8 @@ function positionCells(pos: Position | null, o: ExportOptions): ExportCell[] {
 const multi = (model: Model) => model.people.length > 1;
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 const personNames = (model: Model, people: number[]) => people.map((c) => model.people[c].name).join('; ');
+/** Where a photo is stored: Next, or the old SPARC'd collection it was read from. */
+const sourceOf = (model: Model, person: number) => (model.people[person].old ? model.people[person].name : 'Next');
 
 // --- Tables --------------------------------------------------------------------
 
@@ -101,6 +107,8 @@ export function locationsTable(model: Model, result: FilterResult, o: ExportOpti
       'Active days',
       'First photo',
       'Last photo',
+      'Identifiable photos',
+      'Independent detections',
     ],
     rows: rows.map((r) => [
       ...(many ? [personNames(model, r.people)] : []),
@@ -115,19 +123,39 @@ export function locationsTable(model: Model, result: FilterResult, o: ExportOpti
       r.activeDays,
       r.firstDate,
       r.lastDate,
+      r.identifiable,
+      r.independent,
     ]),
   };
 }
 
-export function speciesTable(model: Model, result: FilterResult, o: ExportOptions): Table {
-  const rows = o.order
+/** The Species rows in the page's order, or most detected first. */
+function orderedSpecies(model: Model, result: FilterResult, o: ExportOptions): SpeciesRow[] {
+  return o.order
     ? o.order.species(speciesRows(model, result, o))
     : speciesRows(model, result, o).sort(
         (a, b) => b.detections - a.detections || model.species[a.species].name.localeCompare(model.species[b.species].name),
       );
+}
+
+export function speciesTable(model: Model, result: FilterResult, o: ExportOptions): Table {
+  const rows = orderedSpecies(model, result, o);
   return {
     name: 'Species',
-    columns: ['Common name', 'Scientific name', 'Detections', 'Animals counted', 'Photos', 'Locations', 'First seen', 'Last seen', 'Type'],
+    columns: [
+      'Common name',
+      'Scientific name',
+      'Detections',
+      'Animals counted',
+      'Photos',
+      'Locations',
+      'First seen',
+      'Last seen',
+      'Type',
+      'Independent detections',
+      'Share of independent detections (%)',
+      'Per 100 camera-days',
+    ],
     rows: rows.map((r) => [
       model.species[r.species].name,
       model.species[r.species].scientificName || null,
@@ -139,8 +167,78 @@ export function speciesTable(model: Model, result: FilterResult, o: ExportOption
       r.lastDate,
       // Only an animal is a species in the counts.
       model.species[r.species].observationType,
+      r.independent,
+      r.independentShare,
+      r.per100,
     ]),
   };
+}
+
+/**
+ * Independent detections per species (rows, in the Species sheet's order) and
+ * per column: a location, or a range. Empty where there are none; then the
+ * row's total and how many columns have any.
+ */
+function speciesBy(
+  model: Model,
+  result: FilterResult,
+  o: ExportOptions,
+  name: string,
+  heads: string[],
+  columnOf: Map<string, number>,
+  count: string,
+): Table {
+  const independent = independentDetections(model, result, o);
+  const species = orderedSpecies(model, result, o);
+  const cells = new Map(species.map((r) => [r.species, new Array<number>(heads.length).fill(0)]));
+  for (const [loc, perSpecies] of independent) {
+    const col = columnOf.get(loc)!;
+    for (const [s, n] of perSpecies) cells.get(s)![col] += n;
+  }
+  return {
+    name,
+    columns: ['Common name', 'Scientific name', ...heads, 'Total', count],
+    rows: species.map((r) => {
+      const row = cells.get(r.species)!;
+      return [
+        model.species[r.species].name,
+        model.species[r.species].scientificName || null,
+        ...row.map((n) => n || null),
+        row.reduce((a, b) => a + b, 0),
+        row.filter(Boolean).length,
+      ];
+    }),
+  };
+}
+
+/** Independent detections of each species at each location in view, locations in the Locations sheet's order. */
+export function speciesByLocationTable(model: Model, result: FilterResult, o: ExportOptions): Table {
+  const locations = orderedLocations(model, result, o);
+  return speciesBy(
+    model,
+    result,
+    o,
+    'Species by location',
+    locations.map((r) => (r.noLocation ? 'No location set' : r.ids.join(', '))),
+    new Map(locations.map((r, i) => [r.key, i])),
+    'Locations with detections',
+  );
+}
+
+/** Independent detections of each species in each range: its locations' added up. */
+export function speciesByRangeTable(model: Model, result: FilterResult, o: ExportOptions): Table {
+  const locations = locationRows(model, result, o);
+  const ranges = [...new Set(locations.map((r) => r.range))].sort((a, b) => (!a ? 1 : !b ? -1 : natural(a, b)));
+  const at = new Map(ranges.map((r, i) => [r, i]));
+  return speciesBy(
+    model,
+    result,
+    o,
+    'Species by range',
+    ranges.map((r) => r || 'No range'),
+    new Map(locations.map((r) => [r.key, at.get(r.range)!])),
+    'Ranges with detections',
+  );
 }
 
 const byTime = (a: { time: string; fileName: string }, b: { time: string; fileName: string }) =>
@@ -170,6 +268,7 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
       ...positionColumns(o),
       'Range',
       'Upload',
+      'Source',
     ],
     rows: rows.map((r) => {
       const p = model.photos[r.photo];
@@ -187,6 +286,7 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
         ...positionCells(site.position, o),
         site.range || null,
         model.uploads[p.upload].id,
+        sourceOf(model, p.person),
       ];
     }),
   };
@@ -209,6 +309,7 @@ export function detectionsTable(model: Model, result: FilterResult, o: ExportOpt
       'Location',
       ...(many ? ['Person'] : []),
       ...positionColumns(o),
+      'Source',
     ],
     rows: rows.map((r) => {
       const site = model.sites[model.photos[r.photo].site];
@@ -222,6 +323,7 @@ export function detectionsTable(model: Model, result: FilterResult, o: ExportOpt
         site.noLocation ? 'No location set' : r.locationName || null,
         ...(many ? [r.person] : []),
         ...positionCells(site.position, o),
+        sourceOf(model, model.photos[r.photo].person),
       ];
     }),
   };
@@ -269,6 +371,16 @@ export function peopleTable(model: Model, result: FilterResult, o: ExportOptions
   };
 }
 
+export const intervalWords = (minutes: number): string => (minutes === 0 ? 'None: every tagged photo counts' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
+
+/** What the counts mean, a line each, under the Summary's numbers. */
+export const DEFINITIONS: [string, string][] = [
+  ['Photos with identifiable animals', 'Photos with at least one tag in view naming an animal or a person. Nothing, Ghost and Unknown tags don\'t count.'],
+  ['Independent detections', 'Per location and species, photos in camera-time order: a photo more than the detection interval after the one before it starts a new detection.'],
+  ['Detection interval', 'The longest gap, in minutes, between photos of one species at one location that still counts as the same detection. 0 counts every tagged photo.'],
+  ['Per 100 camera-days', 'Independent detections per 100 active days: days with at least one photo, summed over locations.'],
+];
+
 /** The report's key facts and numbers as two columns, with the per-person totals under them when several are open. */
 export function summaryTable(model: Model, result: FilterResult, o: ExportOptions, facts: ReportFacts, hidden: string[] = []): Table {
   const s = summarize(model, result, o);
@@ -282,12 +394,18 @@ export function summaryTable(model: Model, result: FilterResult, o: ExportOption
     ['Photos', s.photos],
     ['Tagged photos', s.tagged],
     ['Untagged photos', s.photos - s.tagged],
+    ['Photos with identifiable animals', s.identifiable],
     ['Detections', s.detections],
+    ['Independent detections', s.independent],
+    ['Detection interval', intervalWords(o.interval ?? DEFAULT_INTERVAL)],
     ['Species', s.species],
     ['Animals counted', s.animals],
     ['Active days', s.activeDays],
     ['First photo', s.firstDate],
     ['Last photo', s.lastDate],
+    [],
+    ['Definitions'],
+    ...DEFINITIONS,
   ];
   if (multi(model)) {
     const by = peopleTable(model, result, o, hidden);
@@ -296,7 +414,7 @@ export function summaryTable(model: Model, result: FilterResult, o: ExportOption
   return { name: 'Summary', columns: ['Item', 'Value'], rows };
 }
 
-/** The workbook: Summary, Locations, Species, Photos and Detections. */
+/** The workbook: Summary, Locations, Species, Species by location and by range, Photos and Detections. */
 export function spreadsheetTables(
   model: Model,
   result: FilterResult,
@@ -308,6 +426,8 @@ export function spreadsheetTables(
     summaryTable(model, result, o, facts, hidden),
     locationsTable(model, result, o),
     speciesTable(model, result, o),
+    speciesByLocationTable(model, result, o),
+    speciesByRangeTable(model, result, o),
     photosTable(model, result, o),
     detectionsTable(model, result, o),
   ];
@@ -334,14 +454,9 @@ export function tableCsv(t: Table): string {
   return [t.columns, ...t.rows].map((r) => r.map(quote).join(',')).join('\r\n') + '\r\n';
 }
 
-/** The CSV files of the zip: locations, species, photos and detections. */
-export function csvFiles(model: Model, result: FilterResult, o: ExportOptions): Record<string, string> {
-  return {
-    'locations.csv': tableCsv(locationsTable(model, result, o)),
-    'species.csv': tableCsv(speciesTable(model, result, o)),
-    'photos.csv': tableCsv(photosTable(model, result, o)),
-    'detections.csv': tableCsv(detectionsTable(model, result, o)),
-  };
+/** The CSV files of the zip: the spreadsheet's sheets, a file each. */
+export function csvFiles(model: Model, result: FilterResult, o: ExportOptions, facts: ReportFacts, hidden: string[] = []): Record<string, string> {
+  return Object.fromEntries(spreadsheetTables(model, result, o, facts, hidden).map((t) => [`${slug(t.name)}.csv`, tableCsv(t)]));
 }
 
 // --- File names ----------------------------------------------------------------------

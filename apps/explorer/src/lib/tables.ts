@@ -59,6 +59,9 @@ export type Col<R> = {
 export type TableContext = { model: Model; display: Display; totalDetections: number };
 
 export const ACTIVE_DAYS_HELP = 'Days with at least one photo, summed over locations';
+export const IDENTIFIABLE_HELP = 'Photos with an animal or person tag in view';
+export const INDEPENDENT_HELP = 'Photos of a species at a location, a new detection after a gap longer than the detection interval';
+export const PER_100_HELP = 'Independent detections per 100 active days in view';
 
 // One collator for every comparison: `localeCompare` with options builds a
 // new one each call, which took 24 s to sort 500,000 photos.
@@ -305,6 +308,8 @@ export function locationColumns({ model, display }: TableContext): Col<LocationR
     { id: 'tagged', label: 'Tagged', def: false, numeric: true, value: (r) => r.tagged },
     { id: 'untagged', label: 'Untagged', def: false, numeric: true, value: (r) => r.photos - r.tagged },
     { id: 'dets', label: 'Detections', def: true, numeric: true, value: (r) => r.detections },
+    { id: 'identifiable', label: 'Identifiable photos', def: false, numeric: true, help: IDENTIFIABLE_HELP, value: (r) => r.identifiable },
+    { id: 'independent', label: 'Independent detections', def: false, numeric: true, help: INDEPENDENT_HELP, value: (r) => r.independent },
     { id: 'species', label: 'Species', def: false, numeric: true, value: (r) => r.species },
     { id: 'first', label: 'First photo', def: false, mono: true, value: (r) => r.firstDate },
     { id: 'last', label: 'Last photo', def: false, mono: true, value: (r) => r.lastDate },
@@ -332,6 +337,25 @@ export function speciesColumns({ model, totalDetections }: TableContext): Col<Sp
       numeric: true,
       value: (r) => Math.round((r.detections / Math.max(1, totalDetections)) * 1000) / 10,
       text: (r) => `${(Math.round((r.detections / Math.max(1, totalDetections)) * 1000) / 10).toFixed(1)}%`,
+    },
+    { id: 'independent', label: 'Independent detections', def: true, numeric: true, help: INDEPENDENT_HELP, value: (r) => r.independent },
+    {
+      id: 'indShare',
+      label: 'Share of independent detections',
+      csvLabel: 'Share of independent detections (%)',
+      def: false,
+      numeric: true,
+      value: (r) => r.independentShare,
+      text: (r) => `${r.independentShare.toFixed(1)}%`,
+    },
+    {
+      id: 'per100',
+      label: 'Per 100 camera-days',
+      def: true,
+      numeric: true,
+      help: PER_100_HELP,
+      value: (r) => r.per100,
+      text: (r) => (r.per100 === null ? '—' : r.per100.toFixed(1)),
     },
   ];
 }

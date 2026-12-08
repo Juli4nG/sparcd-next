@@ -10,6 +10,8 @@ export type LocalTime = {
   hour: number | null; // null when the text carries a date only
   /** Sorts in camera-clock order; see `localTimeKey`. */
   key: number;
+  /** Seconds since 1970-01-01 on the camera's wall clock, for gaps between photos. */
+  clock: number;
 };
 
 // The whole text must match: a date, optionally a time (seconds and a fraction
@@ -41,7 +43,9 @@ export function parseLocalTimestamp(timestamp: string): LocalTime | null {
   if (!m) return null;
   const date = `${m[1]}-${m[2]}-${m[3]}`;
   const hour = m[4] === undefined ? null : Number(m[4]);
-  return { date, day: dayNumber(date), year: Number(m[1]), month: Number(m[2]), hour, key: sortKey(m) };
+  const day = dayNumber(date);
+  const n = (i: number) => (m[i] === undefined ? 0 : Number(m[i]));
+  return { date, day, year: Number(m[1]), month: Number(m[2]), hour, key: sortKey(m), clock: day * 86_400 + n(4) * 3600 + n(5) * 60 + n(6) };
 }
 
 function sortKey(m: RegExpExecArray): number {

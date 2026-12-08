@@ -67,11 +67,13 @@ describe('the Locations sheet', () => {
       'Active days',
       'First photo',
       'Last photo',
+      'Identifiable photos',
+      'Independent detections',
     ]);
     expect(t.rows).toEqual([
-      ['AA01', 'Spring, "upper"', 'AA0', 12.57, -100.23, 2, 1, 2, 2, 2, '2023-01-01', '2023-01-02'],
-      ['AA10', 'Wash', 'AA1', 12.4, -100.5, 1, 1, 1, 1, 1, '2024-02-01', '2024-02-01'],
-      ['0000', 'No location set', null, null, null, 1, 0, 0, 0, 1, '2024-01-01', '2024-01-01'],
+      ['AA01', 'Spring, "upper"', 'AA0', 12.57, -100.23, 2, 1, 2, 2, 2, '2023-01-01', '2023-01-02', 1, 2],
+      ['AA10', 'Wash', 'AA1', 12.4, -100.5, 1, 1, 1, 1, 1, '2024-02-01', '2024-02-01', 1, 1],
+      ['0000', 'No location set', null, null, null, 1, 0, 0, 0, 1, '2024-01-01', '2024-01-01', 0, 0],
     ]);
   });
 
@@ -100,8 +102,8 @@ describe('the Species, Photos and Detections sheets', () => {
   it('Species: most detected first, common and scientific names', () => {
     const t = speciesTable(model, filter(model), opts());
     expect(t.rows).toEqual([
-      ['Bobcat', 'Lynx rufus', 2, 3, 2, 2, '2023-01-01', '2024-02-01', 'animal'],
-      ['Coyote', 'Canis latrans', 1, 1, 1, 1, '2023-01-01', '2023-01-01', 'animal'],
+      ['Bobcat', 'Lynx rufus', 2, 3, 2, 2, '2023-01-01', '2024-02-01', 'animal', 2, 66.7, 50],
+      ['Coyote', 'Canis latrans', 1, 1, 1, 1, '2023-01-01', '2023-01-01', 'animal', 1, 33.3, 25],
     ]);
   });
 
@@ -133,18 +135,34 @@ describe('the Summary sheet', () => {
       ['Prepared by', 'fieldlead'],
       ['Coordinates', 'Coordinates rounded to 2 decimal places'],
     ]);
-    expect(Object.fromEntries(t.rows.slice(5))).toEqual({
+    const end = t.rows.findIndex((r) => !r.length);
+    expect(Object.fromEntries(t.rows.slice(5, end))).toEqual({
       Locations: 3,
       Photos: 4,
       'Tagged photos': 2,
       'Untagged photos': 2,
+      'Photos with identifiable animals': 2,
       Detections: 3,
+      'Independent detections': 3,
+      'Detection interval': '60 minutes',
       Species: 2,
       'Animals counted': 4,
       'Active days': 4,
       'First photo': '2023-01-01',
       'Last photo': '2024-02-01',
     });
+    expect(t.rows[end + 1]).toEqual(['Definitions']);
+    expect(t.rows.slice(end + 2).map((r) => r[0])).toEqual([
+      'Photos with identifiable animals',
+      'Independent detections',
+      'Detection interval',
+      'Per 100 camera-days',
+    ]);
+  });
+
+  it('says when every tagged photo counts', () => {
+    const t = summaryTable(model, filter(model), opts({ interval: 0 }), facts);
+    expect(t.rows.find((r) => r[0] === 'Detection interval')![1]).toBe('None: every tagged photo counts');
   });
 
   it('adds the totals by person when several are open, less those the People filter unticks', () => {
@@ -161,14 +179,22 @@ describe('the Summary sheet', () => {
 describe('CSV files', () => {
   it('quote what needs quoting and end every line with CRLF', () => {
     const lines = tableCsv(locationsTable(model, filter(model), opts())).split('\r\n');
-    expect(lines[1]).toBe('AA01,"Spring, ""upper""",AA0,12.57,-100.23,2,1,2,2,2,2023-01-01,2023-01-02');
+    expect(lines[1]).toBe('AA01,"Spring, ""upper""",AA0,12.57,-100.23,2,1,2,2,2,2023-01-01,2023-01-02,1,2');
     expect(lines.at(-1)).toBe('');
   });
 
-  it('zip as locations, species, photos and detections', async () => {
-    const files = await unzip(await zipBlob(csvFiles(model, filter(model), opts())));
-    expect(Object.keys(files)).toEqual(['locations.csv', 'species.csv', 'photos.csv', 'detections.csv']);
-    expect(strFromU8(files['species.csv']).split('\r\n')[1]).toBe('Bobcat,Lynx rufus,2,3,2,2,2023-01-01,2024-02-01,animal');
+  it('zip as the spreadsheet does, a file per sheet', async () => {
+    const files = await unzip(await zipBlob(csvFiles(model, filter(model), opts(), facts)));
+    expect(Object.keys(files)).toEqual([
+      'summary.csv',
+      'locations.csv',
+      'species.csv',
+      'species-by-location.csv',
+      'species-by-range.csv',
+      'photos.csv',
+      'detections.csv',
+    ]);
+    expect(strFromU8(files['species.csv']).split('\r\n')[1]).toBe('Bobcat,Lynx rufus,2,3,2,2,2023-01-01,2024-02-01,animal,2,66.7,50');
     expect(strFromU8(files['locations.csv'])).not.toContain('12.56789');
   });
 });
@@ -181,6 +207,8 @@ describe('the spreadsheet', () => {
       'Summary',
       'Locations',
       'Species',
+      'Species by location',
+      'Species by range',
       'Photos',
       'Detections',
     ]);
@@ -444,7 +472,7 @@ describe("downloads follow each table's sort", () => {
     expect(column(speciesTable(model, filter(model), o), 'Common name')).toEqual(['Coyote', 'Bobcat']);
     // Newest first, as the Photos list opens.
     expect(column(photosTable(model, filter(model), o), 'File name')).toEqual(['d.jpg', 'c.jpg', 'b.jpg', 'a.jpg']);
-    const csv = csvFiles(model, filter(model), o);
+    const csv = csvFiles(model, filter(model), o, facts);
     expect(csv['photos.csv'].split('\r\n').slice(1, 5).map((l) => l.split(',')[1])).toEqual(['d.jpg', 'c.jpg', 'b.jpg', 'a.jpg']);
   });
 
@@ -474,7 +502,7 @@ describe("downloads follow each table's sort", () => {
 
   it('carries the order into the workbook', () => {
     const tables = spreadsheetTables(model, filter(model), sorted({ ...byDefault, photos: [{ id: 'time', desc: false }] }), facts);
-    expect(column(tables[3], 'File name')).toEqual(['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg']);
+    expect(column(tables.find((t) => t.name === 'Photos')!, 'File name')).toEqual(['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg']);
   });
 });
 
