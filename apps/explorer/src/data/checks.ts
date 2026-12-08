@@ -17,6 +17,7 @@ export type SharedLocationCheck = {
 };
 export type BadTimestampsCheck = { kind: 'bad-timestamps'; upload: number; photos: number[] };
 export type InBothCheck = { kind: 'in-both'; photos: number };
+export type OldCheck = { kind: 'old-sites' | 'old-species' | 'old-untimed'; n: number };
 
 export type DataCheck =
   | NoLocationCheck
@@ -25,7 +26,8 @@ export type DataCheck =
   | NoCoordinatesCheck
   | SharedLocationCheck
   | BadTimestampsCheck
-  | InBothCheck;
+  | InBothCheck
+  | OldCheck;
 
 /** Photos whose location is 0000, empty or missing: kept in every count, never on the map. */
 export function checkNoLocation(model: Model): NoLocationCheck[] {
@@ -130,7 +132,17 @@ export function checkBadTimestamps(model: Model): BadTimestampsCheck[] {
 
 /** Photos read from both the old SPARC'd storage and Next, kept once. */
 export function checkInBoth(model: Model): InBothCheck[] {
-  return model.inBoth ? [{ kind: 'in-both', photos: model.inBoth }] : [];
+  return model.old.inBoth ? [{ kind: 'in-both', photos: model.old.inBoth }] : [];
+}
+
+/** What the old SPARC'd data has that the lab's lists don't, and its photos with no readable time. */
+export function checkOld({ old }: Model): OldCheck[] {
+  const checks: OldCheck[] = [
+    { kind: 'old-sites', n: old.unknownSites },
+    { kind: 'old-species', n: old.unknownSpecies },
+    { kind: 'old-untimed', n: old.untimed },
+  ];
+  return checks.filter((c) => c.n > 0);
 }
 
 /** Every check, the ones that change counts most first. */
@@ -143,5 +155,6 @@ export function dataChecks(model: Model): DataCheck[] {
     ...checkNoCoordinates(model),
     ...checkBadTimestamps(model),
     ...checkInBoth(model),
+    ...checkOld(model),
   ];
 }

@@ -1,16 +1,24 @@
-// Reading the picked collections: their uploads, a few at once, each turned
-// into Next rows as it arrives so only the photos in the dates are kept.
+// Reading the picked collections. Each upload is turned into Next rows once
+// and kept on this device with its files' ETags, so the next visit shows it
+// at once and only asks the server whether anything changed.
 
-import { limited, type Lab, type PackageRows, type Species } from '@sparcd/bucket';
+import { limited, sha256Hex, type Lab, type PackageRows, type Species } from '@sparcd/bucket';
 import type { LoadedPerson } from '@/data/people';
+import { dropUpload, keepUpload, type KeptUpload } from './cache';
 import type { OldData } from './combine';
 import { convertUpload, labSites, siteFinder, speciesMatcher } from './convert';
-import type { OldServer } from './server';
+import type { OldServer, Read } from './server';
 
-/** Requests in flight at once. */
-const IN_FLIGHT = 6;
+/** Uploads, or collections, read at once; each upload asks for its four files together. */
+const IN_FLIGHT = 16;
 
 const BUCKET = /^sparcd-([0-9a-f-]{36})$/;
+
+/** UploadMeta.json marks an upload as finished; one without it never showed in the old apps. */
+const FILES = ['UploadMeta.json', 'deployments.csv', 'media.csv', 'observations.csv'];
+
+/** Uploads are kept with every photo and cut to the dates when shown. */
+const ALL_DATES = { from: '0000-01-01', to: '9999-12-31' };
 
 export type Collection = { uuid: string; bucket: string; name: string };
 
@@ -34,59 +42,198 @@ export async function listCollections(server: OldServer): Promise<{ collections:
   return { collections, skipped };
 }
 
-export type LoadSettings = { lab: Lab; species: Species[]; sitesCsv: string | null; from: string; to: string };
+/** An upload's key on this device: the server, the collection's bucket and the upload's prefix. */
+export const uploadId = (endpoint: string, bucket: string, prefix: string) => `${endpoint}|${bucket}|${prefix}`;
+
+/** The kept uploads of these collections on this server, by ID. */
+export function keptOf(kept: KeptUpload[], endpoint: string, picked: Collection[]): Map<string, KeptUpload> {
+  const starts = picked.map((c) => uploadId(endpoint, c.bucket, ''));
+  return new Map(kept.filter((u) => starts.some((s) => u.id.startsWith(s))).map((u) => [u.id, u]));
+}
+
+export type LoadSettings = { lab: Lab; species: Species[]; sitesCsv: string | null };
+
+export type Converter = {
+  /** What the rows depend on besides the files; a kept upload made on another basis is read again. */
+  basis: string;
+  convert(id: string, prefix: string, etags: (string | null)[], texts: string[]): KeptUpload;
+};
+
+export async function converter(settings: LoadSettings): Promise<Converter> {
+  const { lab, species, sitesCsv } = settings;
+  const basis = await sha256Hex(new TextEncoder().encode(JSON.stringify([sitesCsv, species, lab.sitePositionDecimals ?? null, lab.timeZone])));
+  const findSite = siteFinder(labSites(sitesCsv));
+  return {
+    basis,
+    convert: (id, prefix, etags, [meta, deployments, media, observations]) => {
+      const named = speciesMatcher(species);
+      const timeZone = (JSON.parse(meta) as { captureTimeZone?: string }).captureTimeZone || lab.timeZone;
+      const rows: PackageRows = { deployments: [], media: [], observations: [] };
+      const ctx = { findSite, species: named, decimals: lab.sitePositionDecimals, timeZone, ...ALL_DATES };
+      const { unknown, untimed } = convertUpload(prefix, { deployments, media, observations }, ctx, rows);
+      let first: string | null = null;
+      let last: string | null = null;
+      for (const m of rows.media) {
+        const date = m.timestamp.slice(0, 10);
+        if (first === null || date < first) first = date;
+        if (last === null || date > last) last = date;
+      }
+      return { id, basis, etags, first, last, rows, species: named.extra(), unknown, untimed };
+    },
+  };
+}
+
+/**
+ * One upload: `kept` when none of its files changed, else read and converted
+ * again. Null when it has no UploadMeta.json.
+ */
+export async function readUpload(
+  server: OldServer,
+  conv: Converter,
+  bucket: string,
+  prefix: string,
+  kept: KeptUpload | undefined,
+  signal?: AbortSignal,
+): Promise<KeptUpload | null> {
+  const etags = kept?.basis === conv.basis ? kept.etags : [];
+  const ask = (i: number, etag?: string | null) => server.read(bucket, prefix + FILES[i], etag, signal);
+  const got = await Promise.all(FILES.map((_, i) => ask(i, etags[i])));
+  if (got[0] === null) return null;
+  if (got.every((g, i) => g === 'same' || (g === null && etags[i] === null))) return kept!;
+  // A file that didn't change, beside one that did, is read whole again: only the rows are kept.
+  const files = (await Promise.all(got.map((g, i) => (g === 'same' ? ask(i) : g)))) as Exclude<Read, 'same'>[];
+  return conv.convert(
+    uploadId(server.endpoint, bucket, prefix),
+    prefix,
+    files.map((f) => f?.etag ?? null),
+    files.map((f) => f?.text ?? ''),
+  );
+}
+
+const outside = (u: KeptUpload, from: string, to: string) => u.first === null || u.last! < from || u.first > to;
+
+/** An upload's photos between the dates, with their tags and deployments. */
+function cut(u: KeptUpload, from: string, to: string): PackageRows {
+  if (outside(u, from, to)) return { deployments: [], media: [], observations: [] };
+  if (u.first! >= from && u.last! <= to) return u.rows;
+  const media = u.rows.media.filter((m) => {
+    const date = m.timestamp.slice(0, 10);
+    return date >= from && date <= to;
+  });
+  const ids = new Set(media.map((m) => m.mediaID));
+  const spans = new Map<string, [string, string]>();
+  for (const { deploymentID, timestamp } of media) {
+    const span = spans.get(deploymentID);
+    if (!span) spans.set(deploymentID, [timestamp, timestamp]);
+    else if (timestamp < span[0]) span[0] = timestamp;
+    else if (timestamp > span[1]) span[1] = timestamp;
+  }
+  return {
+    deployments: u.rows.deployments
+      .filter((d) => spans.has(d.deploymentID))
+      .map((d) => ({ ...d, deploymentStart: spans.get(d.deploymentID)![0], deploymentEnd: spans.get(d.deploymentID)![1] })),
+    media,
+    observations: u.rows.observations.filter((o) => ids.has(o.mediaID)),
+  };
+}
+
+/** The picked collections as packages from their uploads, cut to the dates. */
+export function assemble(endpoint: string, picked: Collection[], uploads: KeptUpload[], from: string, to: string, failed = 0): OldData {
+  const sorted = [...uploads].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const extra = new Map<string, Species>();
+  const named = new Set<string>();
+  const unknownSites = new Set<string>();
+  let untimed = 0;
+  const people: LoadedPerson[] = picked.map((c) => {
+    const start = uploadId(endpoint, c.bucket, '');
+    const rows: PackageRows = { deployments: [], media: [], observations: [] };
+    for (const u of sorted) {
+      if (!u.id.startsWith(start)) continue;
+      untimed += u.untimed;
+      for (const s of u.species) if (!extra.has(s.scientificName)) extra.set(s.scientificName, s);
+      const part = cut(u, from, to);
+      const unknown = new Set(u.unknown);
+      for (const d of part.deployments) {
+        rows.deployments.push(d);
+        if (unknown.has(d.deploymentID)) unknownSites.add(d.locationID!.toUpperCase());
+      }
+      for (const m of part.media) rows.media.push(m);
+      for (const o of part.observations) {
+        rows.observations.push(o);
+        named.add(o.scientificName!);
+      }
+    }
+    return { code: `old-${c.uuid}`, name: c.name, bucket: c.bucket, rows, old: { storage: endpoint.replace(/\/+$/, '') } };
+  });
+  const species = [...extra.values()].filter((s) => named.has(s.scientificName));
+  return { people, species, from, to, failed, unknownSites: unknownSites.size, untimed };
+}
 
 /** `done` of `total` uploads read; `total` is null while the collections are still being listed. */
 export type Progress = (done: number, total: number | null) => void;
 
-/** The picked collections' uploads between the dates, as one package per collection. */
-export async function loadCollections(server: OldServer, picked: Collection[], settings: LoadSettings, onProgress: Progress): Promise<OldData> {
-  const { lab, from, to } = settings;
-  const findSite = siteFinder(labSites(settings.sitesCsv));
-  const species = speciesMatcher(settings.species);
+export type LoadOptions = {
+  /** Camera-local dates, inclusive. */
+  from: string;
+  to: string;
+  /** What this device kept of these collections, by upload ID. */
+  kept: Map<string, KeptUpload>;
+  onProgress: Progress;
+  signal?: AbortSignal;
+};
+
+/**
+ * The picked collections' uploads between the dates. A kept upload whose
+ * photos all fall outside them isn't asked about. `changed` is false when
+ * every upload is as kept. What changed is kept, and what's gone let go.
+ */
+export async function loadCollections(
+  server: OldServer,
+  picked: Collection[],
+  conv: Converter,
+  { from, to, kept, onProgress, signal }: LoadOptions,
+): Promise<{ data: OldData; changed: boolean }> {
   let failed = 0;
+  let changed = false;
   onProgress(0, null);
   const listed = await limited(picked, IN_FLIGHT, async (c) => {
     try {
-      return (await server.listFolders(c.bucket, `Collections/${c.uuid}/Uploads/`)).map((prefix) => ({ c, prefix }));
+      return (await server.listFolders(c.bucket, `Collections/${c.uuid}/Uploads/`, signal)).map((prefix) => ({ c, prefix }));
     } catch {
+      // A collection that can't be listed keeps what this device has of it.
       failed++;
-      return [];
+      const start = uploadId(server.endpoint, c.bucket, '');
+      return [...kept.values()].filter((u) => u.id.startsWith(start)).map((u) => ({ c, prefix: u.id.slice(start.length), unlisted: true }));
     }
   });
   const uploads = listed.flat();
-  const rows = new Map<string, PackageRows>(picked.map((c) => [c.uuid, { deployments: [], media: [], observations: [] }]));
   let done = 0;
   onProgress(0, uploads.length);
-  await limited(uploads, IN_FLIGHT, async ({ c, prefix }) => {
+  const read = await limited(uploads, IN_FLIGHT, async (upload) => {
+    const { c, prefix } = upload;
+    const had = kept.get(uploadId(server.endpoint, c.bucket, prefix));
     try {
-      // UploadMeta.json marks an upload as finished; one without it never showed in the old apps.
-      const meta = await server.getText(c.bucket, `${prefix}UploadMeta.json`);
-      if (meta === null) return;
-      const [deployments, media, observations] = await Promise.all([
-        server.getText(c.bucket, `${prefix}deployments.csv`),
-        server.getText(c.bucket, `${prefix}media.csv`),
-        server.getText(c.bucket, `${prefix}observations.csv`),
-      ]);
-      const timeZone = (JSON.parse(meta) as { captureTimeZone?: string }).captureTimeZone || lab.timeZone;
-      convertUpload(
-        prefix,
-        { deployments: deployments ?? '', media: media ?? '', observations: observations ?? '' },
-        { findSite, species, decimals: lab.sitePositionDecimals, timeZone, from, to },
-        rows.get(c.uuid)!,
-      );
+      if ('unlisted' in upload || (had?.basis === conv.basis && outside(had, from, to))) return had!;
+      const got = await readUpload(server, conv, c.bucket, prefix, had, signal);
+      if (got !== (had ?? null)) {
+        changed = true;
+        if (got) void keepUpload(got, server.session);
+        else void dropUpload(had!.id, server.session);
+      }
+      return got;
     } catch {
-      failed++;
+      // A kept upload that can't be checked stays as it was.
+      if (!had) failed++;
+      return had ?? null;
     } finally {
       onProgress(++done, uploads.length);
     }
   });
-  const people: LoadedPerson[] = picked.map((c) => ({
-    code: `old-${c.uuid}`,
-    name: c.name,
-    bucket: c.bucket,
-    rows: rows.get(c.uuid)!,
-    old: { storage: server.endpoint.replace(/\/+$/, '') },
-  }));
-  return { people, species: species.extra(), from, to, failed };
+  const listedIds = new Set(uploads.map(({ c, prefix }) => uploadId(server.endpoint, c.bucket, prefix)));
+  for (const id of kept.keys()) {
+    if (listedIds.has(id)) continue;
+    changed = true;
+    void dropUpload(id, server.session);
+  }
+  return { data: assemble(server.endpoint, picked, read.filter((u) => u !== null), from, to, failed), changed };
 }

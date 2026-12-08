@@ -98,6 +98,12 @@ function sentence(model: Model, check: DataCheck): CheckLine {
       return {
         text: `${check.photos === 1 ? '1 photo was' : `${fmtN(check.photos)} photos were`} in both old SPARC'd and Next; each counted once.`,
       };
+    case 'old-sites':
+      return { text: `${check.n === 1 ? "1 old site code isn't" : `${fmtN(check.n)} old site codes aren't`} on the lab's site list.` };
+    case 'old-species':
+      return { text: `${check.n === 1 ? "1 old species name isn't" : `${fmtN(check.n)} old species names aren't`} on the lab's species list.` };
+    case 'old-untimed':
+      return { text: `${check.n === 1 ? '1 old photo was' : `${fmtN(check.n)} old photos were`} left out: ${check.n === 1 ? 'its time' : 'their times'} couldn't be read.` };
     case 'bad-timestamps': {
       const n = check.photos.length;
       const upload = model.uploads[check.upload];

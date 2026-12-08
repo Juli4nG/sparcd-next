@@ -90,7 +90,7 @@ function ByPerson() {
 export function TitleMenu() {
   const people = useStore((s) => s.model!.people);
   const lab = useStore((s) => s.settings!.lab.title);
-  const { title, more } = pageTitle(people, lab);
+  const { title, more, old } = pageTitle(people, lab);
   const menu = usePopover();
   const [checksOpen, setChecksOpen] = useState(false);
   const checks = useDataChecks();
@@ -105,7 +105,7 @@ export function TitleMenu() {
         ref={menu.anchor}
         type="button"
         id="collname"
-        aria-label={more ? `${title}, ${more}` : title}
+        aria-label={[title, more, old].filter(Boolean).join(', ')}
         aria-haspopup="dialog"
         aria-expanded={menu.open || checksOpen}
         onClick={() => (checksOpen ? closeChecks(true) : menu.toggle())}
@@ -113,6 +113,7 @@ export function TitleMenu() {
         <span className="cn-text">
           <span className="cn-first">{title}</span>
           {more && <span className="cn-more"> {more}</span>}
+          {old && <span className="cn-old">{old}</span>}
         </span>
         <span className="caret" aria-hidden="true" />
       </button>

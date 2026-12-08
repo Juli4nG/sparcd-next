@@ -66,6 +66,7 @@ export {
   restoreSession,
   signOut,
   sha256Hex,
+  etagOf,
   Bucket,
   S3Error,
   type Config,

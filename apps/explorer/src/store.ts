@@ -156,8 +156,8 @@ let toastId = 0;
 /** The model again from what was read, filters carried over. */
 function rebuild() {
   const { model: before, filters, separate, loaded, old, settings } = useStore.getState();
-  const { counted, species, inBoth } = withOld(loaded, old, settings!.species);
-  const model = buildModel(counted, species, inBoth);
+  const { counted, species, old: counts } = withOld(loaded, old, settings!.species);
+  const model = buildModel(counted, species, counts);
   useStore.setState({
     counted,
     model,

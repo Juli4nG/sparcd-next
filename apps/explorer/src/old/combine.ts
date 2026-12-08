@@ -3,25 +3,30 @@
 
 import type { PackageRows, Species } from '@sparcd/bucket';
 import { isNoLocation } from '@/data/locationIds';
+import { NO_OLD, type OldCounts } from '@/data/model';
 import type { LoadedPerson } from '@/data/people';
 
 /** What was read from the old SPARC'd storage. */
 export type OldData = {
   /** One per collection, in the order picked. */
   people: LoadedPerson[];
-  /** Animals the lab's list doesn't have, named as the old tags name them. */
+  /** Animals the lab's list doesn't have, named as the old tags name them, as far as the photos read have them. */
   species: Species[];
   /** Camera-local dates read, inclusive. */
   from: string;
   to: string;
   /** Uploads that couldn't be read. */
   failed: number;
+  /** Site codes of the photos read that the lab's list doesn't have. */
+  unknownSites: number;
+  /** Photos left out for a time that can't be read. */
+  untimed: number;
 };
 
 /** A photo by where and when it was taken and its file name: the same photo in both systems. */
-function photoKeys({ rows }: LoadedPerson): Map<string, string> {
+function eachPhoto({ rows }: LoadedPerson, visit: (mediaID: string, key: string) => void): void {
   const where = new Map(rows.deployments.map((d) => [d.deploymentID, isNoLocation(d.locationID ?? '') ? '' : d.locationID!.trim().toUpperCase()]));
-  return new Map(rows.media.map((m) => [m.mediaID, `${where.get(m.deploymentID)}|${m.timestamp.slice(0, 19)}|${(m.fileName ?? '').toLowerCase()}`]));
+  for (const m of rows.media) visit(m.mediaID, `${where.get(m.deploymentID)}|${m.timestamp.slice(0, 19)}|${(m.fileName ?? '').toLowerCase()}`);
 }
 
 const without = (rows: PackageRows, drop: Set<string>): PackageRows => ({
@@ -35,22 +40,23 @@ const without = (rows: PackageRows, drop: Set<string>): PackageRows => ({
  * location, camera time to the second and file name, any case) is kept once:
  * a tagged copy, Next's before the old storage's, or Next's when none is
  * tagged. The same photo twice within Next, or within the old storage only,
- * stays as it is. `inBoth` counts the copies left out.
+ * stays as it is. `old.inBoth` counts the copies left out.
  */
-export function withOld(loaded: LoadedPerson[], old: OldData | null, species: Species[]): { counted: LoadedPerson[]; species: Species[]; inBoth: number } {
-  if (!old) return { counted: loaded, species, inBoth: 0 };
+export function withOld(loaded: LoadedPerson[], old: OldData | null, species: Species[]): { counted: LoadedPerson[]; species: Species[]; old: OldCounts } {
+  if (!old) return { counted: loaded, species, old: NO_OLD };
   const all = [...loaded, ...old.people];
   const isOld = (person: number) => person >= loaded.length;
-  // Each photo's copies, Next's first.
+  // Each Next photo's copies, Next's first, then the old ones of the same photo; an old photo Next hasn't isn't looked at again.
   const copies = new Map<string, { person: number; mediaID: string; tagged: boolean }[]>();
   all.forEach((p, person) => {
-    const tagged = new Set(p.rows.observations.map((o) => o.mediaID));
-    for (const [mediaID, key] of photoKeys(p)) {
-      const copy = { person, mediaID, tagged: tagged.has(mediaID) };
+    if (isOld(person) && !copies.size) return;
+    let tagged: Set<string> | undefined;
+    const isTagged = (mediaID: string) => (tagged ??= new Set(p.rows.observations.map((o) => o.mediaID))).has(mediaID);
+    eachPhoto(p, (mediaID, key) => {
       const list = copies.get(key);
-      if (list) list.push(copy);
-      else copies.set(key, [copy]);
-    }
+      if (list) list.push({ person, mediaID, tagged: isTagged(mediaID) });
+      else if (!isOld(person)) copies.set(key, [{ person, mediaID, tagged: isTagged(mediaID) }]);
+    });
   });
   const drop = all.map(() => new Set<string>());
   let inBoth = 0;
@@ -61,5 +67,9 @@ export function withOld(loaded: LoadedPerson[], old: OldData | null, species: Sp
     inBoth += list.length - 1;
   }
   const counted = all.map((p, i) => (drop[i].size ? { ...p, rows: without(p.rows, drop[i]) } : p));
-  return { counted, species: [...species, ...old.species], inBoth };
+  return {
+    counted,
+    species: [...species, ...old.species],
+    old: { inBoth, unknownSites: old.unknownSites, unknownSpecies: old.species.length, untimed: old.untimed },
+  };
 }

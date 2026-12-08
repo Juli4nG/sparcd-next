@@ -5,7 +5,7 @@ import { LIST_NOUNS, SECTION_NAMES, nothingTicked, sectionValue } from '@/lib/fi
 import { plural } from '@/lib/format';
 import { PHONE, useMedia } from '@/lib/useMedia';
 import { inViewOf, useView } from '@/lib/useView';
-import { OldSparcdSection } from '@/old/OldSparcd';
+import { OldDatesNote, OldSparcdSection } from '@/old/OldSparcd';
 import { useStore } from '@/store';
 import { ResetSlot } from './ResetSlot';
 import { PeoplePicker } from './pickers/PeoplePicker';
@@ -321,6 +321,7 @@ export function Sidebar() {
                   </button>
                 )}
               </div>
+              {dim === 'dates' && <OldDatesNote />}
             </Fragment>
           );
         })}

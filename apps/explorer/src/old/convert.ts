@@ -127,30 +127,33 @@ export function oldTimestamp(text: string, timeZone: string): string | null {
 
 const coordinate = (v = '') => (v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
 
-/** A deployments.csv row as a Next deployment: the lab's site when the code is one, else rounded as the lab rounds. */
-function deploymentOf(r: string[], id: string, ctx: OldContext): Deployment {
+/** A deployments.csv row as a Next deployment: the lab's site when the code is one, else rounded as the lab rounds. The flag is false for a code the lab doesn't list. */
+function deploymentOf(r: string[], id: string, ctx: OldContext): [Deployment, boolean] {
   const code = (r[DEPLOY_COL.locationId] ?? '').trim();
   const name = (r[DEPLOY_COL.locationName] ?? '').trim();
   const base = { deploymentID: id, deploymentStart: '', deploymentEnd: '' };
-  if (isNoLocation(code)) return { ...base, locationID: '0000', locationName: '', latitude: '', longitude: '' };
+  if (isNoLocation(code)) return [{ ...base, locationID: '0000', locationName: '', latitude: '', longitude: '' }, true];
   const lat = coordinate(r[DEPLOY_COL.latitude]);
   const lon = coordinate(r[DEPLOY_COL.longitude]);
   const site = ctx.findSite(code, name, lat, lon);
   if (site) {
     const { locationID, locationName, latitude, longitude, coordinateUncertainty, deploymentGroups } = site;
-    return { ...base, locationID, locationName, latitude, longitude, coordinateUncertainty, deploymentGroups };
+    return [{ ...base, locationID, locationName, latitude, longitude, coordinateUncertainty, deploymentGroups }, true];
   }
   const d = ctx.decimals;
   const at = (n: number | null) => (n === null ? '' : d === undefined ? String(n) : String(Number(n.toFixed(d))));
-  return {
-    ...base,
-    locationID: code,
-    locationName: name,
-    latitude: at(lat),
-    longitude: at(lon),
-    ...(d !== undefined && lat !== null && { coordinateUncertainty: String(UNCERTAINTY[d]) }),
-    deploymentGroups: `area:${code.slice(0, 3).toUpperCase()}`,
-  };
+  return [
+    {
+      ...base,
+      locationID: code,
+      locationName: name,
+      latitude: at(lat),
+      longitude: at(lon),
+      ...(d !== undefined && lat !== null && { coordinateUncertainty: String(UNCERTAINTY[d]) }),
+      deploymentGroups: `area:${code.slice(0, 3).toUpperCase()}`,
+    },
+    false,
+  ];
 }
 
 /**
@@ -159,22 +162,27 @@ function deploymentOf(r: string[], id: string, ctx: OldContext): Deployment {
  * its IDs unique across collections and Next. Photos outside the dates, and
  * with no readable time, are left out with their tags; so are tags with no
  * name at all, which the old Uploader wrote for photos nobody had tagged yet.
+ * Returns the deployments whose site the lab doesn't list, and how many
+ * photos had no readable time.
  */
 export function convertUpload(
   prefix: string,
   files: { deployments: string; media: string; observations: string },
   ctx: OldContext,
   into: PackageRows,
-): void {
+): { unknown: string[]; untimed: number } {
   const deploymentRows = parseCsvRows(files.deployments);
-  if (!deploymentRows.length) return;
+  if (!deploymentRows.length) return { unknown: [], untimed: 0 };
   const upload = prefix.replace(/^Collections\//, '').replace(/\/Uploads\//, '/').replace(/\/$/, '');
   const deployments = new Map<string, Deployment>();
+  const unknown = new Set<string>();
   for (const r of deploymentRows) {
     const old = r[DEPLOY_COL.deploymentId] ?? '';
     if (deployments.has(old)) continue;
     const code = (r[DEPLOY_COL.locationId] ?? '').trim();
-    deployments.set(old, deploymentOf(r, `${upload}/${isNoLocation(code) ? '0000' : code}`, ctx));
+    const [deployment, listed] = deploymentOf(r, `${upload}/${isNoLocation(code) ? '0000' : code}`, ctx);
+    deployments.set(old, deployment);
+    if (!listed) unknown.add(deployment.deploymentID);
   }
   const first = deployments.values().next().value!;
 
@@ -189,13 +197,17 @@ export function convertUpload(
   const used = new Set<Deployment>();
   const media: Media[] = [];
   const observations: Observation[] = [];
+  let untimed = 0;
   for (const r of parseCsvRows(files.media)) {
     const key = r[MEDIA_COL.mediaId] ?? '';
     const own = tags.get(key) ?? [];
     // Some writers left the photo's time empty and put it on its tags only.
     const written = (r[MEDIA_COL.timestamp] ?? '').trim() || own.map((o) => (o[OBS_COL.timestamp] ?? '').trim()).filter(Boolean).sort()[0] || '';
     const timestamp = oldTimestamp(written, ctx.timeZone);
-    if (!timestamp) continue;
+    if (!timestamp) {
+      untimed++;
+      continue;
+    }
     const date = timestamp.slice(0, 10);
     if (date < ctx.from || date > ctx.to) continue;
     const deployment = deployments.get(r[MEDIA_COL.deploymentId] ?? '') ?? first;
@@ -238,4 +250,5 @@ export function convertUpload(
   for (const d of used) into.deployments.push(d);
   for (const m of media) into.media.push(m);
   for (const o of observations) into.observations.push(o);
+  return { unknown: [...unknown], untimed };
 }

@@ -6,6 +6,8 @@ export {
   NO_LOCATION_KEY,
   NO_LOCATION_NAME,
   buildModel,
+  NO_OLD,
+  type OldCounts,
   locationGroupKey,
   locationIdOf,
   locationKeyOf,
@@ -70,6 +72,7 @@ export {
 export {
   checkBadTimestamps,
   checkInBoth,
+  checkOld,
   checkMoved,
   checkNearDuplicateIds,
   checkNoCoordinates,

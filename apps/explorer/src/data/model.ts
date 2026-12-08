@@ -81,9 +81,22 @@ export type Model = {
   photos: Photo[];
   detections: Detection[];
   dateSpan: { first: string; last: string } | null;
+  old: OldCounts;
+};
+
+/** What counting old SPARC'd data beside Next's left out or couldn't match; zeros without it. */
+export type OldCounts = {
   /** Photos in both the old SPARC'd storage and Next, each kept once. */
   inBoth: number;
+  /** Old site codes the lab's site list doesn't have. */
+  unknownSites: number;
+  /** Old species names the lab's species list doesn't have. */
+  unknownSpecies: number;
+  /** Old photos left out for a time that can't be read. */
+  untimed: number;
 };
+
+export const NO_OLD: OldCounts = { inBoth: 0, unknownSites: 0, unknownSpecies: 0, untimed: 0 };
 
 /** The location a site counts under. */
 export function locationKeyOf(site: Site, separate: boolean): string {
@@ -119,12 +132,12 @@ const timeFields = (t: LocalTime | null) => ({
 /** The value of `area:` in a `key:value | key:value` list. */
 const areaOf = (groups = '') => /(?:^|\|)\s*area:\s*([^|]*)/.exec(groups)?.[1].trim() ?? '';
 
-export function buildModel(people: LoadedPerson[], species: Species[], inBoth = 0): Model {
+export function buildModel(people: LoadedPerson[], species: Species[], old: OldCounts = NO_OLD): Model {
   const nameSpecies = speciesNamer(species);
   const sites: Site[] = [];
   const siteIndex = new Map<string, number>();
   const speciesIndex = new Map<string, number>();
-  const m: Omit<Model, 'dateSpan' | 'inBoth'> = { people: [], uploads: [], sites, species: [], photos: [], detections: [] };
+  const m: Omit<Model, 'dateSpan' | 'old'> = { people: [], uploads: [], sites, species: [], photos: [], detections: [] };
 
   const addSite = (site: Omit<Site, 'displayId' | 'deployments' | 'lastDay'>): number => {
     let i = siteIndex.get(site.key);
@@ -230,7 +243,7 @@ export function buildModel(people: LoadedPerson[], species: Species[], inBoth = 
     if (site.lastDay === null || p.day! > site.lastDay) site.lastDay = p.day;
   }
   showSpellings(sites, sitePhotos);
-  return { ...m, dateSpan: first && last ? { first, last } : null, inBoth };
+  return { ...m, dateSpan: first && last ? { first, last } : null, old };
 }
 
 /** Each location's ID as the spelling with the most photos; the uppercase one wins a tie. */

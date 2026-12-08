@@ -367,6 +367,8 @@ input[type='range'] { accent-color: var(--accent); width: 100%; margin: 4px 0 10
 .oldsec-line { margin: 2px 0 6px; font-size: 14px; line-height: 1.4; color: var(--inkSoft); }
 .oldsec-line.warn { color: var(--warn); }
 .oldsec-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.olddates { margin: 2px 0 8px; padding: 0 10px; }
+.cn-old { flex: none; align-self: center; padding-left: 0.6em; font: 400 15px/1.2 var(--ui); color: var(--inkSoft); }
 .oldempty { width: min(360px, 100% - 32px); margin: 0 auto 48px; }
 .fsec { position: relative; border-radius: 0; transition: background-color 0.2s; }
 .fsec.on { background: var(--accentSoft); }

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { thumbKey, viewKey, type Session } from '@sparcd/bucket';
 import { THUMBS_KEPT, ThumbCache, ThumbQueue, keepSigned, loadPicture, type Model, type Thumb, type ThumbIo, type ThumbRequest } from '@/data';
-import { isOldPhotoKey, oldPhotoKey, presignOld, useOld } from '@/old/state';
+import { isOldPhotoKey, oldPhotoKey, oldThumb, oldThumbKey, presignOld, useOld } from '@/old/state';
 import { useStore } from '@/store';
 
 /** A stored file as one key: `bucket/object key`, or an old photo's `oldPhotoKey`. */
@@ -13,10 +13,12 @@ function stored(model: Model, photo: number, key: string): string {
 }
 
 export const originalOf = (model: Model, photo: number) => stored(model, photo, model.photos[photo].original);
-// The old storage has no smaller pictures, so its photos show their originals.
+// The old storage has no smaller pictures: a grid tile is made from the original, and the detail shows the original.
 const isOld = (model: Model, photo: number) => model.people[model.photos[photo].person].old;
-export const thumbJob = (model: Model, photo: number) =>
-  isOld(model, photo) ? originalOf(model, photo) : stored(model, photo, thumbKey(model.photos[photo].mediaID));
+export const thumbJob = (model: Model, photo: number) => {
+  const { mediaID, original } = model.photos[photo];
+  return isOld(model, photo) ? oldThumbKey(model.people[model.photos[photo].person].bucket, original) : stored(model, photo, thumbKey(mediaID));
+};
 export const viewJob = (model: Model, photo: number) =>
   isOld(model, photo) ? originalOf(model, photo) : stored(model, photo, viewKey(model.photos[photo].mediaID));
 
@@ -50,29 +52,44 @@ function browserIo(session: Session): ThumbIo {
   };
 }
 
-let current: { session: Session; io: ThumbIo; queue: ThumbQueue } | null = null;
+/** Old originals loading at once: few, so the tiles in view aren't held up by ones scrolled past. */
+const OLD_IN_FLIGHT = 4;
+
+type Pictures = { session: Session; io: ThumbIo; queue: ThumbQueue; old: ThumbQueue };
+
+let current: Pictures | null = null;
 
 // Signing out, or in as someone else, drops every picture and load.
 useStore.subscribe((s) => {
   if (!current || s.session === current.session) return;
   current.queue.dispose();
+  current.old.dispose();
   current = null;
 });
 
 // Old photos are signed with the old login: their pictures go with it.
 useOld.subscribe((s, before) => {
-  if (s.server !== before.server) current?.queue.forget(isOldPhotoKey);
+  if (s.server !== before.server) current?.old.forget(() => true);
 });
 
-/** The queue for a sign-in, made when first needed. */
-function picturesOf(session: Session) {
+/** The queues for a sign-in, made when first needed: Next's pictures, and old photos'. */
+function picturesOf(session: Session): Pictures {
   if (current?.session !== session) {
     current?.queue.dispose();
+    current?.old.dispose();
     const io = browserIo(session);
-    current = { session, io, queue: new ThumbQueue((key, signal) => loadPicture(io, key, signal), new ThumbCache(THUMBS_KEPT)) };
+    const load = (key: string, signal: AbortSignal) => loadPicture(io, key, signal);
+    current = {
+      session,
+      io,
+      queue: new ThumbQueue(load, new ThumbCache(THUMBS_KEPT)),
+      old: new ThumbQueue((key, signal) => (key.startsWith('old-thumb:') ? oldThumb(key, signal) : load(key, signal)), new ThumbCache(THUMBS_KEPT), OLD_IN_FLIGHT),
+    };
   }
   return current;
 }
+
+const queueOf = (session: Session, job: string) => (isOldPhotoKey(job) ? picturesOf(session).old : picturesOf(session).queue);
 
 export type ThumbState = { thumb: Thumb | null; failed: boolean };
 
@@ -89,7 +106,7 @@ export function useThumb(job: string | null, priority: number): ThumbState {
 
   useEffect(() => {
     if (!job) return;
-    const r = picturesOf(session).queue.want(job, priorityRef.current, (thumb) => setState({ job, thumb, failed: !thumb }));
+    const r = queueOf(session, job).want(job, priorityRef.current, (thumb) => setState({ job, thumb, failed: !thumb }));
     if (r.thumb) setState({ job, thumb: r.thumb, failed: false });
     request.current = r;
     return () => {
@@ -101,7 +118,7 @@ export function useThumb(job: string | null, priority: number): ThumbState {
   useEffect(() => request.current?.setPriority(priority), [priority]);
 
   if (state.job === job) return state;
-  return { thumb: (job && picturesOf(session).queue.cache.peek(job)) || null, failed: false };
+  return { thumb: (job && queueOf(session, job).cache.peek(job)) || null, failed: false };
 }
 
 /**

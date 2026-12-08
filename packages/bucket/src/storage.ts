@@ -117,7 +117,7 @@ export type PutOptions = { contentType: string; sha256?: string };
  * Storage's own tag. Caddy ends a compressed answer's tag in `-gzip` or `-zstd`, which storage
  * wouldn't match, and takes it off a request's If-None-Match again, which breaks the signature.
  */
-const etagOf = (res: Response) => res.headers.get('etag')?.replace(/-(gzip|zstd|br)(?="$)/, '') ?? null;
+export const etagOf = (res: Response) => res.headers.get('etag')?.replace(/-(gzip|zstd|br)(?="$)/, '') ?? null;
 
 const contentTypeOf = (key: string) => (key.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/json');
 

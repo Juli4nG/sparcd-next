@@ -3,22 +3,14 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Dialog, DialogHeader, bigPrimary, focusRing } from '@sparcd/auth-ui';
-import { isoDate } from '@/data';
-import { fmtN, monthName, plural } from '@/lib/format';
+import { dayName, fmtN, monthName, plural } from '@/lib/format';
 import { useStore } from '@/store';
-import { loadOld, signInOld, signOutOld, useOld } from './state';
+import { datePresets, reachesPast } from './dates';
+import { cancelOld, lastPicked, loadOld, openOldDialog, signInOld, signOutOld, useOld } from './state';
 
 const label = 'block font-[600] text-kicker tracking-[0.16em] uppercase text-inkSoft mb-1.5';
 const input = `w-full bg-paper border border-rule px-3 py-2 text-small font-mono text-ink ${focusRing}`;
 const problem = 'border border-warn bg-paper px-3 py-2.5 text-small text-warn';
-
-/** A year back from today, and today. */
-function lastYear(): { from: string; to: string } {
-  const today = new Date();
-  const from = new Date(today);
-  from.setFullYear(today.getFullYear() - 1);
-  return { from: isoDate(from), to: isoDate(today) };
-}
 
 const progressText = (p: { done: number; total: number | null }) =>
   p.total === null ? 'Listing uploads…' : `Reading ${fmtN(p.done)} of ${fmtN(p.total)} uploads`;
@@ -34,6 +26,7 @@ function SignInStep({ endpoint }: { endpoint: string }) {
     setError(await signInOld(endpoint, login, password));
     setBusy(false);
   };
+  // Its own autocomplete section and field names, so a password manager doesn't offer the Next login here.
   return (
     <form className="px-5 py-5 space-y-4" onSubmit={(e) => void submit(e)}>
       <p className="text-small text-inkSoft">Sign in with your old SPARC'd login. It's separate from your SPARC'd Next login and is used only with the old server.</p>
@@ -47,7 +40,15 @@ function SignInStep({ endpoint }: { endpoint: string }) {
         <label htmlFor="old-login" className={label}>
           Username
         </label>
-        <input id="old-login" className={input} autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} data-autofocus />
+        <input
+          id="old-login"
+          name="old-sparcd-username"
+          className={input}
+          autoComplete="section-old-sparcd username"
+          value={login}
+          onChange={(e) => setLogin(e.target.value)}
+          data-autofocus
+        />
       </div>
       <div>
         <label htmlFor="old-password" className={label}>
@@ -55,9 +56,10 @@ function SignInStep({ endpoint }: { endpoint: string }) {
         </label>
         <input
           id="old-password"
+          name="old-sparcd-password"
           type="password"
           className={input}
-          autoComplete="current-password"
+          autoComplete="section-old-sparcd current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
@@ -74,15 +76,36 @@ function SignInStep({ endpoint }: { endpoint: string }) {
   );
 }
 
+/** Reading uploads, and Cancel, which stops it and leaves what was shown. */
+function Progress({ progress, onCancel }: { progress: { done: number; total: number | null }; onCancel?: () => void }) {
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-3.5">
+      <p role="status" className="oldsec-line">
+        {progressText(progress)}
+      </p>
+      <button
+        type="button"
+        className="linkbtn"
+        onClick={() => {
+          cancelOld();
+          onCancel?.();
+        }}
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function PickStep({ onLoaded }: { onLoaded: () => void }) {
-  const { collections, skipped, picked: before, from: was, to: until, progress, error } = useOld();
+  const { server, collections, skipped, picked: before, from: was, to: until, progress, error } = useOld();
   const loaded = useStore((s) => s.old);
-  const fallback = lastYear();
-  const [picked, setPicked] = useState<string[]>(before);
-  const [from, setFrom] = useState(was || fallback.from);
-  const [to, setTo] = useState(until || fallback.to);
-  const [started, setStarted] = useState(false);
+  const presets = datePresets();
   const all = collections!.map((c) => c.uuid);
+  const [picked, setPicked] = useState<string[]>(() => (before.length ? before : lastPicked(server!.endpoint).filter((u) => all.includes(u))));
+  const [from, setFrom] = useState(was || presets[0].from);
+  const [to, setTo] = useState(until || presets[0].to);
+  const [started, setStarted] = useState(false);
   const every = picked.length === all.length && all.length > 0;
   const wrongWay = Boolean(from && to && from > to);
 
@@ -129,17 +152,29 @@ function PickStep({ onLoaded }: { onLoaded: () => void }) {
       </fieldset>
       <fieldset>
         <legend className={label}>Photos taken from / to</legend>
+        <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Date presets">
+          {presets.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className="btn sm"
+              aria-pressed={from === p.from && to === p.to}
+              onClick={() => {
+                setFrom(p.from);
+                setTo(p.to);
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <input type="date" aria-label="Photos taken from" className={input} value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} required />
           <input type="date" aria-label="Photos taken to" className={input} value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} required />
         </div>
         {wrongWay && <p className="mt-2 text-small text-warn">The first date comes after the second.</p>}
       </fieldset>
-      {progress && (
-        <p role="status" className="text-small text-inkSoft">
-          {progressText(progress)}
-        </p>
-      )}
+      {progress && <Progress progress={progress} onCancel={() => setStarted(false)} />}
       {error && (
         <p role="alert" className={problem}>
           {error}
@@ -162,14 +197,14 @@ function OldDialog({ endpoint, onClose }: { endpoint: string; onClose: () => voi
   );
 }
 
+const closeDialog = () => openOldDialog(false);
+
 /** The sidebar's "Old SPARC'd data": shown only when the lab names an old storage server. */
 export function OldSparcdSection() {
   const endpoint = useStore((s) => s.settings?.lab.oldSparcdStorage);
   const old = useStore((s) => s.old);
-  const progress = useOld((s) => s.progress);
-  const error = useOld((s) => s.error);
+  const { progress, checking, error, dialog: open } = useOld();
   const signedIn = useOld((s) => s.server !== null);
-  const [open, setOpen] = useState(false);
   if (!endpoint) return null;
   const photos = old?.people.reduce((n, p) => n + p.rows.media.length, 0) ?? 0;
   return (
@@ -177,14 +212,15 @@ export function OldSparcdSection() {
       <h3 id="old-sparcd-head" className="side-more">
         Old SPARC'd data
       </h3>
-      {progress && !open && (
-        <p role="status" className="oldsec-line">
-          {progressText(progress)}
-        </p>
-      )}
+      {progress && !open && <Progress progress={progress} />}
       {old && (
         <p className="oldsec-line" data-testid="old-summary">
           {plural(old.people.length, 'collection')} · {monthName(old.from)} to {monthName(old.to)} · {plural(photos, 'photo')}
+        </p>
+      )}
+      {checking && (
+        <p role="status" className="oldsec-line">
+          Checking old SPARC'd for changes…
         </p>
       )}
       {old && old.failed > 0 && <p className="oldsec-line fine">{plural(old.failed, 'upload')} couldn't be read.</p>}
@@ -192,20 +228,37 @@ export function OldSparcdSection() {
       <div className="oldsec-acts">
         {old || signedIn ? (
           <>
-            <button type="button" className="btn sm" onClick={() => setOpen(true)} disabled={progress !== null}>
+            <button type="button" className="btn sm" onClick={() => openOldDialog()} disabled={progress !== null}>
               Change
             </button>
-            <button type="button" className="linkbtn" onClick={signOutOld}>
+            <button type="button" className="linkbtn" onClick={() => signOutOld()}>
               Sign out of old SPARC'd
             </button>
           </>
         ) : (
-          <button type="button" className="btn" onClick={() => setOpen(true)} disabled={progress !== null}>
+          <button type="button" className="btn" onClick={() => openOldDialog()} disabled={progress !== null}>
             Add old SPARC'd data
           </button>
         )}
       </div>
-      {open && <OldDialog endpoint={endpoint} onClose={() => setOpen(false)} />}
+      {open && <OldDialog endpoint={endpoint} onClose={closeDialog} />}
     </section>
+  );
+}
+
+/** Under the sidebar's Dates: a note when the filter looks at days the old data wasn't read for. */
+export function OldDatesNote() {
+  const old = useStore((s) => s.old);
+  const filters = useStore((s) => s.filters);
+  const span = useStore((s) => s.model?.dateSpan ?? null);
+  const progress = useOld((s) => s.progress);
+  if (!old || !reachesPast(filters, span, old.from, old.to)) return null;
+  return (
+    <p className="oldsec-line olddates" data-testid="old-dates-note">
+      Old SPARC'd data is loaded for {dayName(old.from)} to {dayName(old.to)}.{' '}
+      <button type="button" className="linkbtn" onClick={() => openOldDialog()} disabled={progress !== null}>
+        Change
+      </button>
+    </p>
   );
 }

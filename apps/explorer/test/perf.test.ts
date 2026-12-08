@@ -20,7 +20,9 @@ import {
 } from '../src/data';
 import { serializeDeployments } from '@sparcd/camtrap';
 import { photoColumns, photoTimeRanks, sortRows } from '../src/lib/tables';
+import type { KeptUpload } from '../src/old/cache';
 import { withOld } from '../src/old/combine';
+import { assemble } from '../src/old/load';
 import { convertUpload, siteFinder, speciesMatcher, type OldContext } from '../src/old/convert';
 import { asPerson, bigModel } from './support/bigModel';
 
@@ -195,13 +197,43 @@ describe("300,000 photos read from the old SPARC'd storage", () => {
   });
   const old: LoadedPerson = { code: 'old-perf', name: 'Old', bucket: 'sparcd-perf', rows, old: { storage: 'https://old.example.org' } };
   const next = syntheticPerson();
-  const { counted, species, inBoth } = withOld([next], { people: [old], species: ctx.species.extra(), from: ctx.from, to: ctx.to, failed: 0 }, []);
-  const model = buildModel(counted, species, inBoth);
+  const data = { people: [old], species: ctx.species.extra(), from: ctx.from, to: ctx.to, failed: 0, unknownSites: 0, untimed: 0 };
+  const { counted, species, old: counts } = withOld([next], data, []);
+  const model = buildModel(counted, species, counts);
 
   it('converts in a few seconds and builds one model with Next', () => {
     expect(rows.media).toHaveLength(300_000);
     expect(model.photos).toHaveLength(PHOTOS + 300_000);
     expect(converting).toBeLessThan(40 * BUDGET_MS);
+  });
+
+  it('shows 300,000 kept old photos again in well under a second before the model build', () => {
+    // As a reload finds them on this device: 300 uploads, cut to the dates and counted.
+    const of = (id: string) => Number(id.split('/')[3]);
+    const uploads: KeptUpload[] = Array.from({ length: 300 }, (_, u) => ({
+      id: `https://old.example.org|sparcd-perf|Collections/perf/Uploads/${pad(u)}/`,
+      basis: '',
+      etags: [],
+      first: '2019-01-01',
+      last: '2024-12-28',
+      rows: { deployments: [], media: [], observations: [] },
+      species: ctx.species.extra(),
+      unknown: [],
+      untimed: 0,
+    }));
+    for (const d of rows.deployments) uploads[Number(d.deploymentID.split('/')[1])].rows.deployments.push(d);
+    for (const m of rows.media) uploads[of(m.mediaID)].rows.media.push(m);
+    for (const o of rows.observations) uploads[of(o.mediaID)].rows.observations.push(o);
+    const best = (fn: () => void) => Math.min(...Array.from({ length: 3 }, () => timed(fn)));
+    const collection = [{ uuid: 'perf', bucket: 'sparcd-perf', name: 'Old' }];
+    let shown!: ReturnType<typeof assemble>;
+    // Cut to the dates and matched with Next's 200,000 photos: what a reload adds before the model is built as for any read.
+    const hydrating = best(() => {
+      shown = assemble('https://old.example.org', collection, uploads, '2019-01-01', '2024-12-31');
+      withOld([next], shown, []);
+    });
+    expect(shown.people[0].rows.media).toHaveLength(300_000);
+    expect(hydrating).toBeLessThan(Math.min(1000, 3 * BUDGET_MS));
   });
 
   it('filters, and counts independent detections, under the budget', () => {

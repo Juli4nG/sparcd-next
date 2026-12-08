@@ -4,7 +4,7 @@
 
 import { serializeCsvRows, serializeDeployments, serializeMedia, serializeObservations, type Observation as OldObservation } from '@sparcd/camtrap';
 import type { PackageRows, Species } from '@sparcd/bucket';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   NO_FILTERS,
   applyFilters,
@@ -22,8 +22,10 @@ import { describeCheck } from '../src/lib/checkText';
 import { pageTitle } from '../src/lib/format';
 import { withOld, type OldData } from '../src/old/combine';
 import { convertUpload, labSites, oldTimestamp, siteFinder, speciesMatcher, type OldContext } from '../src/old/convert';
-import { loadCollections } from '../src/old/load';
-import type { OldServer } from '../src/old/server';
+import type { KeptUpload } from '../src/old/cache';
+import { datePresets, reachesPast } from '../src/old/dates';
+import { assemble, converter, loadCollections, readUpload, uploadId } from '../src/old/load';
+import { OldServer } from '../src/old/server';
 import { deployment, media, observation, person } from './support/fixtures';
 
 const UUID = '0c0ffee0-0000-4000-8000-00000000abcd';
@@ -86,12 +88,12 @@ const collection = (rows: PackageRows, name = 'Canyon Cameras'): LoadedPerson =>
   old: { storage: 'https://old.example.org' },
 });
 
-const oldData = (people: LoadedPerson[], species: Species[] = []): OldData => ({ people, species, from: '2024-01-01', to: '2024-12-31', failed: 0 });
+const oldData = (people: LoadedPerson[], species: Species[] = []): OldData => ({ people, species, from: '2024-01-01', to: '2024-12-31', failed: 0, unknownSites: 0, untimed: 0 });
 
 /** Next and old together, as the Explorer builds its model. */
 function combined(next: LoadedPerson[], old: OldData) {
-  const { counted, species, inBoth } = withOld(next, old, LIST);
-  return buildModel(counted, species, inBoth);
+  const { counted, species, old: counts } = withOld(next, old, LIST);
+  return buildModel(counted, species, counts);
 }
 
 describe('an old upload as Next rows', () => {
@@ -296,12 +298,14 @@ describe('reading a collection', () => {
     };
     const server = {
       endpoint: 'https://old.example.org',
+      session: new AbortController().signal,
       listFolders: async () => [UPLOAD],
-      getText: async (_bucket: string, k: string) => files[k] ?? null,
+      read: async (_bucket: string, k: string) => (k in files ? { text: files[k], etag: '"1"' } : null),
     } as unknown as OldServer;
     const lab = { title: 'Example Wildlife Lab', timeZone: PHOENIX, shareLicenses: [] };
-    const settings = { lab, species: LIST, sitesCsv: null, from: '2024-01-31', to: '2024-01-31' };
-    const data = await loadCollections(server, [{ uuid: UUID, bucket: `sparcd-${UUID}`, name: 'Canyon Cameras' }], settings, () => {});
+    const conv = await converter({ lab, species: LIST, sitesCsv: null });
+    const options = { from: '2024-01-31', to: '2024-01-31', kept: new Map(), onProgress: () => {} };
+    const { data } = await loadCollections(server, [{ uuid: UUID, bucket: `sparcd-${UUID}`, name: 'Canyon Cameras' }], conv, options);
     expect(data.failed).toBe(0);
     expect(data.people[0].rows.media.map((m) => m.fileName)).toEqual(['evening.jpg']);
   });
@@ -356,7 +360,7 @@ describe('a photo in both old SPARC\'d and Next', () => {
     expect(kept([nextCopy('Ana', false), nextCopy('Ben', true)], true).by).toEqual(['Ben']);
     expect(kept([nextCopy('Ana', false), nextCopy('Ben', false)], false).by).toEqual(['Ana']);
     const { model } = kept([nextCopy('Ana', false), nextCopy('Ben', false)], false);
-    expect(model.inBoth).toBe(2);
+    expect(model.old.inBoth).toBe(2);
     expect(dataChecks(model).map((c) => describeCheck(model, c).text)).toContain("2 photos were in both old SPARC'd and Next; each counted once.");
   });
 
@@ -366,12 +370,12 @@ describe('a photo in both old SPARC\'d and Next', () => {
     );
     const model = combined([nextCopy('Ana', false), nextCopy('Ben', false)], oldData([other]));
     expect(model.photos.map((p) => p.fileName).sort()).toEqual(['IMG009.JPG', 'img001.jpg', 'img001.jpg']);
-    expect(model.inBoth).toBe(0);
+    expect(model.old.inBoth).toBe(0);
   });
 
   it('says so in the data checks', () => {
     const { model } = sources(false, true);
-    expect(model.inBoth).toBe(1);
+    expect(model.old.inBoth).toBe(1);
     expect(dataChecks(model).map((c) => describeCheck(model, c).text)).toContain("1 photo was in both old SPARC'd and Next; each counted once.");
   });
 
@@ -476,9 +480,199 @@ describe('the page title', () => {
   const old = oldData([collection(convert({ deployments: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2), media: oldMedia('ABQ15', [['IMG009.JPG', '2024-01-10T08:00:00']]), observations: '' }))]);
   const title = (next: LoadedPerson[], data: OldData) => pageTitle(combined(next, data).people, 'Example Wildlife Lab');
 
-  it("counts the people in Next, not the old collections", () => {
-    expect(title([photo('Ana', 'a.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: null });
-    expect(title([photo('Ana', 'a.jpg'), photo('Ben', 'b.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: '2 people' });
-    expect(title([photo('Ana', 'a.jpg')], oldData([]))).toEqual({ title: 'Ana', more: null });
+  it('counts the people in Next, and says how many old collections are in', () => {
+    expect(title([photo('Ana', 'a.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: null, old: '+ 1 old collection' });
+    expect(title([photo('Ana', 'a.jpg'), photo('Ben', 'b.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: '2 people', old: '+ 1 old collection' });
+    expect(title([photo('Ana', 'a.jpg')], oldData([]))).toEqual({ title: 'Ana', more: null, old: null });
+  });
+});
+
+describe('the old storage, read again', () => {
+  const ENDPOINT = 'https://old.example.org';
+  const BUCKET = `sparcd-${UUID}`;
+  const LATER = `Collections/${UUID}/Uploads/2022.05.01.09.00.00_oldtagger/`;
+  const lab = { title: 'Example Wildlife Lab', timeZone: PHOENIX, shareLicenses: [], sitePositionDecimals: 2 };
+  const canyon = { uuid: UUID, bucket: BUCKET, name: 'Canyon Cameras' };
+  const files = (): Record<string, string> => ({
+    [key('UploadMeta.json')]: '{}',
+    [key('deployments.csv')]: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2),
+    [key('media.csv')]: oldMedia('ABQ15', [
+      ['jan.jpg', '2024-01-10T08:00:00'],
+      ['mar.jpg', '2024-03-10T08:00:00'],
+      ['never.jpg', '2024-02-30T08:00:00'],
+    ]),
+    [key('observations.csv')]: serializeObservations([tag('jan.jpg', 'Lynx rufus', 1, 'Bobcat'), tag('mar.jpg', 'Ursus americanus', 1, 'Black Bear')]),
+    [`${LATER}UploadMeta.json`]: '{}',
+    [`${LATER}deployments.csv`]: oldDeployment('XQZ07', 'Mesa Tank', 31.51, -110.23),
+    [`${LATER}media.csv`]: oldMedia('XQZ07', [['old.jpg', '2022-05-01T08:00:00']]),
+    [`${LATER}observations.csv`]: '',
+  });
+
+  /** Old storage that answers 304 to the ETag an object has, and counts every request. */
+  function storage(stored = files()) {
+    const etags: Record<string, string> = {};
+    const asked: { key: string; etag?: string | null }[] = [];
+    const server = {
+      endpoint: ENDPOINT,
+      session: new AbortController().signal,
+      listFolders: vi.fn(async () => [UPLOAD, LATER].filter((p) => `${p}UploadMeta.json` in stored).sort()),
+      read: vi.fn(async (_bucket: string, k: string, etag?: string | null) => {
+        asked.push({ key: k, etag });
+        if (!(k in stored)) return null;
+        const now = etags[k] ?? '"1"';
+        return etag === now ? 'same' : { text: stored[k], etag: now };
+      }),
+    };
+    return { server: server as unknown as OldServer, read: server.read, listFolders: server.listFolders, stored, etags, asked };
+  }
+
+  const conv = () => converter({ lab, species: LIST, sitesCsv: SITES });
+
+  it('keeps an upload whose files are unchanged, asking with their ETags only', async () => {
+    const s = storage();
+    const c = await conv();
+    const first = (await readUpload(s.server, c, BUCKET, UPLOAD, undefined))!;
+    expect(first).toMatchObject({ id: uploadId(ENDPOINT, BUCKET, UPLOAD), etags: ['"1"', '"1"', '"1"', '"1"'], first: '2024-01-10', last: '2024-03-10', untimed: 1 });
+    s.asked.length = 0;
+    expect(await readUpload(s.server, c, BUCKET, UPLOAD, first)).toBe(first);
+    expect(s.asked).toEqual(['UploadMeta.json', 'deployments.csv', 'media.csv', 'observations.csv'].map((f) => ({ key: key(f), etag: '"1"' })));
+  });
+
+  it('reads all four files at once, and reads an upload again when one changed or the lab settings did', async () => {
+    const s = storage();
+    const c = await conv();
+    const first = (await readUpload(s.server, c, BUCKET, UPLOAD, undefined))!;
+    s.stored[key('observations.csv')] = serializeObservations([tag('jan.jpg', 'Odocoileus hemionus', 1, 'Mule Deer')]);
+    s.etags[key('observations.csv')] = '"2"';
+    s.asked.length = 0;
+    const again = (await readUpload(s.server, c, BUCKET, UPLOAD, first))!;
+    expect(again.rows.observations.map((o) => o.scientificName)).toEqual(['Odocoileus hemionus']);
+    expect(again.etags).toEqual(['"1"', '"1"', '"1"', '"2"']);
+    // The three unchanged files answered 304 and are read whole again: only rows are kept.
+    expect(s.asked.filter((a) => !a.etag)).toHaveLength(3);
+    s.asked.length = 0;
+    const renamed = await converter({ lab, species: LIST.slice(1), sitesCsv: SITES });
+    expect(await readUpload(s.server, renamed, BUCKET, UPLOAD, again)).not.toBe(again);
+    expect(s.asked.every((a) => !a.etag)).toBe(true);
+
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    s.read.mockImplementation(async () => {
+      await held;
+      return null;
+    });
+    const before = s.read.mock.calls.length;
+    const reading = readUpload(s.server, c, BUCKET, UPLOAD, undefined);
+    // All four asked for before any answer.
+    await vi.waitFor(() => expect(s.read).toHaveBeenCalledTimes(before + 4));
+    release();
+    // An upload with no UploadMeta.json was never finished.
+    expect(await reading).toBeNull();
+  });
+
+  it("doesn't ask about a kept upload whose photos all fall outside the dates, and lets go of one no longer there", async () => {
+    const s = storage();
+    const c = await conv();
+    const kept = new Map<string, KeptUpload>();
+    for (const prefix of [UPLOAD, LATER]) {
+      const u = (await readUpload(s.server, c, BUCKET, prefix, undefined))!;
+      kept.set(u.id, u);
+    }
+    s.asked.length = 0;
+    const options = { from: '2024-01-01', to: '2024-12-31', kept, onProgress: () => {} };
+    const { data, changed } = await loadCollections(s.server, [canyon], c, options);
+    expect(changed).toBe(false);
+    expect(s.asked.map((a) => a.key).every((k) => k.startsWith(UPLOAD))).toBe(true);
+    expect(data.people[0].rows.media.map((m) => m.fileName)).toEqual(['jan.jpg', 'mar.jpg']);
+
+    delete s.stored[`${LATER}UploadMeta.json`];
+    expect((await loadCollections(s.server, [canyon], c, options)).changed).toBe(true);
+  });
+
+  it('cuts kept uploads to the dates, and counts what the lab\'s lists lack', async () => {
+    const s = storage();
+    const c = await conv();
+    const uploads = await Promise.all([UPLOAD, LATER].map(async (p) => (await readUpload(s.server, c, BUCKET, p, undefined))!));
+    const jan = assemble(ENDPOINT, [canyon], uploads, '2024-01-01', '2024-01-31');
+    const rows = jan.people[0].rows;
+    expect(rows.media.map((m) => m.fileName)).toEqual(['jan.jpg']);
+    expect(rows.observations.map((o) => o.scientificName)).toEqual(['Lynx rufus']);
+    expect(rows.deployments.map((d) => [d.deploymentStart, d.deploymentEnd])).toEqual([['2024-01-10T08:00:00-07:00', '2024-01-10T08:00:00-07:00']]);
+    // Only the animals of the photos shown; ABQ15 isn't on the lab's site list, XQZ07 is.
+    expect(jan.species.map((sp) => sp.name)).toEqual(['Bobcat']);
+    expect(jan).toMatchObject({ unknownSites: 1, untimed: 1, from: '2024-01-01', to: '2024-01-31' });
+    const all = assemble(ENDPOINT, [canyon], uploads, '2022-01-01', '2024-12-31');
+    expect(all.people[0].rows.media).toHaveLength(3);
+    expect(all.people[0].rows.deployments.map((d) => d.locationID)).toEqual(['mesa-tank', 'ABQ15']);
+    expect(all.species.map((sp) => sp.name)).toEqual(['Bobcat', 'Black Bear']);
+
+    const model = combined([], all);
+    expect(dataChecks(model).map((ch) => describeCheck(model, ch).text)).toEqual(
+      expect.arrayContaining([
+        "1 old site code isn't on the lab's site list.",
+        "2 old species names aren't on the lab's species list.",
+        "1 old photo was left out: its time couldn't be read.",
+      ]),
+    );
+  });
+});
+
+describe("the old storage's server", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("keeps an ETag without the suffix a compressing proxy adds, so asking again with it isn't refused", async () => {
+    const seen: (string | null)[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (req: Request) => {
+        seen.push(req.headers.get('if-none-match'));
+        return seen.length === 1 ? new Response('a,b', { headers: { etag: '"abc-gzip"' } }) : new Response(null, { status: 304 });
+      }),
+    );
+    const server = new OldServer('https://old.example.org', 'oldlogin', 'oldpass', new AbortController().signal);
+    expect(await server.read('sparcd-x', 'a.csv')).toEqual({ text: 'a,b', etag: '"abc"' });
+    expect(await server.read('sparcd-x', 'a.csv', '"abc"')).toBe('same');
+    expect(seen).toEqual([null, '"abc"']);
+  });
+
+  it('signs a photo link the same all hour, so the browser reuses what it fetched', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const server = new OldServer('https://old.example.org', 'oldlogin', 'oldpass', new AbortController().signal);
+    const at = async (time: string) => {
+      vi.setSystemTime(new Date(time));
+      return server.presign('sparcd-x', 'Collections/a.jpg');
+    };
+    const early = await at('2026-03-01T10:05:00Z');
+    expect(await at('2026-03-01T10:55:00Z')).toBe(early);
+    expect(await at('2026-03-01T11:01:00Z')).not.toBe(early);
+    expect(early).toContain('X-Amz-Date=20260301T100000Z');
+  });
+});
+
+describe('dates for old data', () => {
+  it('offer the last 12 months and each of the last five years', () => {
+    expect(datePresets(new Date(2026, 11, 8)).map((p) => [p.label, p.from, p.to])).toEqual([
+      ['Last 12 months', '2025-12-08', '2026-12-08'],
+      ['2026', '2026-01-01', '2026-12-31'],
+      ['2025', '2025-01-01', '2025-12-31'],
+      ['2024', '2024-01-01', '2024-12-31'],
+      ['2023', '2023-01-01', '2023-12-31'],
+      ['2022', '2022-01-01', '2022-12-31'],
+    ]);
+  });
+
+  it('are named under the Dates filter when it looks past them', () => {
+    const span = { first: '2020-03-01', last: '2026-11-30' };
+    const f = (over: Partial<typeof NO_FILTERS>) => reachesPast({ ...NO_FILTERS, ...over }, span, '2024-01-01', '2024-12-31');
+    expect(f({})).toBe(false);
+    expect(f({ years: [2024] })).toBe(false);
+    expect(f({ years: [2023, 2024] })).toBe(true);
+    expect(f({ dateFrom: '2024-03-01', dateTo: '2024-05-31' })).toBe(false);
+    expect(f({ dateFrom: '2024-03-01' })).toBe(true);
+    expect(f({ dateTo: '2024-05-31' })).toBe(true);
+    expect(reachesPast({ ...NO_FILTERS, dateFrom: '2024-03-01' }, { first: '2024-02-01', last: '2024-10-01' }, '2024-01-01', '2024-12-31')).toBe(false);
   });
 });

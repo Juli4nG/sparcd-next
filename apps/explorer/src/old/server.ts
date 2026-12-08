@@ -3,6 +3,7 @@
 // not involved, and nothing is ever written there.
 
 import { AwsClient } from 'aws4fetch';
+import { etagOf } from '@sparcd/bucket';
 import { cached, keep } from './cache';
 
 export class OldError extends Error {
@@ -10,6 +11,12 @@ export class OldError extends Error {
     super(`old SPARC'd storage ${status}`);
   }
 }
+
+/** An object as read: its text and ETag; `'same'` when it still has the ETag asked with; null when it isn't there. */
+export type Read = { text: string; etag: string } | 'same' | null;
+
+/** How long a photo link works. Signed on the hour, so it has an hour left at least. */
+const LINK_SECONDS = 7200;
 
 const encode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const XML_ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
@@ -22,15 +29,13 @@ const xmlValues = (xml: string, tag: string): string[] =>
 
 export class OldServer {
   private readonly aws: AwsClient;
-  /** Off once the server refuses an If-None-Match: its CORS may allow only the signing headers. */
-  private conditional = true;
 
   /** `session` ends at the old sign-out: requests stop, and replies still landing aren't kept. */
   constructor(
     readonly endpoint: string,
     readonly login: string,
     password: string,
-    private readonly session: AbortSignal,
+    readonly session: AbortSignal,
   ) {
     this.aws = new AwsClient({ accessKeyId: login, secretAccessKey: password, service: 's3', region: 'us-east-1' });
   }
@@ -41,8 +46,11 @@ export class OldServer {
     return this.endpoint.replace(/\/+$/, '') + path + (q.length ? `?${q.join('&')}` : '');
   }
 
-  private async get(url: string, headers: Record<string, string> = {}): Promise<Response> {
-    return fetch(await this.aws.sign(url, { method: 'GET', headers }), { cache: 'no-store', signal: this.session });
+  private async get(url: string, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<Response> {
+    return fetch(await this.aws.sign(url, { method: 'GET', headers }), {
+      cache: 'no-store',
+      signal: signal ? AbortSignal.any([this.session, signal]) : this.session,
+    });
   }
 
   /** Throws `OldError` 403 for a login the server refuses. */
@@ -53,12 +61,12 @@ export class OldServer {
   }
 
   /** The "folders" right under `prefix`. */
-  async listFolders(bucket: string, prefix: string): Promise<string[]> {
+  async listFolders(bucket: string, prefix: string, signal?: AbortSignal): Promise<string[]> {
     const folders: string[] = [];
     let token = '';
     do {
       const query: Record<string, string> = { 'list-type': '2', prefix, delimiter: '/', ...(token ? { 'continuation-token': token } : {}) };
-      const res = await this.get(this.url(bucket, undefined, query));
+      const res = await this.get(this.url(bucket, undefined, query), {}, signal);
       if (!res.ok) throw new OldError(res.status);
       const xml = await res.text();
       folders.push(...xmlValues(xml, 'Prefix').filter((p) => p !== prefix));
@@ -67,24 +75,10 @@ export class OldServer {
     return folders;
   }
 
-  /**
-   * An object's text, or null when it isn't there. Kept on this device by
-   * its ETag, so an object that hasn't changed isn't downloaded again.
-   */
-  async getText(bucket: string, key: string): Promise<string | null> {
-    const id = `${this.endpoint}|${bucket}/${key}`;
-    const had = await cached(id);
-    const url = this.url(bucket, key);
-    let res: Response | null = null;
-    if (had && this.conditional) {
-      try {
-        res = await this.get(url, { 'if-none-match': had.etag });
-      } catch {
-        this.conditional = false;
-      }
-    }
-    res ??= await this.get(url);
-    if (res.status === 304) return had!.text;
+  /** An object, or `'same'` when `etag` is given and still its ETag. */
+  async read(bucket: string, key: string, etag?: string | null, signal?: AbortSignal): Promise<Read> {
+    const res = await this.get(this.url(bucket, key), etag ? { 'if-none-match': etag } : {}, signal);
+    if (res.status === 304) return 'same';
     if (res.status === 404) {
       await res.body?.cancel();
       return null;
@@ -93,16 +87,37 @@ export class OldServer {
       await res.body?.cancel();
       throw new OldError(res.status);
     }
-    const text = await res.text();
-    const etag = res.headers.get('etag');
-    if (etag) void keep(id, { etag, text }, this.session);
-    return text;
+    return { text: await res.text(), etag: etagOf(res)! };
   }
 
-  /** A link to an object that works for an hour, for an `<img>`. */
+  /** An object's text, or null when it isn't there; kept on this device by its ETag. */
+  async getText(bucket: string, key: string): Promise<string | null> {
+    const id = `${this.endpoint}|${bucket}/${key}`;
+    const had = await cached(id);
+    const got = await this.read(bucket, key, had?.etag);
+    if (got === 'same') return had!.text;
+    if (got) void keep(id, got, this.session);
+    return got?.text ?? null;
+  }
+
+  /**
+   * A link to an object for an `<img>` or a fetch. Signed as of the hour, so
+   * within it the link is the same and the browser reuses what it fetched.
+   */
   async presign(bucket: string, key: string): Promise<string> {
     const url = new URL(this.url(bucket, key));
-    url.searchParams.set('X-Amz-Expires', '3600');
-    return (await this.aws.sign(url.toString(), { method: 'GET', aws: { signQuery: true } })).url;
+    url.searchParams.set('X-Amz-Expires', String(LINK_SECONDS));
+    const datetime = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString().replace(/[:-]|\.\d{3}/g, '');
+    return (await this.aws.sign(url.toString(), { method: 'GET', aws: { signQuery: true, datetime } })).url;
+  }
+
+  /** A photo, or with `range` part of it, by its `presign` link so the browser's cache serves the `<img>` too. */
+  async photo(bucket: string, key: string, signal: AbortSignal, range?: string): Promise<Response> {
+    const res = await fetch(await this.presign(bucket, key), { signal: AbortSignal.any([this.session, signal]), headers: range ? { range } : {} });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new OldError(res.status);
+    }
+    return res;
   }
 }
