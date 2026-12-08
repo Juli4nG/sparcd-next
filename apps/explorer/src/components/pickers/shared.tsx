@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
 import { applyFilters, clearFilter, type FilterDimension } from '@/data';
 import { useView } from '@/lib/useView';
 import { SearchField } from '../SearchField';
@@ -23,6 +23,8 @@ export type PickRow = {
   ticked: boolean | 'some';
   /** A rule under the row, setting it apart from the list below. */
   apart?: boolean;
+  /** A heading over the first row of a group, such as the old SPARC'd collections. */
+  group?: string;
 };
 
 /**
@@ -92,8 +94,10 @@ export function ListPicker({
         )}
       </div>
       <div className="opts">
-        {shown.map((r) => (
-          <div key={r.key} className={['opt', r.zero && 'zero', r.apart && 'apart'].filter(Boolean).join(' ')}>
+        {shown.map((r, i) => (
+          <Fragment key={r.key}>
+          {r.group && r.group !== shown[i - 1]?.group && <h3 className="pk-group">{r.group}</h3>}
+          <div className={['opt', r.zero && 'zero', r.apart && 'apart'].filter(Boolean).join(' ')}>
             <label>
               <input
                 type="checkbox"
@@ -113,6 +117,7 @@ export function ListPicker({
               </button>
             )}
           </div>
+          </Fragment>
         ))}
         {shown.length === 0 && <p className="fine px-1 py-2">{searching ? 'Nothing matches that search.' : 'Nothing in view here.'}</p>}
       </div>

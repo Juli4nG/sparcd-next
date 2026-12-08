@@ -62,16 +62,18 @@ export function DataChecksPanel({
             {checks.map((c, i) => (
               <li key={i} ref={c.key && c.key === focus ? focused : undefined} className={c.key && c.key === focus ? 'focus' : undefined}>
                 <span>{c.text}</span>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    onClose(false);
-                    show(c.action.target);
-                  }}
-                >
-                  {c.action.label}
-                </button>
+                {c.action && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      onClose(false);
+                      show(c.action!.target);
+                    }}
+                  >
+                    {c.action.label}
+                  </button>
+                )}
               </li>
             ))}
           </ul>

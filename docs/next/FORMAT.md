@@ -37,7 +37,7 @@ package files.
 ### The settings bucket
 
 ```
-lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites", "labTagging" }
+lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites", "labTagging", "oldSparcdStorage" }
 sites.csv       the site list people read
 species.json    the species list
 access/         gate only: people, their wrapped passwords and the exact site list. No person can read it.
@@ -65,6 +65,11 @@ access/         gate only: people, their wrapped passwords and the exact site li
   new site" in the Uploader.
 - `labTagging` is optional and defaults to `false`. `true` lets everyone in the
   lab see and tag everyone's uploads (Lab tagging, below).
+- `oldSparcdStorage` is optional: the https URL of an old SPARC'd storage
+  server, such as `https://old.example.org`. When it's set, the Explorer offers
+  to add that server's data, read in the browser with the person's old SPARC'd
+  login. It's a bridge until the old data is migrated; the gate and Admin keep
+  it as written.
 
 The lab's site list (header row, UTF-8):
 

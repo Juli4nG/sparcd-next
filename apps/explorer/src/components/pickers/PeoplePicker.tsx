@@ -38,6 +38,7 @@ export function PeoplePicker() {
         sub: plural(counts[i].locations.size, 'location'),
         zero: counts[i].photos === 0,
         ticked: !off.has(c.key),
+        group: c.old ? "Old SPARC'd collections" : undefined,
       }))}
       onTick={(picked, on) => setFilters((f) => ({ ...f, people: tick(f.people, picked.map((r) => r.key), on) }))}
       onOnly={(r) => setFilters((f) => ({ ...f, people: only(listKeys(model, 'people'), [r.key]) }))}

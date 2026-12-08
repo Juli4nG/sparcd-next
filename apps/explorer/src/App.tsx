@@ -4,11 +4,19 @@ import type { Session } from '@sparcd/bucket';
 import { DisplaySettings } from './components/DisplaySettings';
 import { Workspace } from './components/Workspace';
 import { checkForUploads, rereadWhenShown } from './lib/opening';
+import { restoreOld, signOutOld } from './old/state';
 import { useStore } from './store';
 
 export function App() {
   return (
-    <Shell toolName="Explorer" settings={<DisplaySettings />}>
+    <Shell
+      toolName="Explorer"
+      settings={<DisplaySettings />}
+      beforeSignOut={(go) => {
+        signOutOld();
+        go();
+      }}
+    >
       {(session) => <Explorer key={session.code} session={session} />}
     </Shell>
   );
@@ -21,6 +29,7 @@ function Explorer({ session }: { session: Session }) {
   const checking = useStore((s) => s.checking);
   const error = useStore((s) => s.checkError);
   const failed = useStore((s) => s.failed);
+  const oldStorage = useStore((s) => s.settings?.lab.oldSparcdStorage);
 
   useEffect(() => {
     useStore.getState().setSession(session);
@@ -31,6 +40,10 @@ function Explorer({ session }: { session: Session }) {
       useStore.getState().setSession(null);
     };
   }, [session]);
+
+  useEffect(() => {
+    if (ready && oldStorage) void restoreOld(session, oldStorage);
+  }, [ready, session, oldStorage]);
 
   if (!ready) return null;
   if (model?.uploads.length) return <Workspace />;

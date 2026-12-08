@@ -359,6 +359,14 @@ input[type='range'] { accent-color: var(--accent); width: 100%; margin: 4px 0 10
   scrollbar-width: thin; scrollbar-color: var(--ruleSoft) transparent;
 }
 .side-more { margin: 18px 0 4px 10px; font: 500 14px/1.3 var(--ui); color: var(--inkMute); }
+.side-field { display: grid; gap: 4px; padding: 4px 10px 6px; }
+.side-field .field { width: 112px; }
+.oldsec { padding: 0 10px 6px; }
+.pk-group { margin: 12px 0 2px; font: 500 14px/1.3 var(--ui); color: var(--inkMute); }
+.oldsec .side-more { margin-left: 0; }
+.oldsec-line { margin: 2px 0 6px; font-size: 14px; line-height: 1.4; color: var(--inkSoft); }
+.oldsec-line.warn { color: var(--warn); }
+.oldsec-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .fsec { position: relative; border-radius: 0; transition: background-color 0.2s; }
 .fsec.on { background: var(--accentSoft); }
 .fsec-btn {

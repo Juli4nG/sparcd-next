@@ -16,6 +16,7 @@ export type SharedLocationCheck = {
   spans: { person: number; first: string | null; last: string | null }[];
 };
 export type BadTimestampsCheck = { kind: 'bad-timestamps'; upload: number; photos: number[] };
+export type InBothCheck = { kind: 'in-both'; photos: number };
 
 export type DataCheck =
   | NoLocationCheck
@@ -23,7 +24,8 @@ export type DataCheck =
   | NearDuplicateCheck
   | NoCoordinatesCheck
   | SharedLocationCheck
-  | BadTimestampsCheck;
+  | BadTimestampsCheck
+  | InBothCheck;
 
 /** Photos whose location is 0000, empty or missing: kept in every count, never on the map. */
 export function checkNoLocation(model: Model): NoLocationCheck[] {
@@ -126,6 +128,11 @@ export function checkBadTimestamps(model: Model): BadTimestampsCheck[] {
   return [...byUpload].map(([upload, photos]) => ({ kind: 'bad-timestamps', upload, photos }));
 }
 
+/** Photos read from both the old SPARC'd storage and Next, kept once. */
+export function checkInBoth(model: Model): InBothCheck[] {
+  return model.inBoth ? [{ kind: 'in-both', photos: model.inBoth }] : [];
+}
+
 /** Every check, the ones that change counts most first. */
 export function dataChecks(model: Model): DataCheck[] {
   return [
@@ -135,5 +142,6 @@ export function dataChecks(model: Model): DataCheck[] {
     ...checkNearDuplicateIds(model),
     ...checkNoCoordinates(model),
     ...checkBadTimestamps(model),
+    ...checkInBoth(model),
   ];
 }

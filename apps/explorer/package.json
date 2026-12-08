@@ -13,8 +13,10 @@
   "dependencies": {
     "@sparcd/auth-ui": "workspace:*",
     "@sparcd/bucket": "workspace:*",
+    "@sparcd/camtrap": "workspace:*",
     "@tanstack/react-table": "^8.20.5",
     "@tanstack/react-virtual": "^3.10.8",
+    "aws4fetch": "^1.0.20",
     "fflate": "^0.8.3",
     "leaflet": "^1.9.4",
     "react": "^18.3.1",

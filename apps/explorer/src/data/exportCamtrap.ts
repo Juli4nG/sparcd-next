@@ -60,7 +60,7 @@ export function camtrapPackage(model: Model, people: LoadedPerson[], result: Fil
   const deployments: Deployment[] = [];
   const media: Media[] = [];
   const observations: Observation[] = [];
-  people.forEach(({ code, bucket, rows }, pi) => {
+  people.forEach(({ code, bucket, rows, old }, pi) => {
     const id = (own: string) => (people.length > 1 ? `${code}-${own}` : own);
     for (const d of rows.deployments) {
       const upload = uploadOf.get(`${pi}|${d.deploymentID}`)!;
@@ -79,7 +79,7 @@ export function camtrapPackage(model: Model, people: LoadedPerson[], result: Fil
     }
     for (const m of rows.media) {
       if (!inView.has(photoOf.get(`${pi}|${m.mediaID}`)!)) continue;
-      const filePath = `${facts.storage}/${bucket}/${m.filePath.split('/').map(encodeURIComponent).join('/')}`;
+      const filePath = `${old?.storage ?? facts.storage}/${bucket}/${m.filePath.split('/').map(encodeURIComponent).join('/')}`;
       media.push(safe({ ...m, mediaID: id(m.mediaID), deploymentID: id(m.deploymentID), filePath, filePublic: 'false' }));
     }
     rows.observations.forEach((o, row) => {

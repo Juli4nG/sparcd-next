@@ -19,7 +19,8 @@ import { parseLocalTimestamp, type LocalTime } from './time';
 export const NO_LOCATION_NAME = 'No location set';
 export const NO_LOCATION_KEY = 'none';
 
-export type PersonInfo = { key: string; name: string; bucket: string };
+/** `old`: a collection in the old SPARC'd storage rather than a person's Next package. */
+export type PersonInfo = { key: string; name: string; bucket: string; old: boolean };
 
 /** One upload: a deployment in its owner's package. */
 export type Upload = { person: number; id: string; site: number };
@@ -55,6 +56,8 @@ export type Photo = {
   timestamp: string;
   /** Sort key in camera-clock order, or null when the timestamp doesn't parse. */
   timeKey: number | null;
+  /** Seconds on the camera's wall clock, or null when the timestamp doesn't parse. */
+  clock: number | null;
   /** Camera-local date, or null when the timestamp doesn't parse. */
   date: string | null;
   day: number | null;
@@ -78,6 +81,8 @@ export type Model = {
   photos: Photo[];
   detections: Detection[];
   dateSpan: { first: string; last: string } | null;
+  /** Photos in both the old SPARC'd storage and Next, each kept once. */
+  inBoth: number;
 };
 
 /** The location a site counts under. */
@@ -108,17 +113,18 @@ const timeFields = (t: LocalTime | null) => ({
   month: t?.month ?? null,
   hour: t?.hour ?? null,
   timeKey: t?.key ?? null,
+  clock: t?.clock ?? null,
 });
 
 /** The value of `area:` in a `key:value | key:value` list. */
 const areaOf = (groups = '') => /(?:^|\|)\s*area:\s*([^|]*)/.exec(groups)?.[1].trim() ?? '';
 
-export function buildModel(people: LoadedPerson[], species: Species[]): Model {
+export function buildModel(people: LoadedPerson[], species: Species[], inBoth = 0): Model {
   const nameSpecies = speciesNamer(species);
   const sites: Site[] = [];
   const siteIndex = new Map<string, number>();
   const speciesIndex = new Map<string, number>();
-  const m: Omit<Model, 'dateSpan'> = { people: [], uploads: [], sites, species: [], photos: [], detections: [] };
+  const m: Omit<Model, 'dateSpan' | 'inBoth'> = { people: [], uploads: [], sites, species: [], photos: [], detections: [] };
 
   const addSite = (site: Omit<Site, 'displayId' | 'deployments' | 'lastDay'>): number => {
     let i = siteIndex.get(site.key);
@@ -163,8 +169,8 @@ export function buildModel(people: LoadedPerson[], species: Species[]): Model {
     });
   };
 
-  people.forEach(({ code, name, bucket, rows }, pi) => {
-    m.people.push({ key: code, name, bucket });
+  people.forEach(({ code, name, bucket, rows, old }, pi) => {
+    m.people.push({ key: code, name, bucket, old: old !== undefined });
     const uploadOf = new Map<string, { upload: number; site: number }>();
     for (const d of rows.deployments) {
       const site = deploymentSite(pi, d);
@@ -224,7 +230,7 @@ export function buildModel(people: LoadedPerson[], species: Species[]): Model {
     if (site.lastDay === null || p.day! > site.lastDay) site.lastDay = p.day;
   }
   showSpellings(sites, sitePhotos);
-  return { ...m, dateSpan: first && last ? { first, last } : null };
+  return { ...m, dateSpan: first && last ? { first, last } : null, inBoth };
 }
 
 /** Each location's ID as the spelling with the most photos; the uppercase one wins a tie. */

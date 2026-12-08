@@ -20,8 +20,12 @@ import {
   type Species,
 } from '@sparcd/bucket';
 
-/** One person's package as the Explorer counts it, helpers' tags included. */
-export type LoadedPerson = { code: string; name: string; bucket: string; rows: PackageRows };
+/**
+ * One person's package as the Explorer counts it, helpers' tags included. A
+ * collection read from the old SPARC'd storage has `old`, with the URL of the
+ * server its photos are on.
+ */
+export type LoadedPerson = { code: string; name: string; bucket: string; rows: PackageRows; old?: { storage: string } };
 
 export type LabSettings = { lab: Lab; species: Species[] };
 

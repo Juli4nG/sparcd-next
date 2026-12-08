@@ -5,6 +5,7 @@ import { LIST_NOUNS, SECTION_NAMES, nothingTicked, sectionValue } from '@/lib/fi
 import { plural } from '@/lib/format';
 import { PHONE, useMedia } from '@/lib/useMedia';
 import { inViewOf, useView } from '@/lib/useView';
+import { OldSparcdSection } from '@/old/OldSparcd';
 import { useStore } from '@/store';
 import { ResetSlot } from './ResetSlot';
 import { PeoplePicker } from './pickers/PeoplePicker';
@@ -126,6 +127,37 @@ function SidePicker({ dim, onClose }: { dim: PickerDim; onClose: (refocus: boole
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** The detection interval the independent detections use, in whole minutes; remembered in this browser. */
+function IntervalField() {
+  const interval = useStore((s) => s.interval);
+  const setInterval = useStore((s) => s.setInterval);
+  const [text, setText] = useState(String(interval));
+  useEffect(() => setText(String(interval)), [interval]);
+  return (
+    <div className="side-field">
+      <label htmlFor="interval" className="fsec-label">
+        Detection interval (minutes)
+      </label>
+      <input
+        id="interval"
+        className="field mono"
+        type="number"
+        inputMode="numeric"
+        min={0}
+        step={1}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const minutes = Number(e.target.value);
+          if (e.target.value.trim() && Number.isInteger(minutes) && minutes >= 0) setInterval(minutes);
+        }}
+        onBlur={() => setText(String(interval))}
+      />
+      <p className="fine">0 counts every tagged photo.</p>
+    </div>
   );
 }
 
@@ -280,6 +312,9 @@ export function Sidebar() {
             </Fragment>
           );
         })}
+        <h3 className="side-more">Counting</h3>
+        <IntervalField />
+        <OldSparcdSection />
       </div>
       <div className="sheetfoot">
         <button type="button" className="btn primary" onClick={closeSheet}>

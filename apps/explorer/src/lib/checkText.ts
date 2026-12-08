@@ -8,8 +8,8 @@ export type CheckTarget = { locations: string[]; separate?: boolean; view?: 'loc
 
 export type CheckAction = { label: string; target: CheckTarget };
 
-/** One check as one sentence and one action. `key` names it for a location's flag to open it. */
-export type CheckLine = { text: string; action: CheckAction; key?: string };
+/** One check as one sentence and, when there is something to show, one action. `key` names it for a location's flag to open it. */
+export type CheckLine = { text: string; action?: CheckAction; key?: string };
 
 /** What names a check for the flags in the Locations table; null for checks no flag points at. */
 export function checkKey(check: DataCheck): string | null {
@@ -94,6 +94,10 @@ function sentence(model: Model, check: DataCheck): CheckLine {
         },
       };
     }
+    case 'in-both':
+      return {
+        text: `${check.photos === 1 ? '1 photo was' : `${fmtN(check.photos)} photos were`} in both old SPARC'd and Next; each counted once.`,
+      };
     case 'bad-timestamps': {
       const n = check.photos.length;
       const upload = model.uploads[check.upload];

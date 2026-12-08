@@ -50,8 +50,10 @@ export {
   type SpeciesFilter,
 } from './filters';
 export {
+  DEFAULT_INTERVAL,
   countSpecies,
   detectionRows,
+  independentDetections,
   hexBins,
   locationRows,
   matchingFirst,
@@ -67,6 +69,7 @@ export {
 } from './views';
 export {
   checkBadTimestamps,
+  checkInBoth,
   checkMoved,
   checkNearDuplicateIds,
   checkNoCoordinates,
@@ -108,6 +111,8 @@ export {
   type ThumbRequest,
 } from './thumbs';
 export {
+  DEFINITIONS,
+  intervalWords,
   peopleTable,
   csvFiles,
   detectionsTable,
@@ -118,6 +123,8 @@ export {
   orderedLocations,
   photosTable,
   sortedLocations,
+  speciesByLocationTable,
+  speciesByRangeTable,
   speciesTable,
   spreadsheetTables,
   summaryTable,

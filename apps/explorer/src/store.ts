@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Session } from '@sparcd/bucket';
 import {
+  DEFAULT_INTERVAL,
   DEFAULT_PRECISION,
   NO_FILTERS,
   buildModel,
@@ -18,6 +19,7 @@ import {
 import type { Display } from '@/lib/format';
 import { BASEMAPS, DEFAULT_BASEMAP } from '@/lib/basemaps';
 import { readStored, writeStored } from '@/lib/storage';
+import { withOld, type OldData } from '@/old/combine';
 
 export type View = 'locations' | 'species' | 'photos' | 'charts';
 export type TableView = Exclude<View, 'charts'>;
@@ -42,7 +44,12 @@ type State = {
   /** Bumped by every read and sign-in change: only the latest read may land. */
   generation: number;
   settings: LabSettings | null;
+  /** The Next packages the last read brought. */
   loaded: LoadedPerson[];
+  /** What was read from the old SPARC'd storage, until its sign-out. */
+  old: OldData | null;
+  /** What the model counts: `loaded` and `old`, each photo in both once. */
+  counted: LoadedPerson[];
   model: Model | null;
   /** A read is under way. */
   checking: boolean;
@@ -54,6 +61,8 @@ type State = {
   filters: FilterState;
   /** "Show each location ID separately", in Data checks. */
   separate: boolean;
+  /** The detection interval in minutes; remembered in this browser. */
+  interval: number;
   view: View;
   photoLayout: PhotoLayout;
   /** Each table's sort, which its downloads and the report follow too. */
@@ -81,6 +90,9 @@ type State = {
   beginRead: () => number;
   /** Show what a read brought. */
   applyRead: (read: LabRead) => void;
+  /** Count old SPARC'd data alongside, or stop (null). */
+  setOld: (old: OldData | null) => void;
+  setInterval: (minutes: number) => void;
   setFilters: (change: (f: FilterState) => FilterState) => void;
   /** A filter button's ×, and the other clears of one dimension. With `undo`, says so in a toast whose Undo puts the filter back. */
   clearFilter: (dim: FilterDimension, undo?: string) => void;
@@ -117,6 +129,8 @@ export const RESET_UNDO_MS = 8000;
 let resetTimer: ReturnType<typeof setTimeout> | undefined;
 const LAYOUT_KEY = 'sparcd-next-explorer-photo-layout';
 const BASEMAP_KEY = 'sparcd-next-explorer-basemap';
+const INTERVAL_KEY = 'sparcd-next-explorer-interval';
+const isMinutes = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 
 export const DEFAULT_SORTING: Record<TableView, Sorting> = {
   locations: [{ id: 'id', desc: false }],
@@ -138,11 +152,26 @@ const isDisplay = (v: unknown): v is Display => {
 
 let toastId = 0;
 
+/** The model again from what was read, filters carried over. */
+function rebuild() {
+  const { model: before, filters, separate, loaded, old, settings } = useStore.getState();
+  const { counted, species, inBoth } = withOld(loaded, old, settings!.species);
+  const model = buildModel(counted, species, inBoth);
+  useStore.setState({
+    counted,
+    model,
+    filters: before ? carryFilters(before, model, filters, { separate }).state : filters,
+    highlight: null,
+  });
+}
+
 export const useStore = create<State>((set, get) => ({
   session: null,
   generation: 0,
   settings: null,
   loaded: [],
+  old: null,
+  counted: [],
   model: null,
   checking: false,
   progress: null,
@@ -151,6 +180,7 @@ export const useStore = create<State>((set, get) => ({
   failed: [],
   filters: NO_FILTERS,
   separate: false,
+  interval: readStored(INTERVAL_KEY, DEFAULT_INTERVAL, isMinutes),
   view: 'locations',
   photoLayout: readStored<PhotoLayout>(LAYOUT_KEY, 'grid', (v): v is PhotoLayout => v === 'grid' || v === 'list'),
   sorting: DEFAULT_SORTING,
@@ -171,6 +201,8 @@ export const useStore = create<State>((set, get) => ({
       generation: get().generation + 1,
       settings: null,
       loaded: [],
+      old: null,
+      counted: [],
       model: null,
       checking: false,
       progress: null,
@@ -197,19 +229,17 @@ export const useStore = create<State>((set, get) => ({
   // Filters carry over, so a new species or location doesn't slip into a
   // filter that showed only a few.
   applyRead: ({ settings, people, failed }) => {
-    const { model: before, filters, separate } = get();
     const loaded = people.filter((p) => p.rows.deployments.length);
-    const model = buildModel(loaded, settings.species);
-    set({
-      settings,
-      loaded,
-      model,
-      failed,
-      checking: false,
-      checkedAt: Date.now(),
-      filters: before ? carryFilters(before, model, filters, { separate }).state : filters,
-      highlight: null,
-    });
+    set({ settings, loaded, failed, checking: false, checkedAt: Date.now() });
+    rebuild();
+  },
+  setOld: (old) => {
+    set({ old });
+    if (get().settings) rebuild();
+  },
+  setInterval: (interval) => {
+    writeStored(INTERVAL_KEY, interval);
+    set({ interval });
   },
 
   setFilters: (change) => set({ filters: change(get().filters), back: null, resetUndo: null }),

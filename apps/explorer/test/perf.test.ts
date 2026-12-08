@@ -13,11 +13,15 @@ import {
   only,
   photoRows,
   onlyLocations,
+  summarize,
   onlySpecies,
   type FilterState,
   type LoadedPerson,
 } from '../src/data';
+import { serializeDeployments } from '@sparcd/camtrap';
 import { photoColumns, photoTimeRanks, sortRows } from '../src/lib/tables';
+import { withOld } from '../src/old/combine';
+import { convertUpload, siteFinder, speciesMatcher, type OldContext } from '../src/old/convert';
 import { asPerson, bigModel } from './support/bigModel';
 
 const PHOTOS = 200_000;
@@ -157,5 +161,55 @@ describe('the Photos view with 500,000 photos in 50 people', () => {
     photoTimeRanks(model);
     // A fresh copy each time: a sort is kept per set of rows.
     for (const desc of [true, false]) expect(best(() => sortRows([...rows], cols, [{ id, desc }]))).toBeLessThan(budget * BUDGET_MS);
+  });
+});
+
+// A year of old SPARC'd data on top of Next's: 300 uploads of 1,000 photos,
+// converted from the old files and counted with independent detections.
+describe("300,000 photos read from the old SPARC'd storage", () => {
+  const ctx: OldContext = {
+    findSite: siteFinder([]),
+    species: speciesMatcher([]),
+    decimals: 2,
+    timeZone: 'America/Phoenix',
+    from: '2019-01-01',
+    to: '2024-12-31',
+  };
+  const rows: LoadedPerson['rows'] = { deployments: [], media: [], observations: [] };
+  const converting = timed(() => {
+    for (let u = 0; u < 300; u++) {
+      const code = `OLD${pad(u % 120)}`;
+      const prefix = `Collections/perf/Uploads/${u}/`;
+      const deployments = serializeDeployments([{ deploymentId: `perf:${code}`, locationId: code, locationName: code, latitude: 31 + (u % 120) * 0.01, longitude: -110, elevation: 0 }]);
+      const media: string[] = [];
+      const tags: string[] = [];
+      for (let i = 0; i < 1000; i++) {
+        const n = u * 1000 + i;
+        const key = `${prefix}IMG_${i}.JPG`;
+        const time = `${2019 + (n % 6)}-${pad(1 + (n % 12)).slice(1)}-${pad(1 + (n % 28)).slice(1)}T${pad(n % 24).slice(1)}:${pad(n % 60).slice(1)}:00`;
+        media.push(`"${key}","perf:${code}","${key}","","${time}","${key}","IMG_${i}.JPG","image/jpeg","","false",""\n`);
+        if (n % 3) tags.push(`"${n}","perf:${code}","","${key}","${time}","animal","false","","${SPECIES[n % SPECIES.length]}","1","0","","","","","","","","","[COMMONNAME:Old ${n % SPECIES.length}]"\n`);
+      }
+      convertUpload(prefix, { deployments, media: media.join(''), observations: tags.join('') }, ctx, rows);
+    }
+  });
+  const old: LoadedPerson = { code: 'old-perf', name: 'Old', bucket: 'sparcd-perf', rows, old: { storage: 'https://old.example.org' } };
+  const next = syntheticPerson();
+  const { counted, species, inBoth } = withOld([next], { people: [old], species: ctx.species.extra(), from: ctx.from, to: ctx.to, failed: 0 }, []);
+  const model = buildModel(counted, species, inBoth);
+
+  it('converts in a few seconds and builds one model with Next', () => {
+    expect(rows.media).toHaveLength(300_000);
+    expect(model.photos).toHaveLength(PHOTOS + 300_000);
+    expect(converting).toBeLessThan(40 * BUDGET_MS);
+  });
+
+  it('filters, and counts independent detections, under the budget', () => {
+    applyFilters(model, NO_FILTERS);
+    expect(Math.min(...Array.from({ length: 3 }, () => timed(() => applyFilters(model, NO_FILTERS))))).toBeLessThan(2 * BUDGET_MS);
+    const result = applyFilters(model, NO_FILTERS);
+    // The first count sorts the photos by time once for the model.
+    expect(timed(() => summarize(model, result, { separate: false, interval: 60 }))).toBeLessThan(8 * BUDGET_MS);
+    expect(timed(() => summarize(model, applyFilters(model, NO_FILTERS), { separate: false, interval: 30 }))).toBeLessThan(4 * BUDGET_MS);
   });
 });

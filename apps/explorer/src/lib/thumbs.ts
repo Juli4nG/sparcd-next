@@ -3,20 +3,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { thumbKey, viewKey, type Session } from '@sparcd/bucket';
 import { THUMBS_KEPT, ThumbCache, ThumbQueue, keepSigned, loadPicture, type Model, type Thumb, type ThumbIo, type ThumbRequest } from '@/data';
+import { presignOld } from '@/old/state';
 import { useStore } from '@/store';
 
 /** A stored file as one key: `bucket/object key`. */
 const stored = (model: Model, photo: number, key: string) => `${model.people[model.photos[photo].person].bucket}/${key}`;
 
-export const thumbJob = (model: Model, photo: number) => stored(model, photo, thumbKey(model.photos[photo].mediaID));
-export const viewJob = (model: Model, photo: number) => stored(model, photo, viewKey(model.photos[photo].mediaID));
 export const originalOf = (model: Model, photo: number) => stored(model, photo, model.photos[photo].original);
+// The old storage has no smaller pictures, so its photos show their originals.
+const isOld = (model: Model, photo: number) => model.people[model.photos[photo].person].old;
+export const thumbJob = (model: Model, photo: number) =>
+  isOld(model, photo) ? originalOf(model, photo) : stored(model, photo, thumbKey(model.photos[photo].mediaID));
+export const viewJob = (model: Model, photo: number) =>
+  isOld(model, photo) ? originalOf(model, photo) : stored(model, photo, viewKey(model.photos[photo].mediaID));
 
 function browserIo(session: Session): ThumbIo {
   return {
     presign: (key) => {
       const slash = key.indexOf('/');
-      return session.bucket.other(key.slice(0, slash)).presignGet(key.slice(slash + 1), { hourStable: true });
+      const [bucket, object] = [key.slice(0, slash), key.slice(slash + 1)];
+      return presignOld(bucket, object) ?? session.bucket.other(bucket).presignGet(object, { hourStable: true });
     },
     preload: (url, signal) =>
       new Promise((resolve, reject) => {

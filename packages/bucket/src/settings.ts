@@ -29,6 +29,8 @@ export type Lab = {
   sitePositionDecimals?: number;
   volunteerSites?: boolean;
   labTagging?: boolean;
+  /** An old SPARC'd storage server whose data the Explorer offers to add (FORMAT.md). */
+  oldSparcdStorage?: string;
 };
 
 export const parseSites = (csv: string): Site[] =>
