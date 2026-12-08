@@ -7,10 +7,6 @@ import { formatInZone, parseCsv, type Deployment, type Media, type Observation, 
 import { UNCERTAINTY } from '@/data/coords';
 import { isNoLocation } from '@/data/locationIds';
 
-/** v016 deployments.csv columns the shared reader doesn't name. */
-const DEPLOY_START = 6;
-const DEPLOY_END = 7;
-
 /** A row of the lab's sites.csv, with the code old uploads name it by. */
 export type LabSite = {
   locationID: string;
@@ -121,23 +117,12 @@ export function oldTimestamp(text: string, timeZone: string): string | null {
   const m = WALL.exec(text.trim());
   if (!m) return null;
   const [, date, h, min, sec, zone] = m;
-  if (zone === 'Z') return formatInZone(Date.parse(`${date}T${h}:${min}:${sec}Z`), timeZone);
   const wall = `${date}T${h}:${min}:${sec}`;
+  // Date.parse refuses some impossible times (hour 25) and rolls others over (February 30): a time must read back as written.
+  const at = Date.parse(`${wall}Z`);
+  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 19) !== wall) return null;
+  if (zone === 'Z') return formatInZone(at, timeZone);
   return wall + (zone ?? offsetAt(`${date}T${h}`, timeZone));
-}
-
-/**
- * Whether an upload can have photos between `from` and `to`: false only when
- * every deployments.csv row gives a start and end that both miss the dates.
- */
-export function mayHaveDates(deploymentsCsv: string, from: string, to: string): boolean {
-  const rows = parseCsvRows(deploymentsCsv);
-  const day = (v = '') => (/^\d{4}-\d{2}-\d{2}/.test(v.trim()) ? v.trim().slice(0, 10) : null);
-  return !rows.length || rows.some((r) => {
-    const start = day(r[DEPLOY_START]);
-    const end = day(r[DEPLOY_END]);
-    return start === null || end === null || (end >= from && start <= to);
-  });
 }
 
 const coordinate = (v = '') => (v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -169,11 +154,11 @@ function deploymentOf(r: string[], id: string, ctx: OldContext): Deployment {
 }
 
 /**
- * One upload's rows, added to `into`. `prefix` is the upload's key prefix,
- * `Collections/<uuid>/Uploads/<name>/`, which makes its IDs unique across
- * collections and Next. Photos outside the dates, and with no readable time,
- * are left out with their tags; so are tags with no name at all, which the
- * old Uploader wrote for photos nobody had tagged yet.
+ * One upload's rows, added to `into` once all of them converted. `prefix` is
+ * the upload's key prefix, `Collections/<uuid>/Uploads/<name>/`, which makes
+ * its IDs unique across collections and Next. Photos outside the dates, and
+ * with no readable time, are left out with their tags; so are tags with no
+ * name at all, which the old Uploader wrote for photos nobody had tagged yet.
  */
 export function convertUpload(
   prefix: string,
@@ -195,13 +180,15 @@ export function convertUpload(
 
   const tags = new Map<string, string[][]>();
   for (const r of parseCsvRows(files.observations)) {
-    const media = r[OBS_COL.mediaId] ?? '';
-    const list = tags.get(media);
+    const id = r[OBS_COL.mediaId] ?? '';
+    const list = tags.get(id);
     if (list) list.push(r);
-    else tags.set(media, [r]);
+    else tags.set(id, [r]);
   }
 
   const used = new Set<Deployment>();
+  const media: Media[] = [];
+  const observations: Observation[] = [];
   for (const r of parseCsvRows(files.media)) {
     const key = r[MEDIA_COL.mediaId] ?? '';
     const own = tags.get(key) ?? [];
@@ -217,7 +204,7 @@ export function convertUpload(
     if (!deployment.deploymentEnd || timestamp > deployment.deploymentEnd) deployment.deploymentEnd = timestamp;
     const { deploymentID } = deployment;
     const mime = (r[MEDIA_COL.mediaType] ?? '').trim();
-    into.media.push({
+    media.push({
       mediaID: key,
       deploymentID,
       timestamp,
@@ -225,7 +212,7 @@ export function convertUpload(
       filePublic: 'false',
       fileName: (r[MEDIA_COL.fileName] ?? '').trim() || key.slice(key.lastIndexOf('/') + 1),
       fileMediatype: mime || 'image/jpeg',
-    } satisfies Media);
+    });
     let n = 0;
     for (const o of own) {
       const scientific = (o[OBS_COL.scientificName] ?? '').trim();
@@ -233,7 +220,7 @@ export function convertUpload(
       if (!scientific && !common) continue;
       const named = ctx.species.match(scientific, common);
       const count = (o[OBS_COL.count] ?? '').trim();
-      into.observations.push({
+      observations.push({
         observationID: `${key}:${n++}`,
         deploymentID,
         mediaID: key,
@@ -245,8 +232,10 @@ export function convertUpload(
         count: named.observationType === 'blank' ? '' : count || '1',
         classifiedBy: (o[OBS_COL.classifiedBy] ?? '').trim(),
         classificationTimestamp: (o[OBS_COL.classificationTimestamp] ?? '').trim(),
-      } satisfies Observation);
+      });
     }
   }
   for (const d of used) into.deployments.push(d);
+  for (const m of media) into.media.push(m);
+  for (const o of observations) into.observations.push(o);
 }

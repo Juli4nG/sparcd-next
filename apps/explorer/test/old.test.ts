@@ -19,8 +19,11 @@ import {
   type LoadedPerson,
 } from '../src/data';
 import { describeCheck } from '../src/lib/checkText';
+import { pageTitle } from '../src/lib/format';
 import { withOld, type OldData } from '../src/old/combine';
-import { convertUpload, labSites, mayHaveDates, oldTimestamp, siteFinder, speciesMatcher, type OldContext } from '../src/old/convert';
+import { convertUpload, labSites, oldTimestamp, siteFinder, speciesMatcher, type OldContext } from '../src/old/convert';
+import { loadCollections } from '../src/old/load';
+import type { OldServer } from '../src/old/server';
 import { deployment, media, observation, person } from './support/fixtures';
 
 const UUID = '0c0ffee0-0000-4000-8000-00000000abcd';
@@ -232,12 +235,75 @@ describe('old camera times', () => {
     expect(rows.media.map((m) => m.timestamp)).toEqual(['2024-05-05T05:05:05-07:00']);
   });
 
-  it("skip an upload whose deployment dates all miss the chosen ones, and read one that doesn't say", () => {
-    const span = (start: string, end: string) =>
-      serializeCsvRows([[`${UUID}:ABQ15`, 'ABQ15', 'A', '-110', '31', '0', start, end, ...Array(15).fill('')]]);
-    expect(mayHaveDates(span('2022-01-01T00:00:00', '2022-03-01T00:00:00'), '2024-01-01', '2024-12-31')).toBe(false);
-    expect(mayHaveDates(span('2023-12-01T00:00:00', '2024-01-02T00:00:00'), '2024-01-01', '2024-12-31')).toBe(true);
-    expect(mayHaveDates(span('', ''), '2024-01-01', '2024-12-31')).toBe(true);
+  it("drop a photo whose time can't be one, with its tags, and keep the rest of its upload", () => {
+    expect(['2024-01-10T25:00:00', '2024-02-30T08:00:00', '2024-01-10T08:60:00', '2024-01-10T25:30:00Z'].map((t) => oldTimestamp(t, PHOENIX))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    const rows = convert({
+      deployments: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2),
+      media: oldMedia('ABQ15', [
+        ['a.jpg', '2024-01-10T08:00:00'],
+        ['b.jpg', '2024-01-10T25:00:00'],
+        ['c.jpg', '2024-01-10T09:00:00'],
+      ]),
+      observations: serializeObservations([tag('b.jpg', 'Odocoileus hemionus', 1, 'Mule Deer')]),
+    });
+    expect(rows.media.map((m) => m.fileName)).toEqual(['a.jpg', 'c.jpg']);
+    expect(rows.observations).toEqual([]);
+    expect(rows.deployments.map((d) => d.deploymentID)).toEqual([rows.media[0].deploymentID]);
+  });
+
+  it('leave out all of an upload that fails partway', () => {
+    const into: PackageRows = { deployments: [], media: [], observations: [] };
+    const failing = context({
+      species: {
+        match: () => {
+          throw new Error('unreadable tag');
+        },
+        extra: () => [],
+      },
+    });
+    const files = {
+      deployments: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2),
+      media: oldMedia('ABQ15', [
+        ['a.jpg', '2024-01-10T08:00:00'],
+        ['b.jpg', '2024-01-10T09:00:00'],
+      ]),
+      observations: serializeObservations([tag('b.jpg', 'Odocoileus hemionus', 1, 'Mule Deer')]),
+    };
+    expect(() => convertUpload(UPLOAD, files, failing, into)).toThrow('unreadable tag');
+    expect(into).toEqual({ deployments: [], media: [], observations: [] });
+  });
+});
+
+describe('reading a collection', () => {
+  it('reads every upload, and keeps the photos taken in the dates where the camera was', async () => {
+    // Deployment bounds an old writer left in UTC: Jan 31 in the evening in Phoenix is Feb 1 in UTC.
+    const deployments = serializeCsvRows([
+      [`${UUID}:ABQ15`, 'ABQ15', 'Arroyo 15', '-110.2', '31.5', '0', '2024-02-01T02:00:00Z', '2024-02-01T16:00:00Z', ...Array(15).fill('')],
+    ]);
+    const files: Record<string, string> = {
+      [key('UploadMeta.json')]: '{}',
+      [key('deployments.csv')]: deployments,
+      [key('media.csv')]: oldMedia('ABQ15', [
+        ['evening.jpg', '2024-01-31T19:30:00'],
+        ['morning.jpg', '2024-02-01T08:00:00'],
+      ]),
+      [key('observations.csv')]: '',
+    };
+    const server = {
+      endpoint: 'https://old.example.org',
+      listFolders: async () => [UPLOAD],
+      getText: async (_bucket: string, k: string) => files[k] ?? null,
+    } as unknown as OldServer;
+    const lab = { title: 'Example Wildlife Lab', timeZone: PHOENIX, shareLicenses: [] };
+    const settings = { lab, species: LIST, sitesCsv: null, from: '2024-01-31', to: '2024-01-31' };
+    const data = await loadCollections(server, [{ uuid: UUID, bucket: `sparcd-${UUID}`, name: 'Canyon Cameras' }], settings, () => {});
+    expect(data.failed).toBe(0);
+    expect(data.people[0].rows.media.map((m) => m.fileName)).toEqual(['evening.jpg']);
   });
 });
 
@@ -258,6 +324,14 @@ describe('a photo in both old SPARC\'d and Next', () => {
         observations: tagged ? serializeObservations([tag('IMG001.JPG', 'Odocoileus hemionus', 3, 'Mule Deer')]) : '',
       }),
     );
+  const nextCopy = (name: string, tagged: boolean) =>
+    person(name, name.toLowerCase())
+      .upload('u1', {
+        deployments: [deployment('abq15', 'Arroyo', 31.5, -110.2)],
+        media: [media('u1', 'img001.jpg', 'abq15', '2024-01-10T08:00:00-07:00')],
+        observations: tagged ? [observation('u1', 'img001.jpg', 'abq15', '', { common: 'Mule Deer', scientific: 'Odocoileus hemionus' })] : [],
+      })
+      .build();
   const sources = (next: boolean, old: boolean) => {
     const model = combined([nextPerson(next)], oldData([oldCollection(old)]));
     const one = model.photos.filter((p) => p.fileName.toLowerCase() === 'img001.jpg');
@@ -270,6 +344,29 @@ describe('a photo in both old SPARC\'d and Next', () => {
     expect(sources(false, true).kept).toEqual(['old']);
     expect(sources(true, true).kept).toEqual(['next']);
     expect(sources(false, false).model.photos).toHaveLength(3);
+  });
+
+  it('counts once when two people in Next have it too: the tagged copy, Next first, else the first Next copy', () => {
+    const kept = (next: LoadedPerson[], oldTagged: boolean) => {
+      const model = combined(next, oldData([oldCollection(oldTagged)]));
+      const one = model.photos.filter((p) => p.fileName.toLowerCase() === 'img001.jpg');
+      return { model, by: one.map((p) => model.people[p.person].name) };
+    };
+    expect(kept([nextCopy('Ana', false), nextCopy('Ben', false)], true).by).toEqual(['Canyon Cameras']);
+    expect(kept([nextCopy('Ana', false), nextCopy('Ben', true)], true).by).toEqual(['Ben']);
+    expect(kept([nextCopy('Ana', false), nextCopy('Ben', false)], false).by).toEqual(['Ana']);
+    const { model } = kept([nextCopy('Ana', false), nextCopy('Ben', false)], false);
+    expect(model.inBoth).toBe(2);
+    expect(dataChecks(model).map((c) => describeCheck(model, c).text)).toContain("2 photos were in both old SPARC'd and Next; each counted once.");
+  });
+
+  it('leaves a photo two people in Next have, and the old storage not, as it is', () => {
+    const other = collection(
+      convert({ deployments: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2), media: oldMedia('ABQ15', [['IMG009.JPG', '2024-01-10T08:00:00']]), observations: '' }),
+    );
+    const model = combined([nextCopy('Ana', false), nextCopy('Ben', false)], oldData([other]));
+    expect(model.photos.map((p) => p.fileName).sort()).toEqual(['IMG009.JPG', 'img001.jpg', 'img001.jpg']);
+    expect(model.inBoth).toBe(0);
   });
 
   it('says so in the data checks', () => {
@@ -368,5 +465,20 @@ describe('independent detections', () => {
       ['Bobcat', 'Lynx rufus', 2, 1, 3, 2],
       ['Person', 'Homo sapiens', null, 1, 1, 1],
     ]);
+  });
+});
+
+describe('the page title', () => {
+  const photo = (name: string, file: string) =>
+    person(name, name.toLowerCase())
+      .upload('u1', { deployments: [deployment('abq15', 'Arroyo', 31.5, -110.2)], media: [media('u1', file, 'abq15', '2024-01-10T08:00:00-07:00')] })
+      .build();
+  const old = oldData([collection(convert({ deployments: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2), media: oldMedia('ABQ15', [['IMG009.JPG', '2024-01-10T08:00:00']]), observations: '' }))]);
+  const title = (next: LoadedPerson[], data: OldData) => pageTitle(combined(next, data).people, 'Example Wildlife Lab');
+
+  it("counts the people in Next, not the old collections", () => {
+    expect(title([photo('Ana', 'a.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: null });
+    expect(title([photo('Ana', 'a.jpg'), photo('Ben', 'b.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: '2 people' });
+    expect(title([photo('Ana', 'a.jpg')], oldData([]))).toEqual({ title: 'Ana', more: null });
   });
 });

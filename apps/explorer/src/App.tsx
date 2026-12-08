@@ -5,10 +5,11 @@ import { DisplaySettings } from './components/DisplaySettings';
 import { Workspace } from './components/Workspace';
 import { checkForUploads, rereadWhenShown } from './lib/opening';
 import { OldSparcdSection } from './old/OldSparcd';
-import { restoreOld, signOutOld } from './old/state';
+import { followNextSignOut, restoreOld, signOutOld } from './old/state';
 import { useStore } from './store';
 
 export function App() {
+  useEffect(followNextSignOut, []);
   return (
     <Shell
       toolName="Explorer"

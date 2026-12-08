@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { thumbKey, viewKey, type Session } from '@sparcd/bucket';
 import { THUMBS_KEPT, ThumbCache, ThumbQueue, keepSigned, loadPicture, type Model, type Thumb, type ThumbIo, type ThumbRequest } from '@/data';
-import { presignOld } from '@/old/state';
+import { isOldPhotoKey, oldPhotoKey, presignOld, useOld } from '@/old/state';
 import { useStore } from '@/store';
 
-/** A stored file as one key: `bucket/object key`. */
-const stored = (model: Model, photo: number, key: string) => `${model.people[model.photos[photo].person].bucket}/${key}`;
+/** A stored file as one key: `bucket/object key`, or an old photo's `oldPhotoKey`. */
+function stored(model: Model, photo: number, key: string): string {
+  const { bucket, old } = model.people[model.photos[photo].person];
+  return old ? oldPhotoKey(bucket, key) : `${bucket}/${key}`;
+}
 
 export const originalOf = (model: Model, photo: number) => stored(model, photo, model.photos[photo].original);
 // The old storage has no smaller pictures, so its photos show their originals.
@@ -21,8 +24,7 @@ function browserIo(session: Session): ThumbIo {
   return {
     presign: (key) => {
       const slash = key.indexOf('/');
-      const [bucket, object] = [key.slice(0, slash), key.slice(slash + 1)];
-      return presignOld(bucket, object) ?? session.bucket.other(bucket).presignGet(object, { hourStable: true });
+      return presignOld(key) ?? session.bucket.other(key.slice(0, slash)).presignGet(key.slice(slash + 1), { hourStable: true });
     },
     preload: (url, signal) =>
       new Promise((resolve, reject) => {
@@ -55,6 +57,11 @@ useStore.subscribe((s) => {
   if (!current || s.session === current.session) return;
   current.queue.dispose();
   current = null;
+});
+
+// Old photos are signed with the old login: their pictures go with it.
+useOld.subscribe((s, before) => {
+  if (s.server !== before.server) current?.queue.forget(isOldPhotoKey);
 });
 
 /** The queue for a sign-in, made when first needed. */

@@ -25,10 +25,12 @@ export class OldServer {
   /** Off once the server refuses an If-None-Match: its CORS may allow only the signing headers. */
   private conditional = true;
 
+  /** `session` ends at the old sign-out: requests stop, and replies still landing aren't kept. */
   constructor(
     readonly endpoint: string,
     readonly login: string,
     password: string,
+    private readonly session: AbortSignal,
   ) {
     this.aws = new AwsClient({ accessKeyId: login, secretAccessKey: password, service: 's3', region: 'us-east-1' });
   }
@@ -40,7 +42,7 @@ export class OldServer {
   }
 
   private async get(url: string, headers: Record<string, string> = {}): Promise<Response> {
-    return fetch(await this.aws.sign(url, { method: 'GET', headers }), { cache: 'no-store' });
+    return fetch(await this.aws.sign(url, { method: 'GET', headers }), { cache: 'no-store', signal: this.session });
   }
 
   /** Throws `OldError` 403 for a login the server refuses. */
@@ -93,7 +95,7 @@ export class OldServer {
     }
     const text = await res.text();
     const etag = res.headers.get('etag');
-    if (etag) void keep(id, { etag, text });
+    if (etag) void keep(id, { etag, text }, this.session);
     return text;
   }
 

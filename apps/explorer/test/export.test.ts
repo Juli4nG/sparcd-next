@@ -116,6 +116,36 @@ describe('the Species, Photos and Detections sheets', () => {
     expect(column(t, 'Latitude')[0]).toBe(12.57);
   });
 
+  it("Photos and Detections: no Source column without old SPARC'd data", () => {
+    expect(photosTable(model, filter(model), opts()).columns).toEqual([
+      'Date and time',
+      'File name',
+      'Species',
+      'Scientific name',
+      'Count',
+      'Tagged',
+      'Location ID',
+      'Location',
+      'Latitude',
+      'Longitude',
+      'Range',
+      'Upload',
+    ]);
+    expect(detectionsTable(multiModel, filter(multiModel), opts({ coords: 'utm' })).columns).toEqual([
+      'Date and time',
+      'File name',
+      'Common name',
+      'Scientific name',
+      'Count',
+      'Location ID',
+      'Location',
+      'Person',
+      'UTM zone',
+      'Easting',
+      'Northing',
+    ]);
+  });
+
   it('follow the filters: a species filter keeps its photos, and their other species out', () => {
     const result = filter(model, { species: onlySpecies(model, ['Lynx rufus']) });
     expect(column(photosTable(model, result, opts()), 'Species')).toEqual(['Bobcat', 'Bobcat']);

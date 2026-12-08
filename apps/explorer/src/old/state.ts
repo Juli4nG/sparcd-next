@@ -3,6 +3,7 @@
 // old server. Signing out of either lets it go.
 
 import { create } from 'zustand';
+import { subscribeSharedConnection } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { useStore } from '@/store';
 import { forgetAll } from './cache';
@@ -34,6 +35,17 @@ export const useOld = create<OldState>(() => EMPTY);
 /** Bumped by every sign-in, load and sign-out: only the latest may land. */
 let generation = 0;
 
+/**
+ * From one old sign-out to the next. Its requests stop when it ends, and its
+ * photos' picture keys carry its number, so no picture outlives its login.
+ */
+let oldSession = { n: 0, requests: new AbortController() };
+
+function endSession(): void {
+  oldSession.requests.abort();
+  oldSession = { n: oldSession.n + 1, requests: new AbortController() };
+}
+
 const read = (): Saved | null => {
   try {
     return JSON.parse(sessionStorage.getItem(LOGIN_KEY) ?? 'null') as Saved | null;
@@ -52,7 +64,7 @@ const save = (s: Saved) => {
 /** Sign in to the old server and list its collections. Resolves to a sentence for the person when it fails. */
 export async function signInOld(endpoint: string, login: string, password: string): Promise<string | null> {
   const mine = ++generation;
-  const server = new OldServer(endpoint, login.trim(), password.trim());
+  const server = new OldServer(endpoint, login.trim(), password.trim(), oldSession.requests.signal);
   try {
     const { collections, skipped } = await listCollections(server);
     if (mine !== generation) return null;
@@ -60,6 +72,7 @@ export async function signInOld(endpoint: string, login: string, password: strin
     save({ endpoint, login: server.login, password: password.trim(), owner: useStore.getState().session!.code });
     return null;
   } catch (err) {
+    if (mine !== generation) return null;
     if (err instanceof OldError && (err.status === 401 || err.status === 403)) return "That username or password didn't work.";
     return "We couldn't reach the old SPARC'd server. Check your internet connection and try again.";
   }
@@ -91,6 +104,7 @@ export async function loadOld(picked: string[], from: string, to: string): Promi
 /** Drop the old data, its login and what this device kept of it. */
 export function signOutOld(): void {
   generation++;
+  endSession();
   try {
     sessionStorage.removeItem(LOGIN_KEY);
   } catch {
@@ -109,10 +123,33 @@ export async function restoreOld(session: Session, endpoint: string): Promise<vo
   if (saved.picked?.length && saved.from && saved.to) await loadOld(saved.picked, saved.from, saved.to);
 }
 
-/** A link to an old photo for an `<img>`, or null when `bucket` isn't an old collection. */
-export function presignOld(bucket: string, key: string): Promise<string> | null {
+/**
+ * Signing out of Next in another tab signs this tab out too (the Shell's
+ * shared logout); the old login goes with it as with every Next sign-out.
+ * Returns the stop function.
+ */
+export const followNextSignOut = (): (() => void) =>
+  subscribeSharedConnection(
+    (cfg) => {
+      if (!cfg) signOutOld();
+    },
+    () => null,
+  );
+
+const PHOTO_KEY = /^old:(\d+)\/([^/]+)\/(.+)$/;
+
+/** An old photo's picture key: `old:<session>/<bucket>/<object key>`. */
+export const oldPhotoKey = (bucket: string, key: string): string => `old:${oldSession.n}/${bucket}/${key}`;
+
+export const isOldPhotoKey = (key: string): boolean => PHOTO_KEY.test(key);
+
+/** A link to an old photo for an `<img>`, or null when `key` isn't an old photo's. Refused once its session has ended. */
+export function presignOld(key: string): Promise<string> | null {
+  const m = PHOTO_KEY.exec(key);
+  if (!m) return null;
   const { server } = useOld.getState();
-  return server && /^sparcd-[0-9a-f-]{36}$/.test(bucket) ? server.presign(bucket, key) : null;
+  if (!server || Number(m[1]) !== oldSession.n) return Promise.reject(new Error("Signed out of old SPARC'd"));
+  return server.presign(m[2], m[3]);
 }
 
 // Another Next sign-in, or none, starts with nothing of the old storage on screen.
@@ -121,5 +158,6 @@ useStore.subscribe((s) => {
   if (s.session === lastSession) return;
   lastSession = s.session;
   generation++;
+  endSession();
   useOld.setState(EMPTY);
 });

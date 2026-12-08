@@ -42,7 +42,9 @@ function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRe
 
 export const cached = (id: string): Promise<Kept | undefined> => run<Kept>('readonly', (s) => s.get(id));
 
-export const keep = (id: string, value: Kept): Promise<unknown> => run('readwrite', (s) => s.put(value, id));
+/** Dropped once `session` has ended, so a reply landing after sign-out isn't kept. */
+export const keep = (id: string, value: Kept, session: AbortSignal): Promise<unknown> =>
+  session.aborted ? Promise.resolve() : run('readwrite', (s) => s.put(value, id));
 
 /** Nothing of the old storage stays on this device once its login is let go. */
 export const forgetAll = (): Promise<unknown> => run('readwrite', (s) => s.clear());

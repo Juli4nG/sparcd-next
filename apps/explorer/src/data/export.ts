@@ -66,6 +66,8 @@ function positionCells(pos: Position | null, o: ExportOptions): ExportCell[] {
 const multi = (model: Model) => model.people.length > 1;
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 const personNames = (model: Model, people: number[]) => people.map((c) => model.people[c].name).join('; ');
+/** Old SPARC'd data is in: only then do Photos and Detections name each photo's source. */
+const anyOld = (model: Model) => model.people.some((p) => p.old);
 /** Where a photo is stored: Next, or the old SPARC'd collection it was read from. */
 const sourceOf = (model: Model, person: number) => (model.people[person].old ? model.people[person].name : 'Next');
 
@@ -252,6 +254,7 @@ function orderedPhotos(model: Model, result: FilterResult, o: ExportOptions): Ph
 
 export function photosTable(model: Model, result: FilterResult, o: ExportOptions): Table {
   const many = multi(model);
+  const source = anyOld(model);
   const rows = orderedPhotos(model, result, o);
   return {
     name: 'Photos',
@@ -268,7 +271,7 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
       ...positionColumns(o),
       'Range',
       'Upload',
-      'Source',
+      ...(source ? ['Source'] : []),
     ],
     rows: rows.map((r) => {
       const p = model.photos[r.photo];
@@ -286,7 +289,7 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
         ...positionCells(site.position, o),
         site.range || null,
         model.uploads[p.upload].id,
-        sourceOf(model, p.person),
+        ...(source ? [sourceOf(model, p.person)] : []),
       ];
     }),
   };
@@ -294,6 +297,7 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
 
 export function detectionsTable(model: Model, result: FilterResult, o: ExportOptions): Table {
   const many = multi(model);
+  const source = anyOld(model);
   // Each photo's species together, in the Photos table's order.
   const rank = new Map(orderedPhotos(model, result, o).map((r, i) => [r.photo, i]));
   const rows = detectionRows(model, result.detections, o).sort((a, b) => rank.get(a.photo)! - rank.get(b.photo)! || a.detection - b.detection);
@@ -309,7 +313,7 @@ export function detectionsTable(model: Model, result: FilterResult, o: ExportOpt
       'Location',
       ...(many ? ['Person'] : []),
       ...positionColumns(o),
-      'Source',
+      ...(source ? ['Source'] : []),
     ],
     rows: rows.map((r) => {
       const site = model.sites[model.photos[r.photo].site];
@@ -323,7 +327,7 @@ export function detectionsTable(model: Model, result: FilterResult, o: ExportOpt
         site.noLocation ? 'No location set' : r.locationName || null,
         ...(many ? [r.person] : []),
         ...positionCells(site.position, o),
-        sourceOf(model, model.photos[r.photo].person),
+        ...(source ? [sourceOf(model, model.photos[r.photo].person)] : []),
       ];
     }),
   };

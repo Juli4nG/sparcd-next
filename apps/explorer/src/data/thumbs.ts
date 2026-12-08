@@ -78,8 +78,9 @@ export class ThumbCache {
     while (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
   }
 
-  clear(): void {
-    this.entries.clear();
+  /** Lets go of the pictures whose keys match. */
+  forget(match: (key: string) => boolean): void {
+    for (const key of this.entries.keys()) if (match(key)) this.entries.delete(key);
   }
 }
 
@@ -101,6 +102,8 @@ type Job = {
   listeners: Set<ThumbListener>;
   controller: AbortController;
   running: boolean;
+  /** Its picture isn't kept, even should it land. */
+  forgotten?: boolean;
 };
 
 /**
@@ -151,12 +154,19 @@ export class ThumbQueue {
   /** Stop everything and let every thumbnail go, as when someone signs out. */
   dispose(): void {
     this.disposed = true;
+    this.forget(() => true);
+  }
+
+  /** Stop the loads and let go of the pictures whose keys match, as when the old SPARC'd login goes. */
+  forget(match: (key: string) => boolean): void {
     for (const job of this.jobs.values()) {
+      if (!match(job.key)) continue;
+      job.forgotten = true;
       job.listeners.clear();
       job.controller.abort();
+      this.jobs.delete(job.key);
     }
-    this.jobs.clear();
-    this.cache.clear();
+    this.cache.forget(match);
   }
 
   private pump(): void {
@@ -175,7 +185,7 @@ export class ThumbQueue {
       .then(
         (thumb) => {
           // A load that finished after its tiles let go is still worth keeping.
-          if (this.disposed) return;
+          if (this.disposed || job.forgotten) return;
           this.cache.set(job.key, thumb);
           for (const listener of job.listeners) listener(thumb);
         },

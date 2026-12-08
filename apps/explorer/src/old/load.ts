@@ -4,7 +4,7 @@
 import { limited, type Lab, type PackageRows, type Species } from '@sparcd/bucket';
 import type { LoadedPerson } from '@/data/people';
 import type { OldData } from './combine';
-import { convertUpload, labSites, mayHaveDates, siteFinder, speciesMatcher } from './convert';
+import { convertUpload, labSites, siteFinder, speciesMatcher } from './convert';
 import type { OldServer } from './server';
 
 /** Requests in flight at once. */
@@ -63,16 +63,15 @@ export async function loadCollections(server: OldServer, picked: Collection[], s
       // UploadMeta.json marks an upload as finished; one without it never showed in the old apps.
       const meta = await server.getText(c.bucket, `${prefix}UploadMeta.json`);
       if (meta === null) return;
-      const deployments = (await server.getText(c.bucket, `${prefix}deployments.csv`)) ?? '';
-      if (!mayHaveDates(deployments, from, to)) return;
-      const [media, observations] = await Promise.all([
+      const [deployments, media, observations] = await Promise.all([
+        server.getText(c.bucket, `${prefix}deployments.csv`),
         server.getText(c.bucket, `${prefix}media.csv`),
         server.getText(c.bucket, `${prefix}observations.csv`),
       ]);
       const timeZone = (JSON.parse(meta) as { captureTimeZone?: string }).captureTimeZone || lab.timeZone;
       convertUpload(
         prefix,
-        { deployments, media: media ?? '', observations: observations ?? '' },
+        { deployments: deployments ?? '', media: media ?? '', observations: observations ?? '' },
         { findSite, species, decimals: lab.sitePositionDecimals, timeZone, from, to },
         rows.get(c.uuid)!,
       );

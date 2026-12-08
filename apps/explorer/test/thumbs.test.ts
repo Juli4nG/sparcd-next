@@ -50,8 +50,6 @@ describe('the thumbnail cache', () => {
     expect(cache.get('a')?.url).toBe('a');
     cache.set('c', picture('c'));
     expect([cache.peek('a'), cache.peek('b'), cache.peek('c')].map((t) => t?.url)).toEqual(['a', undefined, 'c']);
-    cache.clear();
-    expect(cache.size).toBe(0);
   });
 
   it('stops reusing a signed link before it expires', () => {
@@ -160,6 +158,44 @@ describe('loading thumbnails', () => {
     q.want('after', 0, () => {});
     expect(pending).toHaveLength(2);
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("lets the old SPARC'd pictures go, waiting, loading or kept, and keeps the rest", async () => {
+    const { q, pending } = queue(2);
+    const listener = vi.fn();
+    q.want('old:0/kept', 0, () => {});
+    q.want('next/kept', 0, () => {});
+    pending[0].resolve(picture('blob:old'));
+    pending[1].resolve(picture('blob:next'));
+    await settle();
+    q.want('old:0/loading', 0, listener);
+    q.want('next/loading', 0, () => {});
+    q.want('old:0/waiting', 0, listener);
+    q.forget((key) => key.startsWith('old:'));
+    expect([q.cache.peek('old:0/kept'), q.cache.peek('next/kept')].map((t) => t?.url)).toEqual([undefined, 'blob:next']);
+    expect(pending.map((p) => [p.key, p.signal.aborted])).toEqual([
+      ['old:0/kept', false],
+      ['next/kept', false],
+      ['old:0/loading', true],
+      ['next/loading', false],
+    ]);
+    await settle();
+    // The slot it freed doesn't go to the forgotten one waiting.
+    expect(pending).toHaveLength(4);
+    pending[3].resolve(picture('blob:next2'));
+    await settle();
+    expect(listener).not.toHaveBeenCalled();
+    expect(q.running).toBe(0);
+  });
+
+  it('keeps no forgotten picture that lands anyway', async () => {
+    const pending: ((t: Thumb) => void)[] = [];
+    const q = new ThumbQueue((_key, _signal) => new Promise<Thumb>((resolve) => pending.push(resolve)), new ThumbCache(10));
+    q.want('old:0/a', 0, () => {});
+    q.forget(() => true);
+    pending[0](picture('blob:a'));
+    await settle();
+    expect(q.cache.size).toBe(0);
   });
 });
 

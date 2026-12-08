@@ -1,13 +1,22 @@
 // Number, date and coordinate text as the tables, summary and exports show it.
 // Coordinates always pass through the display precision first.
 
-import { formatDegrees, shownPosition, type Display, type Position } from '@/data';
+import { formatDegrees, shownPosition, type Display, type PersonInfo, type Position } from '@/data';
 
 export type { Display };
 
 export const fmtN = (n: number): string => Math.round(n).toLocaleString('en-US');
 
 export const plural = (n: number, one: string, many = `${one}s`): string => `${fmtN(n)} ${n === 1 ? one : many}`;
+
+/**
+ * The page's title: the one person's or collection's name, else the lab's,
+ * and how many people when more than one. Old SPARC'd collections aren't people.
+ */
+export function pageTitle(people: PersonInfo[], lab: string): { title: string; more: string | null } {
+  const next = people.filter((p) => !p.old).length;
+  return { title: people.length > 1 ? lab : people[0].name, more: next > 1 ? `${fmtN(next)} people` : null };
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

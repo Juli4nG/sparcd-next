@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { togglePerson } from '@/data';
-import { plural } from '@/lib/format';
+import { pageTitle, plural } from '@/lib/format';
 import { checkForUploads } from '@/lib/opening';
 import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
@@ -88,9 +88,9 @@ function ByPerson() {
  * updated. The data checks open from here too, in their own panel under it.
  */
 export function TitleMenu() {
-  const names = useStore((s) => s.model!.people.map((c) => c.name).join('\n')).split('\n');
+  const people = useStore((s) => s.model!.people);
   const lab = useStore((s) => s.settings!.lab.title);
-  const title = names.length > 1 ? lab : names[0];
+  const { title, more } = pageTitle(people, lab);
   const menu = usePopover();
   const [checksOpen, setChecksOpen] = useState(false);
   const checks = useDataChecks();
@@ -105,20 +105,20 @@ export function TitleMenu() {
         ref={menu.anchor}
         type="button"
         id="collname"
-        aria-label={names.length > 1 ? `${title}, ${names.length} people` : title}
+        aria-label={more ? `${title}, ${more}` : title}
         aria-haspopup="dialog"
         aria-expanded={menu.open || checksOpen}
         onClick={() => (checksOpen ? closeChecks(true) : menu.toggle())}
       >
         <span className="cn-text">
           <span className="cn-first">{title}</span>
-          {names.length > 1 && <span className="cn-more"> {names.length} people</span>}
+          {more && <span className="cn-more"> {more}</span>}
         </span>
         <span className="caret" aria-hidden="true" />
       </button>
       {menu.open && (
         <Popover anchor={menu.anchor} label="People" className="titlepop" onClose={menu.close}>
-          {names.length > 1 && <ByPerson />}
+          {people.length > 1 && <ByPerson />}
           <div className="menu">
             <button
               type="button"
