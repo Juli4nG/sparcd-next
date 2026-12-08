@@ -23,10 +23,16 @@ export type OldData = {
   untimed: number;
 };
 
-/** A photo by where and when it was taken and its file name: the same photo in both systems. */
-function eachPhoto({ rows }: LoadedPerson, visit: (mediaID: string, key: string) => void): void {
-  const where = new Map(rows.deployments.map((d) => [d.deploymentID, isNoLocation(d.locationID ?? '') ? '' : d.locationID!.trim().toUpperCase()]));
-  for (const m of rows.media) visit(m.mediaID, `${where.get(m.deploymentID)}|${m.timestamp.slice(0, 19)}|${(m.fileName ?? '').toLowerCase()}`);
+/** Each deployment's location, as both systems can name the same one. */
+const placesOf = ({ rows }: LoadedPerson) =>
+  new Map(rows.deployments.map((d) => [d.deploymentID, isNoLocation(d.locationID ?? '') ? '' : d.locationID!.trim().toUpperCase()]));
+
+/** A photo at one of `places` by where and when it was taken and its file name: the same photo in both systems. */
+function eachPhoto({ rows }: LoadedPerson, where: Map<string, string>, places: Set<string>, visit: (mediaID: string, key: string) => void): void {
+  for (const m of rows.media) {
+    const place = where.get(m.deploymentID)!;
+    if (places.has(place)) visit(m.mediaID, `${place}|${m.timestamp.slice(0, 19)}|${(m.fileName ?? '').toLowerCase()}`);
+  }
 }
 
 const without = (rows: PackageRows, drop: Set<string>): PackageRows => ({
@@ -46,13 +52,17 @@ export function withOld(loaded: LoadedPerson[], old: OldData | null, species: Sp
   if (!old) return { counted: loaded, species, old: NO_OLD };
   const all = [...loaded, ...old.people];
   const isOld = (person: number) => person >= loaded.length;
+  const where = all.map(placesOf);
+  // Only a location both have can have a photo in both.
+  const oldPlaces = new Set(where.slice(loaded.length).flatMap((w) => [...w.values()]));
+  const shared = new Set(where.slice(0, loaded.length).flatMap((w) => [...w.values()].filter((p) => oldPlaces.has(p))));
   // Each Next photo's copies, Next's first, then the old ones of the same photo; an old photo Next hasn't isn't looked at again.
   const copies = new Map<string, { person: number; mediaID: string; tagged: boolean }[]>();
   all.forEach((p, person) => {
     if (isOld(person) && !copies.size) return;
     let tagged: Set<string> | undefined;
     const isTagged = (mediaID: string) => (tagged ??= new Set(p.rows.observations.map((o) => o.mediaID))).has(mediaID);
-    eachPhoto(p, (mediaID, key) => {
+    eachPhoto(p, where[person], shared, (mediaID, key) => {
       const list = copies.get(key);
       if (list) list.push({ person, mediaID, tagged: isTagged(mediaID) });
       else if (!isOld(person)) copies.set(key, [{ person, mediaID, tagged: isTagged(mediaID) }]);
