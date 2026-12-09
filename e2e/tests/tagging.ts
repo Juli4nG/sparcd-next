@@ -19,7 +19,7 @@ export async function tagFromFilter(page: Page, n: number, name: string) {
   await page.keyboard.press('/');
   await page.keyboard.type(name);
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('receipt')).toContainText(`${name} on photo ${n}`);
+  await expect(page.getByTestId('strip').getByRole('button', { name: `Photo ${n}, tagged` })).toBeVisible();
 }
 
 /** Signs in, uploads the folder to the first site, and opens it in the Tagger. */

@@ -126,8 +126,10 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const [count, setCount] = useState(1);
   const [loaded, setLoaded] = useState<string>();
   const [settled, setSettled] = useState<string>();
-  const [receipt, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number } | null>(null);
-  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done') => setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1 }));
+  /** The last change, said under the photo; `on` is the one photo it was about, and it shows only there. */
+  const [receipt, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number; on?: string } | null>(null);
+  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done', on?: string) =>
+    setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1, on }));
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
   const [selected, setSelected] = useState<Set<number> | null>(null);
@@ -201,20 +203,20 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   };
 
   /** A press before the photo shows tags nothing, and says so: a fast run of keys would otherwise vanish. */
-  const tooEarly = () => setReceipt(`Not tagged: ${word} ${no(focus)} hadn't shown yet.`, 'early');
+  const tooEarly = () => setReceipt(`Not tagged: ${word} ${no(focus)} hadn't shown yet.`, 'early', current?.mediaID);
   const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => {
-    if (shown) return record(ids, fn, note);
+    if (shown) return record(ids, fn, note, current?.mediaID);
     tooEarly();
     return null;
   };
   /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
-  const record = (ids: string[], fn: (list: PhotoTag[], id: string) => PhotoTag[], note: string) => {
+  const record = (ids: string[], fn: (list: PhotoTag[], id: string) => PhotoTag[], note: string, on?: string) => {
     const before = latest.current;
     const after = tagging.edit(ids, fn);
     if (after === before) return null;
     latest.current = after;
     undoFocus.current = [...undoFocus.current.slice(1 - UNDO_LIMIT), focus];
-    setReceipt(note);
+    setReceipt(note, 'done', on);
     return after;
   };
 
@@ -271,7 +273,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     tagging.undo();
     const back = undoFocus.current.pop();
     if (back !== undefined) moveTo(back);
-    setReceipt('Undone', 'undone');
+    setReceipt('Undone', 'undone', back === undefined ? undefined : photos[back].mediaID);
   };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -351,7 +353,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           {current.timestamp.slice(0, 10)} {current.timestamp.slice(11, 16)}
         </span>
         <span role="status" className="flex-1 min-w-0 text-body text-ink" data-testid="receipt">
-          {receipt && (
+          {receipt && (!receipt.on || receipt.on === current.mediaID) && (
             <span key={receipt.n} className={`fn-rise block truncate ${receipt.kind === 'early' ? 'text-warn' : ''}`}>
               {receipt.kind === 'done' && (
                 <span className="text-ok" aria-hidden>

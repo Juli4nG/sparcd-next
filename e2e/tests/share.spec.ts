@@ -117,7 +117,7 @@ test("Ana uses Ben's tags on one photo, then on the rest at once, and they count
   await expect(all).toBeVisible();
 
   await offers.getByRole('button', { name: 'Use these' }).click();
-  await expect(ana.getByTestId('receipt')).toContainText(`Used ${helper()}'s tags on photo 1`);
+  await expect(ana.getByTestId('strip').getByRole('button', { name: 'Photo 1, tagged' })).toBeVisible();
   await expect(ana.getByTestId('progress')).toContainText('1 / 3 tagged');
   // It moved on to photo 2, which Ben also tagged.
   await photoShown(ana, 2);

@@ -14,6 +14,7 @@ export const PEOPLE = {
   labOwner: ['lea', 'Lea'],
   labHelper: ['gus', 'Gus'],
   oldReader: ['ola', 'Ola'],
+  volunteer: ['vol', 'Val'],
 } as const;
 
 export type Role = keyof typeof PEOPLE;

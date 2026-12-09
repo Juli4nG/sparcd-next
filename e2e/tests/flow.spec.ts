@@ -211,7 +211,8 @@ test('tags a photo from the filter: / then a name then Enter, and the tag is sti
   await expect(filter).toBeFocused();
   await page.keyboard.type('Bobcat');
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('receipt')).toContainText('Bobcat on photo 1');
+  // It moved on; the receipt under the photo is only for the photo it is about.
+  await expect(page.getByTestId('strip').getByRole('button', { name: 'Photo 1, tagged' })).toBeVisible();
   await expect(filter).toHaveValue('');
   await expect(filter).not.toBeFocused();
   await saved();
@@ -244,7 +245,7 @@ test('a big photo that fails to load offers Try again, which loads it', async ()
   expect(views.length).toBeGreaterThan(before);
 
   await page.getByRole('button', { name: 'Blank', exact: true }).click();
-  await expect(page.getByTestId('receipt')).toContainText('Photo 2 marked blank');
+  await expect(page.getByTestId('strip').getByRole('button', { name: 'Photo 2, tagged' })).toBeVisible();
   await saved();
   await expect(page.getByTestId('progress')).toContainText(`2 / ${PHOTOS} tagged`);
   await page.unrouteAll({ behavior: 'wait' });
@@ -307,7 +308,7 @@ test('zooms with a double-click onto the original, brightens, and tags while zoo
   await rail.getByRole('textbox', { name: 'Filter species' }).fill('bobc');
   await expect(rail.getByRole('group', { name: 'Common species' })).toHaveCount(0);
   await rail.getByRole('button', { name: /^Bobcat/ }).click();
-  await expect(page.getByTestId('receipt')).toContainText('Bobcat on photo 5');
+  await expect(page.getByTestId('strip').getByRole('button', { name: 'Photo 5, tagged' })).toBeVisible();
   await saved();
   await expect(page.getByTestId('progress')).toContainText(`3 / ${PHOTOS} tagged`);
   // On to the next photo: the zoom resets, Brighten stays on.
@@ -376,7 +377,7 @@ test('plays a video over its still, without zoom, and tags it like a photo', asy
   await expect(bobcatRow.locator('kbd')).toHaveText('L');
   await expect(bobcatRow.locator('kbd')).toBeVisible();
   await page.keyboard.press('l');
-  await expect(page.getByTestId('receipt')).toContainText('Bobcat on video 1');
+  await expect(page.getByTestId('strip').getByRole('button', { name: 'Video 1, tagged' })).toBeVisible();
   await saved();
   await page.reload();
   await expect(page.getByTestId('progress')).toContainText('1 / 4 tagged');
@@ -392,7 +393,6 @@ test("a video the browser can't play shows its still, and tags", async () => {
   // The lab's name for Blank finds it.
   await page.getByRole('textbox', { name: 'Filter species' }).fill('ghost');
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('receipt')).toContainText(/Video [2-4] marked blank/);
   await saved();
   await expect(page.getByTestId('progress')).toContainText('2 / 4 tagged');
 

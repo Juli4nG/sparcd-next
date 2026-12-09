@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -92,4 +92,17 @@ export async function makeFolder(page: Page, site: string, count: number, daysAg
     writeFileSync(join(dir, `IMG_${String(i + 1).padStart(4, '0')}.JPG`), withExif(Buffer.from(b64, 'base64'), stamp));
   });
   return { dir, name, count, date };
+}
+
+/**
+ * A copy of the playable VID_0001.MP4 whose creation time is `minute`:`second` past 06:00 on the folder's
+ * photo day, as the camera's wall clock: between photos, since makeFolder's photo i is taken at 06:00 + 3i min.
+ */
+export function addVideoAt(folder: Folder, name: string, minute: number, second = 0): void {
+  const bytes = readFileSync(join(import.meta.dirname, '..', 'fixtures', VIDEOS[0]));
+  const shot = new Date(folder.date.getTime() - 86_400_000);
+  const wall = Date.UTC(shot.getFullYear(), shot.getMonth(), shot.getDate(), 6, minute, second);
+  const mvhd = bytes.indexOf('mvhd');
+  bytes.writeUInt32BE((wall - Date.UTC(1904, 0, 1)) / 1000, mvhd + 8);
+  writeFileSync(join(folder.dir, name), bytes);
 }
