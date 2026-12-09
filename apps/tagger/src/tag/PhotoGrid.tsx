@@ -279,7 +279,7 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
             disabled={!selected.size}
             className={`max-sm:w-full h-10 px-4 border border-ink bg-ink text-body font-[600] text-paper hover:opacity-90 disabled:opacity-40 ${focusRing}`}
           >
-            Tag selected…
+            Tag selected{selected.size ? ` (${selected.size.toLocaleString()})` : ''}…
           </button>
         </div>
       )}
