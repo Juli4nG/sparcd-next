@@ -1,5 +1,5 @@
 import type { Media } from '@sparcd/bucket';
-import { tagState, type PhotoTag } from '../data/tags';
+import { tagState, type PhotoTag, type TagState } from '../data/tags';
 
 export const isVideo = (m: Media): boolean => m.fileMediatype.startsWith('video/');
 
@@ -15,11 +15,13 @@ const WORDS = { photo: ['photo', 'photos'], video: ['video', 'videos'], both: ['
 export const itemCount = (n: number, kinds: Kinds): string => `${n.toLocaleString()} ${WORDS[kinds][n === 1 ? 0 : 1]}`;
 
 /**
- * Where tagging photo `from` moves to: the next untagged photo, wrapping round, but only when the photo
- * was untagged and "Next photo after tagging" is on. Adding to a tagged photo stays put.
+ * Where tagging photo `from` moves to when "Next photo after tagging" is on. An untagged photo moves to the
+ * next untagged one, wrapping round. A Blank one, as when checking photos all marked Blank at once, moves
+ * to the next photo. Adding to a photo with a species stays put.
  */
-export function nextAfterTagging(photos: Media[], tags: Map<string, PhotoTag[]>, from: number, wasUntagged: boolean, moveOn: boolean): number | null {
-  if (!wasUntagged || !moveOn) return null;
+export function nextAfterTagging(photos: Media[], tags: Map<string, PhotoTag[]>, from: number, before: TagState, moveOn: boolean): number | null {
+  if (!moveOn || before === 'tagged') return null;
+  if (before === 'nothing') return from + 1 < photos.length ? from + 1 : null;
   for (let k = 1; k < photos.length; k++) {
     const i = (from + k) % photos.length;
     if (tagState(tags.get(photos[i].mediaID)) === 'untagged') return i;

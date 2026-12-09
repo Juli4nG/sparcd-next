@@ -129,18 +129,24 @@ describe('next photo after tagging', () => {
   ]);
 
   it('moves on to the next untagged photo, wrapping round to the start', () => {
-    expect(nextAfterTagging(photos, after, 2, true, true)).toBe(3);
-    expect(nextAfterTagging(photos, after, 4, true, true)).toBe(0);
+    expect(nextAfterTagging(photos, after, 2, 'untagged', true)).toBe(3);
+    expect(nextAfterTagging(photos, after, 4, 'untagged', true)).toBe(0);
   });
 
   it('stays put when the setting is off, or the photo already had a tag', () => {
-    expect(nextAfterTagging(photos, after, 2, true, false)).toBeNull();
-    expect(nextAfterTagging(photos, after, 2, false, true)).toBeNull();
+    expect(nextAfterTagging(photos, after, 2, 'untagged', false)).toBeNull();
+    expect(nextAfterTagging(photos, after, 2, 'tagged', true)).toBeNull();
+  });
+
+  it('moves to the very next photo from one that was Blank, and stays on the last', () => {
+    expect(nextAfterTagging(photos, after, 1, 'nothing', true)).toBe(2);
+    expect(nextAfterTagging(photos, after, 4, 'nothing', true)).toBeNull();
+    expect(nextAfterTagging(photos, after, 1, 'nothing', false)).toBeNull();
   });
 
   it('stays put when no photo is left to tag', () => {
     const done = new Map(photos.map((p) => [p.mediaID, [coyote]]));
-    expect(nextAfterTagging(photos, done, 2, true, true)).toBeNull();
+    expect(nextAfterTagging(photos, done, 2, 'untagged', true)).toBeNull();
   });
 });
 

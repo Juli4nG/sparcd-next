@@ -53,7 +53,7 @@ type Props = {
   selected: Set<number> | null;
   onSelect: (selected: Set<number> | null) => void;
   onTagSelected: () => void;
-  /** The last change and its Undo, shown while selecting. */
+  /** The last change made here and its Undo, shown below the grid. */
   receipt: ReactNode;
 };
 
@@ -251,6 +251,13 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
         </div>
       </div>
 
+      {!selected && receipt && (
+        <div className="shrink-0 px-4 py-2.5 sm:px-5 border-t border-rule bg-panel">
+          <span role="status" className="min-h-10 flex items-center gap-3 text-body text-ink">
+            {receipt}
+          </span>
+        </div>
+      )}
       {selected && (
         <div role="group" aria-label="Selection" className="shrink-0 flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5 border-t border-rule bg-panel">
           <span role="status" className="min-w-0 flex-1 basis-40 max-sm:basis-full flex items-center gap-3 text-body text-ink">

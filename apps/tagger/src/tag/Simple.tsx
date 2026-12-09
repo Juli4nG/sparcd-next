@@ -222,16 +222,18 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
   const apply = (tag: PhotoTag) => {
     if (!current) return;
+    if (!shown) return tooEarly();
     const note = tag.observationType === 'blank' ? `${Word} ${no(focus)} marked blank` : `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)} on ${word} ${no(focus)}`;
-    const after = change([current.mediaID], (list) => addTag(list, tag), note);
-    const next = after && nextAfterTagging(photos, after, focus, untagged, moveOn);
+    // Blank on a Blank photo changes nothing, but says it's right, so it moves on too.
+    const after = record([current.mediaID], (list) => addTag(list, tag), note, current.mediaID) ?? tags;
+    const next = nextAfterTagging(photos, after, focus, tagState(currentTags), moveOn);
     if (next !== null) moveTo(next);
   };
   const pickSpecies = (s: Species) => apply(s.observationType === 'blank' ? NOTHING : speciesTag(s, count));
   const adopt = (code: string, theirs: PhotoTag[]) => {
     if (!current) return;
     const after = change([current.mediaID], (list) => (tagState(list) === 'untagged' ? theirs : list), `Used ${code}'s tags on ${word} ${no(focus)}`);
-    const next = after && nextAfterTagging(photos, after, focus, untagged, moveOn);
+    const next = after && nextAfterTagging(photos, after, focus, 'untagged', moveOn);
     if (next !== null) moveTo(next);
   };
   const adoptAll = ({ helper, ids }: (typeof adoptable)[number]) =>
@@ -265,7 +267,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           : `${name} on ${what}`;
     record(ids, (list) => batchTag(list, tag, event), note) ?? setReceipt(`Nothing changed: ${what} had ${nameOf(tag)} already.`, 'early');
     setBatching(false);
-    setSelected(new Set());
+    // Done selecting: a photo clicked next opens, as it does outside Select. The receipt and its Undo stay below the grid.
+    setSelected(null);
   };
 
   const undo = () => {
@@ -284,7 +287,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       if (e.key === 'Escape') {
         if (selected) setSelected(null);
         else setGrid(false);
-      } else if (selected && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+      } else if ((selected || receipt) && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         undo();
       }

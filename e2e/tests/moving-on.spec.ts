@@ -70,3 +70,34 @@ test('the line under the photo that confirms a tag shows only on that photo', as
   await showing('Photo 1', 6);
   await expect(receipt).toContainText('Bobcat on photo 1');
 });
+
+test('after tagging every photo Blank at once, a photo opened from the grid is the one shown, and tags move on through the upload', async () => {
+  await page.goto(photosHref);
+  await showing('Photo 1', 6);
+  await page.getByRole('button', { name: 'All photos' }).click();
+  const grid = page.getByRole('list', { name: 'All photos' });
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Select all 6' }).click();
+  await page.getByRole('button', { name: /^Tag selected/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Blank/ }).click();
+  await expect(page.getByTestId('progress')).toContainText('6 / 6 tagged');
+
+  await grid.getByRole('button', { name: 'Photo 3, Blank' }).click();
+  await showing('Photo 3', 6);
+  await page.getByRole('button', { name: 'Next photo' }).click();
+  await showing('Photo 4', 6);
+
+  // A photo marked Blank that has an animal after all: the species takes Blank's place, and the next photo comes up.
+  await page.keyboard.press('/');
+  await page.keyboard.type('Bobcat');
+  await page.keyboard.press('Enter');
+  await showing('Photo 5', 6);
+  // Blank again on a Blank photo says it is right, and moves on too.
+  await page.keyboard.press('0');
+  await showing('Photo 6', 6);
+  await page.keyboard.press('ArrowLeft');
+  await showing('Photo 5', 6);
+  await page.keyboard.press('ArrowLeft');
+  await showing('Photo 4', 6);
+  await expect(page.getByRole('button', { name: 'Remove Bobcat from this photo' })).toBeVisible();
+});
