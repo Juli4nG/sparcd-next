@@ -263,10 +263,10 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
           <button
             onClick={() => onSelect(withBursts(selected, starts, shown))}
             disabled={!selected.size}
-            title="Adds the photos taken within a minute of each other"
+            title="Adds the rest of each chosen photo's burst: the photos taken one after another, each within a minute of the one before"
             className={tool(false)}
           >
-            Select burst
+            Select whole burst
           </button>
           <button onClick={() => onSelect(new Set(shown))} disabled={!shown.length} className={tool(false)}>
             Select all {shown.length.toLocaleString()}
