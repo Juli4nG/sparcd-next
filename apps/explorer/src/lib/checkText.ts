@@ -1,7 +1,7 @@
 // Each data check as one plain sentence with one action.
 
 import { NO_LOCATION_KEY, locationGroupKey, type DataCheck, type Model } from '@/data';
-import { fmtN, monthName } from './format';
+import { fmtN, monthSpan, whoCount } from './format';
 
 /** Where an action takes the workspace: these locations, optionally split and in a view. */
 export type CheckTarget = { locations: string[]; separate?: boolean; view?: 'locations' | 'photos'; message: string };
@@ -29,7 +29,7 @@ export const andList = (items: string[]) =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 
 const span = (first: string | null, last: string | null) =>
-  first && last ? `${monthName(first)} to ${monthName(last)}` : 'no dated photos';
+  first && last ? monthSpan(first, last) : 'no dated photos';
 
 export function describeCheck(model: Model, check: DataCheck): CheckLine {
   const key = checkKey(check);
@@ -61,7 +61,7 @@ function sentence(model: Model, check: DataCheck): CheckLine {
       const n = check.spans.length;
       const spans = check.spans.map((s) => `${model.people[s.person].name} has ${span(s.first, s.last)}`);
       return {
-        text: `${id} has photos from ${n} people: ${spans.join(', ')}.`,
+        text: `${id} has photos from ${whoCount(model.people, check.spans.map((s) => s.person))}: ${spans.join(', ')}.`,
         action: {
           label: n === 2 ? 'Show both' : `Show all ${n}`,
           target: { locations: check.ids.map(locationGroupKey), separate: true, view: 'locations', message: `Showing ${id}` },

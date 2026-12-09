@@ -62,7 +62,8 @@ test('loads one collection and counts it with Next, a photo in both once', async
   await dialog.getByRole('button', { name: 'Load' }).click();
   await expect(dialog).toHaveCount(0);
   // Three of its photos are in the last 12 months; the fourth is two years old.
-  await expect(sidebar().getByTestId('old-summary')).toHaveText(/^1 collection · \w{3} \d{4} to \w{3} \d{4} · 3 photos$/);
+  await expect(sidebar().getByTestId('old-summary')).toHaveText('1 collection · 3 photos');
+  await expect(sidebar().getByText(/^Dates asked for: \w{3} \d{4} to \w{3} \d{4}$/)).toBeVisible();
   await page.getByRole('tab', { name: 'Photos' }).click();
   await expect(photoCount()).toHaveText('4 photos');
   // Old photos' tiles are small pictures made in the browser, not the originals.

@@ -23,10 +23,28 @@ export function pageTitle(people: PersonInfo[], lab: string): { title: string; m
   };
 }
 
+/** What a row of people is called once old SPARC'd collections sit among them. */
+export const whoLabel = (people: PersonInfo[]): string => (people.some((p) => p.old) ? 'Person or collection' : 'Person');
+
+/** "3 people", or "1 person and 2 old collections" when some of them are old SPARC'd collections. */
+export function whoCount(people: PersonInfo[], picked: number[] = people.map((_, i) => i)): string {
+  const old = picked.filter((i) => people[i].old).length;
+  const next = picked.length - old;
+  if (!old) return plural(next, 'person', 'people');
+  if (!next) return plural(old, 'old collection');
+  return `${plural(next, 'person', 'people')} and ${plural(old, 'old collection')}`;
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** `2023-09-14` → `Sep 2023`. */
 export const monthName = (date: string): string => `${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+
+/** `Sep 2023 to Nov 2023`, or `Sep 2023` when both fall in one month. */
+export function monthSpan(first: string, last: string): string {
+  const [a, b] = [monthName(first), monthName(last)];
+  return a === b ? a : `${a} to ${b}`;
+}
 
 /** `2023-09-04` → `4 Sep 2023`. */
 export const dayName = (date: string): string => `${Number(date.slice(8, 10))} ${monthName(date)}`;

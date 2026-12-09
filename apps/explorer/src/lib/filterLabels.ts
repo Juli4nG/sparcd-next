@@ -16,7 +16,7 @@ import {
   type Model,
   type Site,
 } from '@/data';
-import { fmtN, monthName, plural } from './format';
+import { fmtN, monthName, plural, whoCount } from './format';
 import { areaLocations } from './mapData';
 
 /** What the sidebar calls each filter. */
@@ -189,6 +189,7 @@ export function sectionValue(model: Model, f: FilterState, dim: FilterDimension,
       if (on) return cap(listFilterValue(model, f, dim, separate)!);
       const n = model.people.length;
       const shown = new Set(sitesIn(model, inView.sites.people).map((s) => s.person)).size;
+      if (model.people.some((p) => p.old)) return left(shown, n, 'person', 'people and collections', cap(whoCount(model.people)));
       return left(shown, n, 'person', 'people', n === 2 ? 'Both people' : `All ${n} people`);
     }
     case 'species': {

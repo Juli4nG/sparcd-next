@@ -3,7 +3,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Dialog, DialogHeader, bigPrimary, focusRing } from '@sparcd/auth-ui';
-import { dayName, fmtN, monthName, plural } from '@/lib/format';
+import { dayName, fmtN, monthSpan, plural } from '@/lib/format';
 import { useStore } from '@/store';
 import { datePresets, reachesPast } from './dates';
 import { cancelOld, lastPicked, loadOld, openOldDialog, signInOld, signOutOld, useOld } from './state';
@@ -214,9 +214,12 @@ export function OldSparcdSection() {
       </h3>
       {progress && !open && <Progress progress={progress} />}
       {old && (
-        <p className="oldsec-line" data-testid="old-summary">
-          {plural(old.people.length, 'collection')} · {monthName(old.from)} to {monthName(old.to)} · {plural(photos, 'photo')}
-        </p>
+        <>
+          <p className="oldsec-line" data-testid="old-summary">
+            {plural(old.people.length, 'collection')} · {plural(photos, 'photo')}
+          </p>
+          <p className="oldsec-line fine">Dates asked for: {monthSpan(old.from, old.to)}</p>
+        </>
       )}
       {checking && (
         <p role="status" className="oldsec-line">

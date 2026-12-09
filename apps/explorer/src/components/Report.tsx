@@ -27,7 +27,7 @@ import { basemapOf } from '@/lib/basemaps';
 import { hourCounts, linear, niceTicks } from '@/lib/charts';
 import { saveBlob } from '@/lib/download';
 import { filterWords, matchLegend } from '@/lib/filterLabels';
-import { fmtN, formatPosition } from '@/lib/format';
+import { fmtN, formatPosition, whoLabel } from '@/lib/format';
 import { countByMonth, monthLabel, yearOf } from '@/lib/months';
 import { storageUrl } from '@/lib/opening';
 import { ACTIVE_DAYS_HELP, IDENTIFIABLE_HELP, INDEPENDENT_HELP, tableOrder } from '@/lib/tables';
@@ -321,6 +321,8 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
   };
 
   const shown = SECTIONS.filter(([k]) => k !== 'bycoll' || multi);
+  const who = whoLabel(model.people);
+  const byWho = `By ${who.toLowerCase()}`;
   const section = (k: Section, title: string, body: React.ReactNode) =>
     (k !== 'bycoll' || multi) && (
       <section className="r-sec" data-sec={k} hidden={!inc[k]} aria-label={title}>
@@ -383,10 +385,10 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
           <span className="label" aria-hidden="true">
             Include:
           </span>
-          {shown.map(([k, label]) => (
+          {shown.map(([k, name]) => (
             <label key={k} className="check">
               <input type="checkbox" checked={inc[k]} onChange={(e) => toggle(k, e.target.checked)} />
-              {label}
+              {k === 'bycoll' ? byWho : name}
             </label>
           ))}
           <span className="rep-status" role="status">
@@ -535,7 +537,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
             <ReportTable
               className="loc"
               head={[
-                ...(multi ? ([['Person', false, true]] as Head[]) : []),
+                ...(multi ? ([[who, false, true]] as Head[]) : []),
                 ['ID'],
                 ['Name', false, true],
                 ['Range', false, true],
@@ -574,9 +576,9 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
           )}
           {section(
             'bycoll',
-            'By person',
+            byWho,
             <ReportTable
-              head={[['Person'], ['Locations', true], ['Photos', true], ['Tagged', true], ['Detections', true], ['Species', true], ['First photo'], ['Last photo']]}
+              head={[[who], ['Locations', true], ['Photos', true], ['Tagged', true], ['Detections', true], ['Species', true], ['First photo'], ['Last photo']]}
               rows={byPerson.rows.map((r) => r.map((v) => (typeof v === 'number' ? v : dash(v))))}
             />,
           )}

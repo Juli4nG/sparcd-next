@@ -111,7 +111,7 @@ export function PhotoDetail({
   const fields: [string, string][] = [
     ['Date and time', formatTimestamp24(photo.timestamp) || '—'],
     ['Count', tags.length ? tags.map((t) => `${fmtN(t.count)} ${model.species[t.species].name}`).join(', ') : '—'],
-    ['Person', model.people[photo.person].name],
+    [model.people[photo.person].old ? 'Collection' : 'Person', model.people[photo.person].name],
     ['Location', site.noLocation ? 'No location set' : site.name || '—'],
     ['Location ID', site.locationId || '—'],
     ...(site.range ? ([['Range', site.range]] as [string, string][]) : []),

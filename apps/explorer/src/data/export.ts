@@ -68,6 +68,8 @@ const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeri
 const personNames = (model: Model, people: number[]) => people.map((c) => model.people[c].name).join('; ');
 /** Old SPARC'd data is in: only then do Photos and Detections name each photo's source. */
 const anyOld = (model: Model) => model.people.some((p) => p.old);
+/** Old SPARC'd collections sit among the people once loaded. */
+const who = (model: Model) => (anyOld(model) ? 'Person or collection' : 'Person');
 /** Where a photo is stored: Next, or the old SPARC'd collection it was read from. */
 const sourceOf = (model: Model, person: number) => (model.people[person].old ? model.people[person].name : 'Next');
 
@@ -97,7 +99,7 @@ export function locationsTable(model: Model, result: FilterResult, o: ExportOpti
   return {
     name: 'Locations',
     columns: [
-      ...(many ? ['Person'] : []),
+      ...(many ? [who(model)] : []),
       'Location ID',
       'Location',
       'Range',
@@ -267,7 +269,7 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
       'Tagged',
       'Location ID',
       'Location',
-      ...(many ? ['Person'] : []),
+      ...(many ? [who(model)] : []),
       ...positionColumns(o),
       'Range',
       'Upload',
@@ -311,7 +313,7 @@ export function detectionsTable(model: Model, result: FilterResult, o: ExportOpt
       'Count',
       'Location ID',
       'Location',
-      ...(many ? ['Person'] : []),
+      ...(many ? [who(model)] : []),
       ...positionColumns(o),
       ...(source ? ['Source'] : []),
     ],
@@ -365,8 +367,8 @@ export function peopleTable(model: Model, result: FilterResult, o: ExportOptions
     totals[det.person].species.add(det.species);
   }
   return {
-    name: 'By person',
-    columns: ['Person', 'Locations', 'Photos', 'Tagged', 'Detections', 'Species', 'First photo', 'Last photo'],
+    name: `By ${who(model).toLowerCase()}`,
+    columns: [who(model), 'Locations', 'Photos', 'Tagged', 'Detections', 'Species', 'First photo', 'Last photo'],
     rows: model.people.flatMap((c, i) => {
       if (hidden.includes(c.key)) return [];
       const t = totals[i];
@@ -389,7 +391,7 @@ export const DEFINITIONS: [string, string][] = [
 export function summaryTable(model: Model, result: FilterResult, o: ExportOptions, facts: ReportFacts, hidden: string[] = []): Table {
   const s = summarize(model, result, o);
   const rows: ExportCell[][] = [
-    ['People', facts.people],
+    [anyOld(model) ? 'People and collections' : 'People', facts.people],
     ['Filters', facts.filters],
     ['Prepared', facts.prepared],
     ['Prepared by', facts.preparedBy],

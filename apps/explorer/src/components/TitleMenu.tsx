@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { togglePerson } from '@/data';
-import { pageTitle, plural } from '@/lib/format';
+import { pageTitle, plural, whoLabel } from '@/lib/format';
 import { checkForUploads } from '@/lib/opening';
 import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
@@ -55,7 +55,7 @@ function ByPerson() {
   return (
     <>
       <div className="tp-head">
-        <h3>By person</h3>
+        <h3>By {whoLabel(model.people).toLowerCase()}</h3>
         <SelClear
           style={{ visibility: hidden.length ? 'visible' : 'hidden' }}
           tabIndex={hidden.length ? 0 : -1}

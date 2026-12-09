@@ -45,7 +45,7 @@ describe('data check sentences', () => {
 
   it('one location in two people, with each one’s months', () => {
     expect(lineFor('shared-location').text).toBe(
-      'AA01 has photos from 2 people: Alpha has Jan 2024 to Jan 2024, Bravo has Jun 2025 to Jun 2025.',
+      'AA01 has photos from 2 people: Alpha has Jan 2024, Bravo has Jun 2025.',
     );
   });
 

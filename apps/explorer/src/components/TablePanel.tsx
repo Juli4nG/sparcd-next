@@ -22,7 +22,7 @@ import { axisTicks, barFill, monthAxis, monthLabel, type AxisTick, type MonthAxi
 import { loadPrefs, savePrefs, shownColumns, type ColumnPrefs } from '@/lib/columnPrefs';
 import { csvColumns, csvFileName, toCsv, withPerson } from '@/lib/csv';
 import { saveBlob } from '@/lib/download';
-import { fmtN, plural } from '@/lib/format';
+import { fmtN, plural, whoCount } from '@/lib/format';
 import {
   locationColumns,
   locationCount,
@@ -403,7 +403,7 @@ export function TablePanel() {
             );
           }
           if (c.id === 'coll' && r.people.length > 1) {
-            return <PeopleCell names={r.people.map((i) => model.people[i].name)} />;
+            return <PeopleCell names={r.people.map((i) => model.people[i].name)} label={whoCount(model.people, r.people)} />;
           }
           if (c.id !== 'name') return undefined;
           return (

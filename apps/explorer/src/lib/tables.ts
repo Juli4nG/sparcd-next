@@ -24,7 +24,7 @@ import {
 import type { Sorting, TableView } from '@/store';
 import { andList, checkKey } from './checkText';
 import { loadPrefs, shownColumns } from './columnPrefs';
-import { fmtN, formatPosition, plural, type Display } from './format';
+import { fmtN, formatPosition, plural, whoCount, whoLabel, type Display } from './format';
 
 export type Cell = string | number | null;
 
@@ -296,10 +296,10 @@ export function locationColumns({ model, display }: TableContext): Col<LocationR
     { id: 'id', label: 'Location ID', def: true, mono: true, value: (r) => r.ids.join(', ') },
     {
       id: 'coll',
-      label: 'Person',
+      label: whoLabel(model.people),
       def: false,
       multi: true,
-      value: (r) => (r.people.length > 1 ? `${r.people.length} people` : personNames(model, r.people)[0]),
+      value: (r) => (r.people.length > 1 ? whoCount(model.people, r.people) : personNames(model, r.people)[0]),
     },
     { id: 'activity', label: 'Activity', def: false, sortable: false, noExport: true, value: () => null },
     { id: 'range', label: 'Range', def: false, value: (r) => r.range || null },
@@ -378,7 +378,7 @@ export function photoColumns({ model, display }: TableContext): Col<PhotoRow>[] 
     { id: 'species', label: 'Species', def: true, value: (r) => r.species || null, text: (r) => r.species || 'Untagged' },
     { id: 'count', label: 'Count', def: true, numeric: true, value: (r) => (r.tagged ? r.count : null) },
     { id: 'location', label: 'Location', def: true, value: (r) => (site(r).noLocation ? 'No location set' : r.locationName || null) },
-    { id: 'coll', label: 'Person', def: true, multi: true, value: (r) => r.person },
+    { id: 'coll', label: whoLabel(model.people), def: true, multi: true, value: (r) => r.person },
     { id: 'tagged', label: 'Tagged', def: false, value: (r) => (r.tagged ? 'Yes' : 'No') },
     { id: 'sci', label: 'Scientific name', def: false, italic: true, value: (r) => r.scientificNames || null },
     { id: 'locId', label: 'Location ID', def: false, mono: true, value: (r) => r.locationId || null },

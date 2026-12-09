@@ -22,7 +22,7 @@ export function FlagTags({ flags, onOpen }: { flags: Flag[]; onOpen: (flag: Flag
 }
 
 /** "2 people", naming them in a small list on a press. */
-export function PeopleCell({ names }: { names: string[] }) {
+export function PeopleCell({ names, label }: { names: string[]; label: string }) {
   const pop = usePopover();
   const id = useId();
   const all = names.join(', ');
@@ -37,7 +37,7 @@ export function PeopleCell({ names }: { names: string[] }) {
         aria-expanded={pop.open}
         onClick={pop.toggle}
       >
-        {names.length} people
+        {label}
       </button>
       <span id={id} hidden>
         {all}
