@@ -121,6 +121,40 @@ describe('a sample package', () => {
     }
   });
 
+  it('a tags-only save asks for every table but downloads none, and writes only observations.csv and datapackage.json', async () => {
+    const { media } = await readPackage(session.bucket);
+    const from = s3.requests.length;
+    await tagPhoto(media[3], [{ observationType: 'animal', scientificName: 'Lynx rufus', count: 1 }]);
+    const made = s3.requests.slice(from);
+    const name = (r: (typeof made)[number]) => r.url.pathname.split('/').pop();
+    const tagOf = (key: string) => `"${createHash('md5').update(s3.objects.get(`sparcd-next-ana/${key}`)!.body).digest('hex')}"`;
+    expect(made.filter((r) => r.method === 'PUT').map(name)).toEqual(['observations.csv', 'datapackage.json']);
+    // Each re-read names the file this page last read or wrote, and storage still has it: a 304.
+    expect(made.filter((r) => r.method === 'GET').map((r) => [name(r), r.headers.get('if-none-match')])).toEqual([
+      ['media.csv', tagOf('media.csv')],
+      ['deployments.csv', tagOf('deployments.csv')],
+      ['observations.csv', expect.stringMatching(/^"[0-9a-f]{32}"$/)],
+    ]);
+
+    // A tag that changes whether the photo may be shared writes media.csv too.
+    const from2 = s3.requests.length;
+    await tagPhoto(media[3], [{ observationType: 'human', scientificName: 'Homo sapiens' }]);
+    expect(s3.requests.slice(from2).filter((r) => r.method === 'PUT').map(name)).toEqual(['media.csv', 'observations.csv', 'datapackage.json']);
+    // Untagged again, as the share tests below expect.
+    await tagPhoto(media[3], []);
+  });
+
+  it('a file another device wrote since is read anew, and its rows are kept', async () => {
+    const key = 'sparcd-next-ana/observations.csv';
+    const stored = s3.text(key);
+    const theirs = stored.trim().split('\n')[1].replace(/^[^,]+/, 'from-another-device');
+    s3.objects.set(key, { body: new TextEncoder().encode(`${stored}${theirs}\n`), contentType: 'text/csv; charset=utf-8' });
+    const { media } = await readPackage(session.bucket);
+    const rows = await tagPhoto(media[5], [{ observationType: 'blank' }]);
+    expect(rows.observations.map((o) => o.observationID)).toContain('from-another-device');
+    expect(s3.text(key)).toContain('from-another-device');
+  });
+
   it('generates a share package', async () => {
     const share = {
       id: 'k3k3k3k3k3k3k3k3k3k3k3k3k3', createdAt: '2026-11-19T09:00:00-07:00', expiresAt: '2026-11-26T09:00:00-07:00',

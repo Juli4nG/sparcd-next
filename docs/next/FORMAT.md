@@ -361,8 +361,11 @@ It's rewritten whenever the CSVs change.
   A CSV row never points at something that isn't stored yet. On the first
   write, a header-only `observations.csv` is created before `datapackage.json`.
 - **One writer per bucket.** Every CSV write re-reads the file (never from a
-  browser cache), merges, and writes the whole file back. It doesn't rely on
-  `If-Match`, because Ceph answers 412 to a quoted tag.
+  browser cache), merges, and writes the whole file back when the merge
+  changed it. The re-read sends `If-None-Match` with the tag this page last
+  read or wrote, so storage answers 304 and sends nothing when no one else has
+  written the file since. It doesn't rely on `If-Match`, because Ceph answers
+  412 to a quoted tag.
   - Saves hold a Web Lock named after the bucket, so the Uploader and the
     Tagger in two tabs of one browser take turns.
   - Two devices saving to one bucket at the same moment can still lose one

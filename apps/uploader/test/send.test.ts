@@ -59,6 +59,8 @@ function fakeSession() {
     name: 'sparcd-next-test',
     getText: async (key: string) => store.get(key) ?? null,
     putText: async (key: string, text: string) => void store.set(key, text),
+    getCached: async <T,>(key: string, parse: (text: string) => T) => (store.has(key) ? parse(store.get(key)!) : null),
+    putCached: async (key: string, text: string) => void store.set(key, text),
     listKeys: async (prefix: string) => [...store.keys()].filter((k) => k.startsWith(prefix)),
   };
   return { store, session: { name: 'Ben', bucket } as unknown as Session };
@@ -240,10 +242,10 @@ describe('sendCard', () => {
   it('saves the first rows early, so others can start on a long upload', async () => {
     const { store, session } = fakeSession();
     const saves: number[] = [];
-    const { putText } = session.bucket;
-    session.bucket.putText = async (key, text) => {
+    const { putCached } = session.bucket;
+    session.bucket.putCached = async (key, text, value) => {
       if (key === 'media.csv') saves.push(text.trim().split('\n').length - 1);
-      await putText(key, text);
+      await putCached(key, text, value);
     };
     await send(session, 'x_2026-11-17', Array.from({ length: 60 }, (_, i) => sized(`IMG_${i}.JPG`, 1)));
     expect(saves[0]).toBe(FIRST_CHECKPOINT);

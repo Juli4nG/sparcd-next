@@ -108,8 +108,18 @@ const ORDER: { [T in Table]: (a: PackageRows[T][number], b: PackageRows[T][numbe
     byText(a.observationID, b.observationID),
 };
 
+/** The rows in FORMAT.md row order, as a new array. */
+export const sortTable = <T extends Table>(table: T, rows: PackageRows[T]): PackageRows[T] =>
+  [...rows].sort(ORDER[table] as (a: unknown, b: unknown) => number) as PackageRows[T];
+
 /** The whole file: standard columns, FORMAT.md row order. */
 export function serializeTable<T extends Table>(table: T, rows: PackageRows[T]): string {
-  const sorted = [...rows].sort(ORDER[table] as (a: unknown, b: unknown) => number);
-  return toCsv(COLUMNS[table], sorted as Partial<Record<string, string>>[]);
+  return toCsv(COLUMNS[table], sortTable(table, rows) as Partial<Record<string, string>>[]);
+}
+
+/** The same rows, column by column, in the same order. */
+export function sameRows<T extends Table>(table: T, a: PackageRows[T], b: PackageRows[T]): boolean {
+  const columns: readonly string[] = COLUMNS[table];
+  const field = (r: unknown, c: string) => (r as Record<string, string | undefined>)[c] ?? '';
+  return a.length === b.length && a.every((r, i) => r === b[i] || columns.every((c) => field(r, c) === field(b[i], c)));
 }

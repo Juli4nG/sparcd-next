@@ -173,6 +173,18 @@ export class Bucket {
     return res.status !== 412;
   }
 
+  /**
+   * `putText`, and `value` becomes what `getCached` gives for `key`: the next read of it is a 304,
+   * with nothing to download or parse, unless someone else wrote it since.
+   */
+  async putCached<T>(key: string, text: string, value: T): Promise<void> {
+    const path = this.path(key);
+    const res = await ok(await this.connection.send(path, { method: 'PUT', headers: { 'content-type': contentTypeOf(key) }, body: new TextEncoder().encode(text) }));
+    const etag = etagOf(res);
+    if (etag) this.connection.cache.set(path, { etag, value });
+    else this.connection.cache.delete(path);
+  }
+
   /** `.csv` goes up as `text/csv; charset=utf-8`, anything else as `application/json`. */
   async putText(key: string, text: string): Promise<void> {
     await this.putObject(key, new TextEncoder().encode(text), { contentType: contentTypeOf(key) });

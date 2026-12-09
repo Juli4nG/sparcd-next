@@ -58,7 +58,7 @@ export function fakeS3() {
     const old = objects.get(key);
     if (exists || (ifMatch && (!old || tagOf(old.body) !== ifMatch))) return new Response('', { status: 412 });
     objects.set(key, { body, contentType: input.headers.get('content-type') ?? '' });
-    return new Response('');
+    return new Response('', { headers: { etag: tagOf(body) } });
   }
 
   const text = (key: string) => new TextDecoder().decode(objects.get(key)?.body);

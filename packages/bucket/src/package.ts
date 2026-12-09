@@ -1,4 +1,4 @@
-import { parseTable, serializeTable, type PackageRows, type Table } from './csv';
+import { parseTable, sameRows, serializeTable, sortTable, type PackageRows, type Table } from './csv';
 import { buildDatapackage } from './datapackage';
 import { newShareId, thumbKey } from './ids';
 import { shareTables, type ShareRecipe } from './rows';
@@ -52,11 +52,24 @@ export type Changes = {
   observations?: Change<'observations'>;
 };
 
-/** Re-read, merge, write the whole file. A missing file is written even without a change. */
-async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: Change<T>, read = readFile(bucket, table)) {
-  const { text, rows: current } = await read;
-  const rows = change ? change(current) : current;
-  if (change || text === null) await bucket.putText(`${table}.csv`, serializeTable(table, rows));
+/**
+ * The table as storage has it now, or null when it's missing. Storage is asked every time, but a file
+ * unchanged since this page last read or wrote it isn't downloaded or parsed again (`getCached`).
+ */
+const storedTable = <T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T] | null> =>
+  bucket.getCached(`${table}.csv`, (text) => parseTable(table, text));
+
+/**
+ * Re-read, merge, write the whole file when the merge changed it. A missing file is written even without
+ * a change. A tags-only save changes only observations.csv, and on a big package media.csv is megabytes.
+ */
+async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: Change<T>, read = storedTable(bucket, table)) {
+  const current = await read;
+  const rows = change ? change(current ?? ([] as unknown as PackageRows[T])) : (current ?? ([] as unknown as PackageRows[T]));
+  if (current === null || !sameRows(table, current, rows)) {
+    const sorted = sortTable(table, rows);
+    await bucket.putCached(`${table}.csv`, serializeTable(table, sorted), sorted);
+  }
   return rows;
 }
 
@@ -68,9 +81,9 @@ async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: Cha
 export function savePackage(bucket: Bucket, changes: Changes, about: About): Promise<PackageRows> {
   return exclusive(bucket, async () => {
     // Read first, so a deployment change can follow only the media rows this save really adds.
-    const before = await readFile(bucket, 'media');
+    const before = await storedTable(bucket, 'media');
     const change = changes.deployments;
-    const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, before.rows)));
+    const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, before ?? [])));
     const media = await saveTable(bucket, 'media', changes.media, Promise.resolve(before));
     const observations = await saveTable(bucket, 'observations', changes.observations);
     const datapackage = buildDatapackage({ name: bucket.name, ...about, deployments, observations });
