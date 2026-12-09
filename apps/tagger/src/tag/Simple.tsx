@@ -145,6 +145,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const undoFocus = useRef<number[]>([]);
+  /** The button last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
+  const clicked = useRef<Element | null>(null);
   const latest = useRef(tags);
   useEffect(() => {
     latest.current = tags;
@@ -297,6 +299,21 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (e.target instanceof Element && e.target.closest('input[type=range]')) return;
     // The filter handles its own Enter and Escape; everything else typed there is the query.
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    if (e.key === 'Tab') clicked.current = null;
+    // Space meant to play a video would otherwise press the button clicked last: the next photo or a species, tagging
+    // the video unseen and moving past it. A button reached with Tab still takes Space and Enter.
+    const fromClick = e.target === document.body || (!!clicked.current && e.target === clicked.current);
+    const video = current && isVideo(current) ? screen.current?.querySelector('video') : null;
+    if (e.key === ' ' && video && fromClick) {
+      e.preventDefault();
+      if (video.paused) void video.play().catch(() => {});
+      else video.pause();
+      return;
+    }
+    if ((e.key === ' ' || e.key === 'Enter') && fromClick && e.target !== document.body) {
+      e.preventDefault();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       return undo();
@@ -407,7 +424,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   );
 
   return (
-    <div ref={screen} className="h-full flex flex-col min-h-0">
+    <div ref={screen} onPointerDownCapture={(e) => (clicked.current = (e.target as Element).closest('button'))} className="h-full flex flex-col min-h-0">
       <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
         <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
           <span aria-hidden>←</span>

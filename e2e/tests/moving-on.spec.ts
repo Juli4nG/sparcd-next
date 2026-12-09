@@ -101,3 +101,65 @@ test('after tagging every photo Blank at once, a photo opened from the grid is t
   await showing('Photo 4', 6);
   await expect(page.getByRole('button', { name: 'Remove Bobcat from this photo' })).toBeVisible();
 });
+
+test('Space plays a video, and never presses again the button clicked last', async () => {
+  await page.goto(mixedHref);
+  await page.reload();
+  await showing('Photo 1', 6);
+  const next = page.getByRole('button', { name: 'Next photo' });
+  await next.click();
+  await showing('Photo 2', 6);
+  await next.click();
+  await showing('Video 3', 6);
+  const video = page.locator('video');
+  await video.evaluate((v: HTMLVideoElement) => (v.muted = true));
+  await page.keyboard.press(' ');
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused)).toBe(true);
+  await expect(page.getByText('Video 3 of 6', { exact: true })).toBeVisible();
+  await page.keyboard.press(' ');
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Video 3 of 6', { exact: true })).toBeVisible();
+
+  // A species clicked on photo 2 moves on to the video; Space there plays it, and tags nothing.
+  await page.keyboard.press('ArrowLeft');
+  await showing('Photo 2', 6);
+  await page.getByRole('button', { name: 'Blank', exact: true }).click();
+  await showing('Video 3', 6);
+  await page.locator('video').evaluate((v: HTMLVideoElement) => (v.muted = true));
+  await page.keyboard.press(' ');
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => !v.paused)).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Video 3 of 6', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('progress')).toContainText('1 / 6 tagged');
+});
+
+test('a video takes a tag while it plays, and the tag shows at once', async () => {
+  await page.goto(mixedHref);
+  await page.reload();
+  await showing('Photo 1', 6);
+  await page.getByTestId('strip').getByRole('button', { name: 'Video 3', exact: true }).click();
+  await showing('Video 3', 6);
+  await page.getByRole('checkbox', { name: 'Next photo after tagging' }).uncheck();
+  const video = page.locator('video');
+  // Play with a click on the video, as a person does; Chromium's controls start it.
+  await video.evaluate((v: HTMLVideoElement) => (v.muted = true));
+  await video.click();
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused && v.currentTime > 0)).toBe(true);
+  await page.keyboard.press('l');
+  await expect(page.getByRole('button', { name: 'Remove Bobcat from this video' })).toBeVisible();
+  await expect(page.getByTestId('receipt')).toContainText('Bobcat on video 3');
+  await page.getByRole('checkbox', { name: 'Next photo after tagging' }).check();
+});
+
+test('an upload of photos and videos is in time order, and the arrows step through each, videos included', async () => {
+  const order = ['Photo 1', 'Photo 2', 'Video 3', 'Photo 4', 'Video 5', 'Photo 6'];
+  const strip = page.getByTestId('strip').getByRole('button');
+  expect((await strip.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).map((n) => n!.replace(', tagged', ''))).toEqual(order);
+  await page.getByTestId('strip').getByRole('button', { name: /^Photo 1/ }).click();
+  for (const name of order) {
+    await showing(name, 6);
+    await page.keyboard.press('ArrowRight');
+  }
+  await showing('Photo 6', 6);
+});
