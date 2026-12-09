@@ -5,12 +5,34 @@ import type { Card } from '../data/card';
 import type { PhotoTag } from '../data/tags';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { burstStarts, withBursts, withRange } from './select';
-import { filterCounts, filtered, gridColumns, isVideo, tileLabel, type GridFilter } from './view';
+import { TILE_SIZES, filterCounts, filtered, gridColumns, isVideo, tileLabel, type GridFilter, type TileSize } from './view';
 
 const GAP = 12;
 const PAD = 20;
 /** Rows mounted beyond each edge of the screen. Each tile asks for its thumbnail, so this stays small. */
 const BUFFER = 1;
+const SIZE_KEY = 'sparcd-tagger-grid-size';
+/** Past this a tile shows view.jpg rather than the 320 px thumb.jpg. */
+const THUMB_MAX = 400;
+
+/** The grid's photo size, remembered in this browser. */
+function useTileSize(): [TileSize, (size: TileSize) => void] {
+  const [size, setSize] = useState<TileSize>(() => {
+    try {
+      const kept = localStorage.getItem(SIZE_KEY);
+      return TILE_SIZES.find((t) => t.id === kept)?.id ?? 's';
+    } catch {
+      return 's';
+    }
+  });
+  const set = (next: TileSize) => {
+    setSize(next);
+    try {
+      localStorage.setItem(SIZE_KEY, next);
+    } catch {}
+  };
+  return [size, set];
+}
 
 const FILTERS: { id: GridFilter; label: string }[] = [
   { id: 'left', label: 'Left to tag' },
@@ -42,11 +64,13 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
   const scroller = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [scrollTop, setScrollTop] = useState(0);
-  const aimed = useRef<GridFilter | null>(null);
+  const aimed = useRef('');
+  const [tileSize, setTileSize] = useTileSize();
 
   const width = Math.max(0, size.w - 2 * PAD);
-  const cols = gridColumns(width);
-  const rowH = ((width - (cols - 1) * GAP) / cols) * 0.75 + GAP;
+  const cols = gridColumns(width, tileSize);
+  const tileW = (width - (cols - 1) * GAP) / cols;
+  const rowH = tileW * 0.75 + GAP;
   // A photo the filter no longer shows, as after Undo, can't stay selected: it would be tagged unseen.
   useEffect(() => {
     if (!selected?.size) return;
@@ -69,15 +93,15 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
     measure();
     return () => observer.disconnect();
   }, []);
-  // On opening, and on each filter, the current photo (or the next one shown) sits mid-screen.
+  // On opening, on each filter and each photo size, the current photo (or the next one shown) sits mid-screen.
   useLayoutEffect(() => {
-    if (!size.w || aimed.current === filter) return;
-    aimed.current = filter;
+    if (!size.w || aimed.current === `${filter}/${tileSize}`) return;
+    aimed.current = `${filter}/${tileSize}`;
     const at = shown.findIndex((i) => i >= focus);
     const row = Math.floor((at < 0 ? shown.length - 1 : at) / cols);
     scroller.current!.scrollTop = Math.max(0, PAD + row * rowH - (size.h - rowH) / 2);
     setScrollTop(scroller.current!.scrollTop);
-  }, [size, filter, shown, focus, cols, rowH]);
+  }, [size, filter, tileSize, shown, focus, cols, rowH]);
 
   const first = Math.max(0, topRow - BUFFER);
   const last = Math.min(rows, topRow + Math.ceil(size.h / rowH) + 1 + BUFFER);
@@ -141,9 +165,28 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
             </button>
           ))}
         </div>
-        <button onClick={() => onSelect(selected ? null : new Set())} aria-pressed={!!selected} className={tool(!!selected)}>
-          {selected ? 'Done selecting' : 'Select'}
-        </button>
+        <div className="flex items-center gap-2">
+          <span aria-hidden className="text-small text-inkSoft">
+            Size
+          </span>
+          <div role="group" aria-label="Photo size" className="flex border border-rule divide-x divide-rule">
+            {TILE_SIZES.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTileSize(t.id)}
+                aria-pressed={tileSize === t.id}
+                aria-label={t.name}
+                title={`${t.name} photos`}
+                className={`h-10 min-w-10 px-2 text-body ${tileSize === t.id ? 'bg-ink text-paper font-[600]' : 'bg-panel text-ink hover:bg-paperHover'} ${focusRing}`}
+              >
+                {t.short}
+              </button>
+            ))}
+          </div>
+          <button onClick={() => onSelect(selected ? null : new Set())} aria-pressed={!!selected} className={`ml-2 ${tool(!!selected)}`}>
+            {selected ? 'Done selecting' : 'Select'}
+          </button>
+        </div>
       </div>
 
       <div
@@ -184,7 +227,7 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
                     aria-label={`${isVideo(p) ? 'Video' : 'Photo'} ${(i + 1).toLocaleString()}${label ? `, ${label}` : ''}`}
                     className={`relative block w-full ${(selected ? on : current) ? 'outline outline-[4px] outline-offset-2 outline-accent' : ''} ${focusRing}`}
                   >
-                    <Thumb card={card} mediaID={p.mediaID} alt="" />
+                    <Thumb card={card} mediaID={p.mediaID} alt="" size={tileW > THUMB_MAX ? 'view' : 'thumb'} />
                     {isVideo(p) && <PlayBadge className={`absolute top-1 w-7 h-7 ${selected ? 'right-10' : 'right-1'}`} />}
                     {selected && (
                       <span

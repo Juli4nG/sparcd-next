@@ -111,6 +111,12 @@ describe('grid', () => {
     expect(gridColumns(0)).toBe(3);
     expect(gridColumns(1240)).toBe(6);
   });
+
+  it('shows fewer, bigger photos at the bigger sizes: down to one or two a row on a laptop', () => {
+    expect([1240, 350].map((w) => gridColumns(w, 'm'))).toEqual([4, 2]);
+    expect([1240, 350].map((w) => gridColumns(w, 'l'))).toEqual([2, 1]);
+    expect([1240, 1900, 350].map((w) => gridColumns(w, 'xl'))).toEqual([1, 2, 1]);
+  });
 });
 
 describe('next photo after tagging', () => {

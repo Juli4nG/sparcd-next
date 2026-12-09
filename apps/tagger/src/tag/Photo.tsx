@@ -49,9 +49,9 @@ function TryAgain({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** The grid's 4:3 thumbnail; the photo fades in over a quiet placeholder. */
-export function Thumb({ card, mediaID, alt }: { card: Card; mediaID: string; alt: string }) {
-  const { url, failed, retry, onError } = useImageUrl(card, mediaID, 'thumb');
+/** The grid's 4:3 thumbnail; the photo fades in over a quiet placeholder. A big tile shows view.jpg, since thumb.jpg is 320 px wide. */
+export function Thumb({ card, mediaID, alt, size = 'thumb' }: { card: Card; mediaID: string; alt: string; size?: 'thumb' | 'view' }) {
+  const { url, failed, retry, onError } = useImageUrl(card, mediaID, size);
   const [loaded, setLoaded] = useState<string>();
   // Only tiles that stay on screen for a moment ask for their photo, so flicking through 5,000 photos doesn't flood the server.
   const [settled, setSettled] = useState(false);

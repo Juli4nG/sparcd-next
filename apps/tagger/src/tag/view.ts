@@ -125,5 +125,17 @@ export function tileLabel(tags: PhotoTag[] | undefined, nameOf: (t: PhotoTag) =>
   return tags.length > 1 ? `${nameOf(tags[0])} +${tags.length - 1}` : nameOf(tags[0]);
 }
 
-/** Three columns at phone width, then one more for every ~200 px. */
-export const gridColumns = (width: number): number => Math.max(3, Math.floor(width / 200));
+/** How big the grid's photos are. Small is three to a row at phone width; Extra large is one to a row on a laptop. */
+export type TileSize = 's' | 'm' | 'l' | 'xl';
+export const TILE_SIZES: { id: TileSize; short: string; name: string; fewest: number; each: number }[] = [
+  { id: 's', short: 'S', name: 'Small', fewest: 3, each: 200 },
+  { id: 'm', short: 'M', name: 'Medium', fewest: 2, each: 300 },
+  { id: 'l', short: 'L', name: 'Large', fewest: 1, each: 520 },
+  { id: 'xl', short: 'XL', name: 'Extra large', fewest: 1, each: 900 },
+];
+
+/** At least `fewest` columns, then one more for every `each` px. */
+export function gridColumns(width: number, size: TileSize = 's'): number {
+  const { fewest, each } = TILE_SIZES.find((t) => t.id === size)!;
+  return Math.max(fewest, Math.floor(width / each));
+}
