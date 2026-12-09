@@ -107,9 +107,9 @@ function Row({ upload: d, counts: c, failed }: { upload: Deployment; counts: Cou
       </span>
       {/* As the Tagger's list shows it. */}
       <span className="max-sm:col-start-2 max-sm:row-start-2 flex flex-col gap-1 max-sm:items-end">
-        <span className={`text-detail tabular-nums whitespace-nowrap ${left === 0 ? 'text-ok' : 'text-ink'}`}>
-          {!c ? (
-            count('tagged')
+        <span className={`text-detail tabular-nums whitespace-nowrap ${left === 0 && c?.files ? 'text-ok' : 'text-ink'}`}>
+          {!c || c.files === 0 ? (
+            c ? 'No photos' : count('tagged')
           ) : (
             <>
               <span className="sm:hidden">{left ? `${left.toLocaleString()} of ${count('files')} left` : `${count('files')} of ${count('files')} done`}</span>
@@ -117,7 +117,7 @@ function Row({ upload: d, counts: c, failed }: { upload: Deployment; counts: Cou
             </>
           )}
         </span>
-        {c && (
+        {c && c.files > 0 && (
           <span aria-hidden className="max-sm:hidden block h-1 w-full max-w-[8rem] bg-ruleSoft">
             <span className="block h-full bg-ok" style={{ width: `${(c.tagged / c.files) * 100}%` }} />
           </span>

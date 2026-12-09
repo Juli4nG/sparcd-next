@@ -165,7 +165,7 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span aria-hidden className="text-small text-inkSoft">
             Size
           </span>

@@ -239,7 +239,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (next !== null) moveTo(next);
   };
   const adoptAll = ({ helper, ids }: (typeof adoptable)[number]) =>
-    record(ids, (list, id) => (tagState(list) === 'untagged' ? helper.tags.get(id)! : list), `Used ${helper.code}'s tags on ${photoCount(ids.length)}`);
+    record(ids, (list, id) => (tagState(list) === 'untagged' ? helper.tags.get(id)! : list), `Used ${helper.code}'s tags on ${photoCount(ids.length)}`, current?.mediaID);
 
   const batch = useMemo(() => {
     if (!batching || !selected?.size) return null;
@@ -283,6 +283,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
+    // Tab moves focus by keyboard wherever it goes next, so Space and Enter work on what it reaches.
+    if (e.key === 'Tab') clicked.current = null;
     // Keys pressed in the header, like the app menu, aren't meant for the photo.
     if (dialogOpen() || (e.target instanceof Element && e.target !== document.body && !screen.current?.contains(e.target))) return;
     if (grid) {
@@ -299,7 +301,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (e.target instanceof Element && e.target.closest('input[type=range]')) return;
     // The filter handles its own Enter and Escape; everything else typed there is the query.
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
-    if (e.key === 'Tab') clicked.current = null;
     // Space meant to play a video would otherwise press the button clicked last: the next photo or a species, tagging
     // the video unseen and moving past it. A button reached with Tab still takes Space and Enter.
     const fromClick = e.target === document.body || (!!clicked.current && e.target === clicked.current);
@@ -373,7 +374,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           {current.timestamp.slice(0, 10)} {current.timestamp.slice(11, 16)}
         </span>
         <span role="status" className="flex-1 min-w-0 text-body text-ink" data-testid="receipt">
-          {receipt && (!receipt.on || receipt.on === current.mediaID) && (
+          {receipt && receipt.on === current.mediaID && (
             <span key={receipt.n} className={`fn-rise block truncate ${receipt.kind === 'early' ? 'text-warn' : ''}`}>
               {receipt.kind === 'done' && (
                 <span className="text-ok" aria-hidden>
