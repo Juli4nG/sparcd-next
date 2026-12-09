@@ -9,8 +9,8 @@ const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ==
 /** "30 photos", "2 videos", or "32 photos and videos". */
 const filesLine = ({ files, videos }: Counts) => (!videos ? plural(files, 'photo') : videos === files ? plural(files, 'video') : `${files.toLocaleString()} photos and videos`);
 
-// Date, site, photos, tagged, the way in: the Tagger's Home table. Below 640px a row folds into two lines.
-const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_6rem_4.5rem_4rem] sm:gap-x-6';
+// Date, site, photos, progress, the way in: the Tagger's Home table. Below 640px a row folds into two lines.
+const COLUMNS = 'sm:grid-cols-[6.5rem_minmax(0,1fr)_6rem_9.5rem_4rem] sm:gap-x-6';
 
 /** The list shows once deployments.csv is in; the counts follow. */
 export function Home({ session }: { session: Session }) {
@@ -67,7 +67,7 @@ export function Home({ session }: { session: Session }) {
               <span>Date</span>
               <span>Site</span>
               <span className="text-right">{total?.videos ? 'Photos and videos' : 'Photos'}</span>
-              <span className="text-right">Tagged</span>
+              <span>Progress</span>
             </div>
             <ul className="divide-y divide-rule">
               {uploads.map((d) => (
@@ -86,6 +86,7 @@ export function Home({ session }: { session: Session }) {
 function Row({ upload: d, counts: c, failed }: { upload: Deployment; counts: Counts | undefined; failed: boolean }) {
   const range = rangeOf(d.deploymentGroups);
   const count = (n: 'files' | 'tagged') => (c ? c[n].toLocaleString() : failed ? '' : '…');
+  const left = c && c.files - c.tagged;
   return (
     <a
       href={tagHref(d)}
@@ -104,12 +105,23 @@ function Row({ upload: d, counts: c, failed }: { upload: Deployment; counts: Cou
         {count('files')}
         <span className="sr-only"> {c?.videos ? 'photos and videos' : 'photos'}</span>
       </span>
-      <span className="max-sm:col-start-2 max-sm:row-start-2 text-right text-detail text-ink tabular-nums whitespace-nowrap">
-        <span className="sm:hidden">{c ? `${count('tagged')} of ${count('files')} tagged` : count('tagged')}</span>
-        <span className="max-sm:hidden">
-          {count('tagged')}
-          <span className="sr-only"> tagged</span>
+      {/* As the Tagger's list shows it. */}
+      <span className="max-sm:col-start-2 max-sm:row-start-2 flex flex-col gap-1 max-sm:items-end">
+        <span className={`text-detail tabular-nums whitespace-nowrap ${left === 0 ? 'text-ok' : 'text-ink'}`}>
+          {!c ? (
+            count('tagged')
+          ) : (
+            <>
+              <span className="sm:hidden">{left ? `${left.toLocaleString()} of ${count('files')} left` : `${count('files')} of ${count('files')} done`}</span>
+              <span className="max-sm:hidden">{left ? `${left.toLocaleString()} left` : 'Done'}</span>
+            </>
+          )}
         </span>
+        {c && (
+          <span aria-hidden className="max-sm:hidden block h-1 w-full max-w-[8rem] bg-ruleSoft">
+            <span className="block h-full bg-ok" style={{ width: `${(c.tagged / c.files) * 100}%` }} />
+          </span>
+        )}
       </span>
       <span className="max-sm:hidden text-right text-body text-accent whitespace-nowrap group-hover:underline underline-offset-4">Tag →</span>
     </a>
