@@ -32,8 +32,16 @@ export async function readPackage(bucket: Bucket): Promise<PackageRows> {
   return { deployments, media, observations };
 }
 
-const cachedTable = async <T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T]> =>
-  (await bucket.getCached(`${table}.csv`, (text) => parseTable(table, text))) ?? ([] as unknown as PackageRows[T]);
+/**
+ * Rows of their own. The cache must keep exactly what storage holds, and screens and merges edit rows in
+ * place, so rows never pass between the cache and anyone else. Every field is a string: a shallow copy is whole.
+ */
+const detach = <A extends object[]>(rows: A): A => rows.map((r) => ({ ...r })) as A;
+
+const cachedTable = async <T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T]> => {
+  const rows = await bucket.getCached(`${table}.csv`, (text) => parseTable(table, text));
+  return (rows ? detach(rows) : []) as PackageRows[T];
+};
 
 /** `readPackage` for a screen that reads it again and again: a table that hasn't changed isn't downloaded or parsed again. */
 export async function readPackageCached(bucket: Bucket): Promise<PackageRows> {
@@ -56,19 +64,23 @@ export type Changes = {
  * The table as storage has it now, or null when it's missing. Storage is asked every time, but a file
  * unchanged since this page last read or wrote it isn't downloaded or parsed again (`getCached`).
  */
-const storedTable = <T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T] | null> =>
-  bucket.getCached(`${table}.csv`, (text) => parseTable(table, text));
+const storedTable = async <T extends Table>(bucket: Bucket, table: T): Promise<PackageRows[T] | null> => {
+  const rows = await bucket.getCached(`${table}.csv`, (text) => parseTable(table, text));
+  return rows && (detach(rows) as PackageRows[T]);
+};
 
 /**
  * Re-read, merge, write the whole file when the merge changed it. A missing file is written even without
  * a change. A tags-only save changes only observations.csv, and on a big package media.csv is megabytes.
+ * The merge gets its own copy, so one that edits rows in place still differs from what was read.
  */
 async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: Change<T>, read = storedTable(bucket, table)) {
   const current = await read;
-  const rows = change ? change(current ?? ([] as unknown as PackageRows[T])) : (current ?? ([] as unknown as PackageRows[T]));
+  const base = current ?? ([] as unknown as PackageRows[T]);
+  const rows = change ? change(detach(base) as PackageRows[T]) : base;
   if (current === null || !sameRows(table, current, rows)) {
     const sorted = sortTable(table, rows);
-    await bucket.putCached(`${table}.csv`, serializeTable(table, sorted), sorted);
+    await bucket.putCached(`${table}.csv`, serializeTable(table, sorted), detach(sorted));
   }
   return rows;
 }
@@ -83,7 +95,7 @@ export function savePackage(bucket: Bucket, changes: Changes, about: About): Pro
     // Read first, so a deployment change can follow only the media rows this save really adds.
     const before = await storedTable(bucket, 'media');
     const change = changes.deployments;
-    const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, before ?? [])));
+    const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, detach(before ?? []))));
     const media = await saveTable(bucket, 'media', changes.media, Promise.resolve(before));
     const observations = await saveTable(bucket, 'observations', changes.observations);
     const datapackage = buildDatapackage({ name: bucket.name, ...about, deployments, observations });

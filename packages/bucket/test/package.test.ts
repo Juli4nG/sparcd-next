@@ -144,6 +144,21 @@ describe('a sample package', () => {
     await tagPhoto(media[3], []);
   });
 
+  it('a merge that edits rows in place is still written, and the cache keeps what storage has', async () => {
+    const key = 'sparcd-next-ana/media.csv';
+    const id = (await readPackage(session.bucket)).media[2].mediaID;
+    const edit = (comment: string) =>
+      savePackage(session.bucket, { media: (rows) => (rows.find((m) => m.mediaID === id)!.mediaComments = comment, rows) }, about);
+    await edit('edited in place');
+    expect(s3.text(key)).toContain('edited in place');
+    // A caller editing the rows it got back must not change what the next save compares against.
+    const { media } = await savePackage(session.bucket, {}, about);
+    media.find((m) => m.mediaID === id)!.mediaComments = 'never saved';
+    await edit('edited again');
+    expect(s3.text(key)).toContain('edited again');
+    await edit('');
+  });
+
   it('a file another device wrote since is read anew, and its rows are kept', async () => {
     const key = 'sparcd-next-ana/observations.csv';
     const stored = s3.text(key);
