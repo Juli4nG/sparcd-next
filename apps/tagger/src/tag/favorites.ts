@@ -1,9 +1,25 @@
-import type { Observation, Species } from '@sparcd/bucket';
-import { speciesKey, tagKey } from '../data/tags';
+import type { Media, Observation, Species } from '@sparcd/bucket';
+import { speciesKey, tagKey, type PhotoTag } from '../data/tags';
+
+/**
+ * How many photos have each species, by species key: those tagged at this site before, plus this upload's
+ * as tagged now, so a species tagged this session counts at once. "Nothing" doesn't count.
+ */
+export function siteUses(observations: Observation[], siteCards: Set<string>, photos: Media[], tags: Map<string, PhotoTag[]>): Map<string, number> {
+  const uses = new Map<string, number>();
+  const add = (key: string) => uses.set(key, (uses.get(key) ?? 0) + 1);
+  const here = new Set(photos.map((p) => p.mediaID));
+  for (const o of observations) {
+    if (!siteCards.has(o.deploymentID) || here.has(o.mediaID) || o.observationType === 'blank') continue;
+    add(tagKey(o.observationType as Species['observationType'], o.scientificName ?? ''));
+  }
+  for (const p of photos) for (const t of tags.get(p.mediaID) ?? []) if (t.observationType !== 'blank') add(t.key);
+  return uses;
+}
 
 /**
  * The species on the 1–n keys. A key keeps the species it has (`kept`, by species key), however common
- * others get. A free key takes the species tagged most at this site that has no key yet, and keeps it from
+ * others get. A free key takes the species used most (`uses`) that has no key yet, and keeps it from
  * then on. Keys still free show the lab's keyboard species, then the rest of the list, without keeping them.
  * "Nothing" has its own key, 0.
  *
@@ -11,17 +27,10 @@ import { speciesKey, tagKey } from '../data/tags';
  */
 export function numberKeys(
   species: Species[],
-  observations: Observation[],
-  siteCards: Set<string>,
+  uses: Map<string, number>,
   n: number,
   kept: (string | null)[],
 ): { shown: (Species | undefined)[]; kept: (string | null)[] } {
-  const seen = new Map<string, number>();
-  for (const o of observations) {
-    if (!siteCards.has(o.deploymentID) || o.observationType === 'blank') continue;
-    const key = tagKey(o.observationType as Species['observationType'], o.scientificName ?? '');
-    seen.set(key, (seen.get(key) ?? 0) + 1);
-  }
   const pickable = species.filter((s) => s.observationType !== 'blank');
   const byKey = new Map(pickable.map((s) => [speciesKey(s), s]));
 
@@ -30,8 +39,8 @@ export function numberKeys(
     const s = byKey.get(kept[i] ?? '');
     slots.push(s && !slots.includes(s) ? s : undefined);
   }
-  const uses = (s: Species) => seen.get(speciesKey(s)) ?? 0;
-  const ranked = pickable.filter((s) => seen.has(speciesKey(s)) && !slots.includes(s)).sort((a, b) => uses(b) - uses(a));
+  const used = (s: Species) => uses.get(speciesKey(s)) ?? 0;
+  const ranked = pickable.filter((s) => used(s) > 0 && !slots.includes(s)).sort((a, b) => used(b) - used(a));
   for (const s of ranked) {
     const at = slots.indexOf(undefined);
     if (at === -1) break;
@@ -41,12 +50,14 @@ export function numberKeys(
   return { shown: slots.map((s) => s ?? fill.shift()), kept: slots.map((s) => (s ? speciesKey(s) : null)) };
 }
 
-/** `kept` with `s` on key `i`; the key that had `s` takes what key `i` kept, so no species loses its key by surprise. */
-export function withNumber(kept: (string | null)[], n: number, i: number, s: Species): (string | null)[] {
-  const next = Array.from({ length: n }, (_, k) => kept[k] ?? null);
-  const key = speciesKey(s);
-  const was = next.indexOf(key);
-  if (was !== -1) next[was] = next[i];
+/**
+ * `kept` with species `key` on key `i`. The swap goes by what the keys show: the key that showed it, even
+ * "for now", takes what key `i` showed, so no species loses its key by surprise.
+ */
+export function withNumber(kept: (string | null)[], shown: (string | undefined)[], n: number, i: number, key: string): (string | null)[] {
+  const next = Array.from({ length: n }, (_, k) => (kept[k] === key ? null : (kept[k] ?? null)));
+  const was = shown.indexOf(key);
+  if (was !== -1 && was !== i) next[was] = shown[i] ?? null;
   next[i] = key;
   return next;
 }

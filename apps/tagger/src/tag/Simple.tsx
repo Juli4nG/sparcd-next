@@ -16,7 +16,7 @@ import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
-import { letterOf, type SavedKeys } from './keys';
+import { letterOf, type LoadedKeys } from './keys';
 import { useKeys, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
@@ -65,13 +65,13 @@ type Props = {
   helpers?: Helper[];
   actions?: ReactNode;
   note?: ReactNode;
-  /** The person's own keys, from their bucket; null before they have any. */
-  savedKeys: SavedKeys | null;
+  /** The person's own keys, from their bucket, or what to start them from. */
+  savedKeys: LoadedKeys;
 };
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const keys = useKeys(props.session, props.species, props.card, props.savedKeys, FAVORITES);
+  const keys = useKeys(props.session, props.species, props.card, props.tagging.tags, props.savedKeys, FAVORITES);
   return <Screen {...props} keys={keys} />;
 }
 

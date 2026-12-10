@@ -367,7 +367,10 @@ package resource, and a bucket without it has no keys of its own yet.
   of the lab's keyboard species, which keeps it once it's tagged.
 - `letters` are the person's own letter keys, lower-case, over the lab's
   `keyBinding`s. null turns one of the lab's off.
-- The Tagger rewrites the whole file when a key changes.
+- The Tagger rewrites the whole file when a key changes, with `If-Match` on
+  the copy it read, and re-reads and re-applies the change on `412`, so two
+  tabs don't erase each other's keys. A file that doesn't have this shape
+  counts as no keys of their own, and the next change replaces it.
 
 ## Writing safely
 

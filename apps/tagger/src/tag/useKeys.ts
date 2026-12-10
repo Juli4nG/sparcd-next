@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, Species } from '@sparcd/bucket';
 import type { Card } from '../data/card';
-import { speciesKey } from '../data/tags';
-import { numberKeys, withNumber } from './favorites';
-import { letterKeys, writeKeys, type SavedKeys } from './keys';
-
-/** Where this computer kept each site's number keys before they were saved with the person's uploads. */
-const OLD_KEYS = 'sparcd-tagger-number-keys';
+import { speciesKey, type PhotoTag } from '../data/tags';
+import { numberKeys, siteUses, withNumber } from './favorites';
+import { NO_KEYS, letterKeys, pinKeys, updateKeys, withLetter, type LoadedKeys, type SavedKeys } from './keys';
 
 export type Keys = {
   /** What keys 1–n tag; undefined only when the species list runs out. */
@@ -25,42 +22,48 @@ export type Keys = {
   failed: boolean;
 };
 
-function oldKeys(at: string): (string | null)[] {
-  try {
-    return JSON.parse(localStorage.getItem(at) ?? '[]');
-  } catch {
-    return [];
-  }
-}
-
-const same = (a: (string | null)[], b: (string | null)[]) => a.length === b.length && a.every((k, i) => k === b[i]);
-
 /** The person's keys for this upload, saved in their bucket whenever a key takes a species. */
-export function useKeys(session: Session, species: Species[], card: Card, saved: SavedKeys | null, n: number): Keys {
+export function useKeys(session: Session, species: Species[], card: Card, tags: Map<string, PhotoTag[]>, loaded: LoadedKeys, n: number): Keys {
   // A shared upload, or one with no site, has no history to rank by.
   const site = card.own || card.lab ? card.deployment.locationID : '';
-  const [keys, setKeys] = useState(saved);
+  const [keys, setKeys] = useState(loaded.saved);
   const [failed, setFailed] = useState(false);
-  // Until someone has keys of their own, they start from what this computer showed at this site, so nothing moves.
-  const kept = useMemo(() => keys?.numbers ?? (site ? oldKeys(`${OLD_KEYS}.${session.code}.${site}`) : []), [keys, site, session.code]);
-  const { shown, kept: keeps } = useMemo(
-    () => numberKeys(species, card.site.observations, site ? card.site.cards : new Set(), n, kept),
-    [species, card, site, n, kept],
-  );
+  const kept = keys?.numbers ?? loaded.start;
+  const uses = useMemo(() => siteUses(card.site.observations, site ? card.site.cards : new Set(), card.photos, tags), [card, site, tags]);
+  const { shown, kept: keeps } = useMemo(() => numberKeys(species, uses, n, kept), [species, uses, n, kept]);
   const own = keys?.letters ?? {};
   const labLetters = useMemo(() => letterKeys(species), [species]);
   const letters = useMemo(() => letterKeys(species, keys?.letters), [species, keys]);
+  const known = useMemo(() => new Set(species.map(speciesKey)), [species]);
 
-  const save = (next: SavedKeys) => {
-    setKeys(next);
-    writeKeys(session.bucket, next).then(
-      () => setFailed(false),
-      () => setFailed(true),
-    );
+  // Edits go out one at a time, each onto the latest file; the screen shows them at once.
+  const queue = useRef(Promise.resolve());
+  const pending = useRef(0);
+  const save = (edit: (k: SavedKeys) => SavedKeys) => {
+    setKeys((k) => edit(k ?? NO_KEYS));
+    pending.current++;
+    queue.current = queue.current
+      .then(() => updateKeys(session.bucket, edit))
+      .then(
+        (latest) => {
+          setFailed(false);
+          // The file as stored, others' changes included, once nothing of ours is still on its way.
+          if (pending.current === 1) setKeys(latest);
+        },
+        () => setFailed(true),
+      )
+      .finally(() => pending.current--);
   };
+
   // A free key that took a common species keeps it from now on.
+  const tried = useRef('');
   useEffect(() => {
-    if (keys ? !same(keeps, keys.numbers) : keeps.some((k) => k !== null)) save({ numbers: keeps, letters: own });
+    const have = keys?.numbers ?? [];
+    if (!keeps.some((k, i) => k !== null && (have[i] ?? null) !== k)) return;
+    const pins = JSON.stringify(keeps);
+    if (tried.current === pins) return;
+    tried.current = pins;
+    save((k) => pinKeys(k, keeps, known));
   });
 
   return {
@@ -72,12 +75,12 @@ export function useKeys(session: Session, species: Species[], card: Card, saved:
     failed,
     used: (s) => {
       const at = shown.indexOf(s);
-      if (at !== -1 && keeps[at] === null) save({ numbers: keeps.map((k, i) => (i === at ? speciesKey(s) : k)), letters: own });
+      if (at !== -1 && keeps[at] === null) save((k) => pinKeys(k, keeps.map((_, i) => (i === at ? speciesKey(s) : null)), known));
     },
-    setNumber: (i, s) => save({ numbers: withNumber(keeps, n, i, s), letters: own }),
-    setLetter: (letter, s) => {
-      const { [letter]: _, ...rest } = own;
-      save({ numbers: keeps, letters: s === undefined || s === labLetters.get(letter) ? rest : { ...rest, [letter]: s && speciesKey(s) } });
+    setNumber: (i, s) => {
+      const showing = shown.map((x) => x && speciesKey(x));
+      save((k) => ({ ...k, numbers: withNumber(k.numbers, showing, n, i, speciesKey(s)) }));
     },
+    setLetter: (letter, s) => save((k) => withLetter(k, letter, s === undefined || s === labLetters.get(letter) ? undefined : s && speciesKey(s))),
   };
 }

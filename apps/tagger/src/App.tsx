@@ -11,7 +11,7 @@ import { Home } from './Home';
 import { usePanelSide } from './panelSide';
 import { hashOf, inOrder, queueOf, routeOf, routeTo, type Filters } from './queue';
 import { endDate, ShareButton } from './tag/Share';
-import { readKeys, type SavedKeys } from './tag/keys';
+import { loadKeys, type LoadedKeys } from './tag/keys';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
 const NO_FILTERS: Filters = { site: '', range: '' };
@@ -136,12 +136,12 @@ function QueuePage({ session, filters, back, leave }: { session: Session; filter
 
 /** One upload: the person's own, or the lab member's with this `owner` code. */
 function CardPage({ session, cardId, owner, back, queue }: { session: Session; cardId: string; owner?: string; back: string; queue?: QueueStep }) {
-  const [state, setState] = useState<{ card: Card | null; about: About; species: Species[]; keys: SavedKeys | null } | 'failed' | null>(null);
+  const [state, setState] = useState<{ card: Card | null; about: About; species: Species[]; keys: LoadedKeys } | 'failed' | null>(null);
   const [helpers, setHelpers] = useState<Helper[]>([]);
   useEffect(() => {
     const load = loadSettings(session);
     const loadingCard = owner ? load.then(({ species }) => loadLabCard(session, owner, cardId, species)) : loadCard(session, cardId);
-    Promise.all([load, loadingCard, readKeys(session.bucket)]).then(
+    Promise.all([load, loadingCard, loadKeys(session)]).then(
       ([settings, card, keys]) => {
         setState({ ...settings, card, keys });
         // Others' tags come after the photos; the screen works without them.
@@ -183,10 +183,10 @@ function CardPage({ session, cardId, owner, back, queue }: { session: Session; c
 
 /** An upload someone shared, opened from its link. Tags save to the person's own package and go back to the owner. */
 function SharePage({ session, url, back }: { session: Session; url: string; back: string }) {
-  const [state, setState] = useState<{ card: Card; about: About; species: Species[]; keys: SavedKeys | null } | { refused: string } | 'failed' | null>(null);
+  const [state, setState] = useState<{ card: Card; about: About; species: Species[]; keys: LoadedKeys } | { refused: string } | 'failed' | null>(null);
   useEffect(() => {
     loadConfig()
-      .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint), readKeys(session.bucket)]))
+      .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint), loadKeys(session)]))
       .then(
         ([settings, card, keys]) => {
           rememberLink(card.share.id, url, card.share.by, session.code, card.photos.length);
@@ -214,7 +214,7 @@ function CardScreen({ session, about, species, keys, card, back, queue, helpers 
   session: Session;
   about: About;
   species: Species[];
-  keys: SavedKeys | null;
+  keys: LoadedKeys;
   card: Card;
   back: string;
   queue?: QueueStep;

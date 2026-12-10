@@ -91,6 +91,9 @@ test('a key tags, and pressed again adds one to the count', async () => {
 });
 
 test('a species tagged more often never takes a key, and fills only a free one', async () => {
+  // This session's tags count at once: Ocelot, tagged with X before, already took key 2 and keeps it,
+  // so Puma takes the next free key while she tags, however often she tags it.
+  const saved = keysSaved(page);
   for (const n of [3, 4, 5]) {
     await page.getByTestId('strip').getByRole('button', { name: new RegExp(`^Photo ${n}`) }).click();
     await showing(page, n);
@@ -99,15 +102,15 @@ test('a species tagged more often never takes a key, and fills only a free one',
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('strip').getByRole('button', { name: `Photo ${n}, tagged` })).toBeVisible();
   }
+  await saved;
   await expect(page.locator('[data-save-status="saved"]')).toBeVisible();
-  const saved = keysSaved(page);
   await page.reload();
   await showing(page, 1);
-  await saved;
   await page.getByRole('button', { name: 'Keys', exact: true }).click();
   await expect(row(page, 'Number keys', 0)).toContainText('Jaguar');
-  await expect(row(page, 'Number keys', 1)).toContainText('Puma');
-  await expect(row(page, 'Number keys', 1)).not.toContainText('For now');
+  await expect(row(page, 'Number keys', 1)).toContainText('Ocelot');
+  await expect(row(page, 'Number keys', 2)).toContainText('Puma');
+  await expect(row(page, 'Number keys', 2)).not.toContainText('For now');
   await page.getByRole('button', { name: 'Done' }).click();
 });
 
@@ -120,7 +123,8 @@ test('the keys are the same on another computer', async ({ browser }) => {
   await showing(there, 1);
   await there.getByRole('button', { name: 'Keys', exact: true }).click();
   await expect(row(there, 'Number keys', 0)).toContainText('Jaguar');
-  await expect(row(there, 'Number keys', 1)).toContainText('Puma');
+  await expect(row(there, 'Number keys', 1)).toContainText('Ocelot');
+  await expect(row(there, 'Number keys', 2)).toContainText('Puma');
   await expect(row(there, 'Letter keys', 23)).toContainText('XOcelot');
   await other.close();
 });

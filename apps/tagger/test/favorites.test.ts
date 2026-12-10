@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Observation, Species } from '@sparcd/bucket';
-import { numberKeys, withNumber } from '../src/tag/favorites';
+import type { Media, Observation, Species } from '@sparcd/bucket';
+import { numberKeys as fromUses, siteUses, withNumber } from '../src/tag/favorites';
 
 const sp = (name: string, scientificName: string, keyBinding: string | null, observationType: Species['observationType'] = 'animal'): Species => ({
   name, scientificName, speciesIconURL: '', keyBinding, observationType,
@@ -18,6 +18,8 @@ const obs = (deploymentID: string, observationType: string, scientificName: stri
 });
 const times = (n: number, ...args: [string, string, string]) => Array.from({ length: n }, () => obs(...args));
 const names = (list: (Species | undefined)[]) => list.map((s) => s?.name);
+const numberKeys = (species: Species[], rows: Observation[], cards: Set<string>, n: number, kept: (string | null)[] = []) =>
+  fromUses(species, siteUses(rows, cards, [], new Map()), n, kept);
 const siteFavorites = (species: Species[], rows: Observation[], cards: Set<string>, n: number, kept: (string | null)[] = []) =>
   numberKeys(species, rows, cards, n, kept).shown.filter((s) => s);
 
@@ -99,10 +101,31 @@ describe('numberKeys, on a later visit', () => {
   });
 });
 
+describe('siteUses', () => {
+  it('counts this upload as tagged now, in place of its rows as loaded', () => {
+    const photo = { mediaID: 'm' } as Media;
+    const rows = [obs('juniper_1', 'animal', 'Lynx rufus'), obs('juniper_1', 'animal', 'Canis latrans')];
+    const tags = new Map([['m', [{ key: 'Vulpes vulpes', observationType: 'animal' as const, scientificName: 'Vulpes vulpes', count: 1 }]]]);
+    expect([...siteUses(rows, new Set(['juniper_1']), [photo], tags)]).toEqual([['Vulpes vulpes', 1]]);
+    expect(names(fromUses(all, siteUses(rows, new Set(['juniper_1']), [photo], tags), 1, []).shown)).toEqual(['Fox']);
+  });
+});
+
 describe('withNumber', () => {
-  it('puts a species on a key, and the key that had it takes what that key kept', () => {
-    expect(withNumber(['Canis latrans', 'Lynx rufus', null], 3, 0, fox)).toEqual(['Vulpes vulpes', 'Lynx rufus', null]);
-    expect(withNumber(['Canis latrans', 'Lynx rufus', null], 3, 0, bobcat)).toEqual(['Lynx rufus', 'Canis latrans', null]);
-    expect(withNumber([], 3, 2, deer)).toEqual([null, null, 'Odocoileus hemionus']);
+  it('puts a species on a key, and the key that showed it takes what that key showed', () => {
+    expect(withNumber(['Canis latrans', 'Lynx rufus', null], ['Canis latrans', 'Lynx rufus', 'Vulpes vulpes'], 3, 0, 'Lynx rufus')).toEqual(['Lynx rufus', 'Canis latrans', null]);
+    expect(withNumber([], [undefined, undefined, undefined], 3, 2, 'Odocoileus hemionus')).toEqual([null, null, 'Odocoileus hemionus']);
+  });
+
+  it('moving a species shown for now onto a kept key gives the kept one the free key, rather than no key', () => {
+    expect(withNumber(['Canis latrans', null, null], ['Canis latrans', 'Lynx rufus', 'Odocoileus hemionus'], 3, 0, 'Lynx rufus')).toEqual([
+      'Lynx rufus',
+      'Canis latrans',
+      null,
+    ]);
+  });
+
+  it('a species shown on no key just takes the key, and what was there goes back to the list', () => {
+    expect(withNumber(['Canis latrans', null], ['Canis latrans', 'Lynx rufus'], 2, 0, 'Vulpes vulpes')).toEqual(['Vulpes vulpes', null]);
   });
 });
