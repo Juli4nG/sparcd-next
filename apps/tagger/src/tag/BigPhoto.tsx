@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@sparcd/bucket';
 import { PawTrail, focusRing } from '@sparcd/auth-ui';
 import type { Card } from '../data/card';
-import { useImageUrl } from './Photo';
-import { BRIGHTEN, DOUBLE_TAP_ZOOM, NO_ZOOM, ORIGINAL_AT, clampZoom, contained, isVideo, zoomAt, type Size, type Zoom } from './view';
+import { BrightenFilters, useImageUrl } from './Photo';
+import { DOUBLE_TAP_ZOOM, NO_ZOOM, ORIGINAL_AT, clampZoom, contained, isVideo, zoomAt, type Size, type Zoom } from './view';
 
 type Point = { x: number; y: number };
 type Gesture = { start: Zoom; from: Point; dist: number; moved: boolean };
@@ -128,17 +128,7 @@ export function BigPhoto({ card, photo, alt, filter, onShown }: { card: Card; ph
           <span className="text-small text-frameInk/70">Loading {alt.toLowerCase()}</span>
         </div>
       )}
-      <svg aria-hidden width="0" height="0" className="absolute">
-        {BRIGHTEN.slice(1).map((b, i) => (
-          <filter key={b.state} id={`brighten-${i + 1}`} colorInterpolationFilters="sRGB">
-            <feComponentTransfer>
-              <feFuncR type="gamma" exponent={b.gamma} />
-              <feFuncG type="gamma" exponent={b.gamma} />
-              <feFuncB type="gamma" exponent={b.gamma} />
-            </feComponentTransfer>
-          </filter>
-        ))}
-      </svg>
+      <BrightenFilters />
       <div
         ref={box}
         data-testid="zoom"

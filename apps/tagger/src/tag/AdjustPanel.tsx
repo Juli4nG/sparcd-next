@@ -2,10 +2,13 @@ import { focusRing } from '@sparcd/auth-ui';
 import { SLIDERS, type Adjust } from './view';
 
 /** The sliders, in the page between the photo and the strip rather than over either. */
-export function AdjustPanel({ word, value, onChange, canReset, onReset, onClose }: {
+export function AdjustPanel({ word, value, onChange, keep, onKeep, canReset, onReset, onClose }: {
   word: string;
   value: Adjust;
   onChange: (a: Adjust) => void;
+  /** Whether the sliders stay as set on the next photo, rather than going back to normal. */
+  keep: boolean;
+  onKeep: (on: boolean) => void;
   canReset: boolean;
   onReset: () => void;
   onClose: () => void;
@@ -47,7 +50,11 @@ export function AdjustPanel({ word, value, onChange, canReset, onReset, onClose 
           </label>
         ))}
       </div>
-      <div className="max-sm:ml-auto shrink-0 flex gap-2">
+      <div className="max-sm:w-full shrink-0 flex items-center gap-2">
+        <label className="max-sm:mr-auto min-h-9 flex items-center gap-2 pr-1 text-small text-ink cursor-pointer whitespace-nowrap">
+          <input type="checkbox" role="switch" checked={keep} onChange={(e) => onKeep(e.target.checked)} className={`shrink-0 w-4 h-4 accent-ink ${focusRing}`} />
+          Keep for every photo
+        </label>
         <button onClick={onReset} disabled={!canReset} className={`${button} px-3`}>
           Reset
         </button>

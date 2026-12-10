@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PawPads } from '@sparcd/auth-ui';
 import type { Card, ImageSize } from '../data/card';
 import { thumbSlots } from './slots';
+import { BRIGHTEN } from './view';
 
 type ImageState = { url?: string; failed: boolean; retry: () => void };
 
@@ -50,7 +51,7 @@ function TryAgain({ onClick }: { onClick: () => void }) {
 }
 
 /** The grid's 4:3 thumbnail; the photo fades in over a quiet placeholder. A big tile shows view.jpg, since thumb.jpg is 320 px wide. */
-export function Thumb({ card, mediaID, alt, size = 'thumb' }: { card: Card; mediaID: string; alt: string; size?: 'thumb' | 'view' }) {
+export function Thumb({ card, mediaID, alt, size = 'thumb', filter }: { card: Card; mediaID: string; alt: string; size?: 'thumb' | 'view'; filter?: string }) {
   const { url, failed, retry, onError } = useImageUrl(card, mediaID, size);
   const [loaded, setLoaded] = useState<string>();
   // Only tiles that stay on screen for a moment ask for their photo, so flicking through 5,000 photos doesn't flood the server.
@@ -92,6 +93,7 @@ export function Thumb({ card, mediaID, alt, size = 'thumb' }: { card: Card; medi
           src={url}
           alt={alt}
           decoding="async"
+          style={{ filter }}
           onLoad={() => {
             done.current();
             setLoaded(url);
@@ -104,6 +106,23 @@ export function Thumb({ card, mediaID, alt, size = 'thumb' }: { card: Card; medi
         />
       )}
     </div>
+  );
+}
+
+/** Brighten's gamma curves, which `photoFilter` names as url(#brighten-1) and url(#brighten-2). */
+export function BrightenFilters() {
+  return (
+    <svg aria-hidden width="0" height="0" className="absolute">
+      {BRIGHTEN.slice(1).map((b, i) => (
+        <filter key={b.state} id={`brighten-${i + 1}`} colorInterpolationFilters="sRGB">
+          <feComponentTransfer>
+            <feFuncR type="gamma" exponent={b.gamma} />
+            <feFuncG type="gamma" exponent={b.gamma} />
+            <feFuncB type="gamma" exponent={b.gamma} />
+          </feComponentTransfer>
+        </filter>
+      ))}
+    </svg>
   );
 }
 

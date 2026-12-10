@@ -79,7 +79,7 @@ export const BRIGHTEN = [
 
 export const nextBrighten = (level: number): number => (level + 1) % BRIGHTEN.length;
 
-// Adjust: the sliders, on top of Brighten. Like Brighten they last from photo to photo and only change what's on screen.
+// Adjust: the sliders, on top of Brighten. They only change what's on screen, and go back to normal on the next photo unless kept for every photo.
 
 export type Adjust = { brightness: number; contrast: number; saturation: number; hue: number };
 

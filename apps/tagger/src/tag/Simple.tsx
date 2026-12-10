@@ -16,7 +16,7 @@ import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { letterKeys, letterOf } from './keys';
-import { BRIGHTEN, NO_ADJUST, isAdjusted, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, type GridFilter } from './view';
+import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import { siteFavorites } from './favorites';
@@ -30,6 +30,7 @@ const NO_HELPERS: Helper[] = [];
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
 const MOVE_ON = 'sparcd-tagger-move-on';
+const ADJUST_KEPT = 'sparcd-tagger-adjust-kept';
 const FAVORITE_KEYS = 'sparcd-tagger-number-keys';
 const WIDE = '(min-width: 900px)';
 
@@ -112,6 +113,28 @@ function useMoveOn(): [boolean, (on: boolean) => void] {
   return [on, set];
 }
 
+/**
+ * The Adjust sliders. They go back to normal on the next photo unless kept for every photo;
+ * kept, they're remembered in this browser, values and all.
+ */
+function useAdjust() {
+  const [state, setState] = useState<{ adjust: Adjust; keep: boolean }>(() => {
+    try {
+      const kept = localStorage.getItem(ADJUST_KEPT);
+      if (kept) return { adjust: JSON.parse(kept), keep: true };
+    } catch {}
+    return { adjust: NO_ADJUST, keep: false };
+  });
+  const save = (next: { adjust: Adjust; keep: boolean }) => {
+    setState(next);
+    try {
+      if (next.keep) localStorage.setItem(ADJUST_KEPT, JSON.stringify(next.adjust));
+      else localStorage.removeItem(ADJUST_KEPT);
+    } catch {}
+  };
+  return { ...state, setAdjust: (adjust: Adjust) => save({ ...state, adjust }), setKeep: (keep: boolean) => save({ ...state, keep }) };
+}
+
 function Screen({ species, card, title, phoneTitle, tagging, back, queue, helpers = NO_HELPERS, actions, note, favorites }: Props & { favorites: Species[] }) {
   const { tags } = tagging;
   const photos = card.photos;
@@ -139,7 +162,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const [selected, setSelected] = useState<Set<number> | null>(null);
   const [batching, setBatching] = useState(false);
   const [brighten, setBrighten] = useState(0);
-  const [adjust, setAdjust] = useState(NO_ADJUST);
+  const { adjust, setAdjust, keep: keepAdjust, setKeep: setKeepAdjust } = useAdjust();
   const [adjusting, setAdjusting] = useState(false);
   const adjustButton = useRef<HTMLButtonElement>(null);
   const [moveOn, setMoveOn] = useMoveOn();
@@ -195,6 +218,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (i !== focus) {
       setLoaded(undefined);
       setSettled(undefined);
+      if (!keepAdjust && isAdjusted(adjust)) setAdjust(NO_ADJUST);
     }
     setFocus(i);
     setCount(1);
@@ -412,6 +436,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           word={word}
           value={adjust}
           onChange={setAdjust}
+          keep={keepAdjust}
+          onKeep={setKeepAdjust}
           canReset={brighten > 0 || isAdjusted(adjust)}
           onReset={() => {
             setAdjust(NO_ADJUST);

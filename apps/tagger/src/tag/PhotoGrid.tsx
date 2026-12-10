@@ -3,15 +3,17 @@ import type { Media } from '@sparcd/bucket';
 import { focusRing } from '@sparcd/auth-ui';
 import type { Card } from '../data/card';
 import type { PhotoTag } from '../data/tags';
-import { PlayBadge, TaggedMark, Thumb } from './Photo';
+import { SunIcon } from './icons';
+import { BrightenFilters, PlayBadge, TaggedMark, Thumb } from './Photo';
 import { burstStarts, withBursts, withRange } from './select';
-import { TILE_SIZES, filterCounts, filtered, gridColumns, isVideo, tileLabel, type GridFilter, type TileSize } from './view';
+import { BRIGHTEN, NO_ADJUST, TILE_SIZES, filterCounts, filtered, gridColumns, isVideo, nextBrighten, photoFilter, tileLabel, type GridFilter, type TileSize } from './view';
 
 const GAP = 12;
 const PAD = 20;
 /** Rows mounted beyond each edge of the screen. Each tile asks for its thumbnail, so this stays small. */
 const BUFFER = 1;
 const SIZE_KEY = 'sparcd-tagger-grid-size';
+const BRIGHTEN_KEY = 'sparcd-tagger-grid-brighten';
 /** Past this a tile shows view.jpg rather than the 320 px thumb.jpg. */
 const THUMB_MAX = 400;
 
@@ -32,6 +34,24 @@ function useTileSize(): [TileSize, (size: TileSize) => void] {
     } catch {}
   };
   return [size, set];
+}
+
+/** Brighten for every tile at once, remembered in this browser apart from the one-photo view's. */
+function useGridBrighten(): [number, (level: number) => void] {
+  const [level, setLevel] = useState(() => {
+    try {
+      return Number(localStorage.getItem(BRIGHTEN_KEY)) % BRIGHTEN.length || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const set = (next: number) => {
+    setLevel(next);
+    try {
+      localStorage.setItem(BRIGHTEN_KEY, String(next));
+    } catch {}
+  };
+  return [level, set];
 }
 
 const FILTERS: { id: GridFilter; label: string }[] = [
@@ -66,6 +86,8 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
   const [scrollTop, setScrollTop] = useState(0);
   const aimed = useRef('');
   const [tileSize, setTileSize] = useTileSize();
+  const [brighten, setBrighten] = useGridBrighten();
+  const tileFilter = photoFilter(brighten, NO_ADJUST);
 
   const width = Math.max(0, size.w - 2 * PAD);
   const cols = gridColumns(width, tileSize);
@@ -152,6 +174,7 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
 
   return (
     <div className="flex-1 min-h-0 flex flex-col" data-testid="grid">
+      <BrightenFilters />
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-5 border-b border-rule">
         <div role="group" aria-label="Show" className="w-full max-w-[30rem] grid grid-cols-3 border border-rule divide-x divide-rule">
           {FILTERS.map((f) => (
@@ -183,7 +206,17 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
               </button>
             ))}
           </div>
-          <button onClick={() => onSelect(selected ? null : new Set())} aria-pressed={!!selected} className={`ml-2 ${tool(!!selected)}`}>
+          <button
+            onClick={() => setBrighten(nextBrighten(brighten))}
+            aria-pressed={brighten > 0}
+            aria-label={`Brighten every photo: ${BRIGHTEN[brighten].state}`}
+            title="Brighten every photo"
+            className={`ml-2 inline-flex items-center gap-2 ${tool(brighten > 0)}`}
+          >
+            <SunIcon />
+            {BRIGHTEN[brighten].label}
+          </button>
+          <button onClick={() => onSelect(selected ? null : new Set())} aria-pressed={!!selected} className={tool(!!selected)}>
             {selected ? 'Done selecting' : 'Select'}
           </button>
         </div>
@@ -227,7 +260,7 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
                     aria-label={`${isVideo(p) ? 'Video' : 'Photo'} ${(i + 1).toLocaleString()}${label ? `, ${label}` : ''}`}
                     className={`relative block w-full ${(selected ? on : current) ? 'outline outline-[4px] outline-offset-2 outline-accent' : ''} ${focusRing}`}
                   >
-                    <Thumb card={card} mediaID={p.mediaID} alt="" size={tileW > THUMB_MAX ? 'view' : 'thumb'} />
+                    <Thumb card={card} mediaID={p.mediaID} alt="" size={tileW > THUMB_MAX ? 'view' : 'thumb'} filter={tileFilter} />
                     {isVideo(p) && <PlayBadge className={`absolute top-1 w-7 h-7 ${selected ? 'right-10' : 'right-1'}`} />}
                     {selected && (
                       <span
