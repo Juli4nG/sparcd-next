@@ -18,7 +18,7 @@ import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
 import { letterOf, type LoadedKeys } from './keys';
 import { useKeys, type Keys } from './useKeys';
-import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, type GridFilter } from './view';
+import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, storedAdjust, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
@@ -100,8 +100,8 @@ function useMoveOn(): [boolean, (on: boolean) => void] {
 function useAdjust() {
   const [state, setState] = useState<{ adjust: Adjust; keep: boolean }>(() => {
     try {
-      const kept = localStorage.getItem(ADJUST_KEPT);
-      if (kept) return { adjust: JSON.parse(kept), keep: true };
+      const kept = storedAdjust(localStorage.getItem(ADJUST_KEPT));
+      if (kept) return { adjust: kept, keep: true };
     } catch {}
     return { adjust: NO_ADJUST, keep: false };
   });

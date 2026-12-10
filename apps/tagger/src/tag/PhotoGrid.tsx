@@ -6,7 +6,7 @@ import type { PhotoTag } from '../data/tags';
 import { SunIcon } from './icons';
 import { BrightenFilters, PlayBadge, TaggedMark, Thumb } from './Photo';
 import { burstStarts, withBursts, withRange } from './select';
-import { BRIGHTEN, NO_ADJUST, TILE_SIZES, filterCounts, filtered, gridColumns, isVideo, nextBrighten, photoFilter, tileLabel, type GridFilter, type TileSize } from './view';
+import { BRIGHTEN, NO_ADJUST, TILE_SIZES, filterCounts, filtered, gridColumns, isVideo, nextBrighten, photoFilter, storedBrighten, tileLabel, type GridFilter, type TileSize } from './view';
 
 const GAP = 12;
 const PAD = 20;
@@ -40,7 +40,7 @@ function useTileSize(): [TileSize, (size: TileSize) => void] {
 function useGridBrighten(): [number, (level: number) => void] {
   const [level, setLevel] = useState(() => {
     try {
-      return Number(localStorage.getItem(BRIGHTEN_KEY)) % BRIGHTEN.length || 0;
+      return storedBrighten(localStorage.getItem(BRIGHTEN_KEY));
     } catch {
       return 0;
     }

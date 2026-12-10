@@ -79,6 +79,12 @@ export const BRIGHTEN = [
 
 export const nextBrighten = (level: number): number => (level + 1) % BRIGHTEN.length;
 
+/** A Brighten level saved in this browser, or none when it isn't one. */
+export function storedBrighten(text: string | null): number {
+  const level = Number(text);
+  return Number.isInteger(level) && level >= 0 && level < BRIGHTEN.length ? level : 0;
+}
+
 // Adjust: the sliders, on top of Brighten. They only change what's on screen, and go back to normal on the next photo unless kept for every photo.
 
 export type Adjust = { brightness: number; contrast: number; saturation: number; hue: number };
@@ -91,6 +97,17 @@ export const SLIDERS: { id: keyof Adjust; label: string; min: number; max: numbe
   { id: 'saturation', label: 'Saturation', min: 0, max: 300, unit: '%', css: 'saturate', cssUnit: '%' },
   { id: 'hue', label: 'Hue', min: -180, max: 180, unit: '°', css: 'hue-rotate', cssUnit: 'deg' },
 ];
+
+/** Adjust values saved in this browser, or null when they aren't four slider values in range. */
+export function storedAdjust(text: string | null): Adjust | null {
+  try {
+    const a = JSON.parse(text ?? '');
+    const ok = a && typeof a === 'object' && SLIDERS.every((s) => typeof a[s.id] === 'number' && a[s.id] >= s.min && a[s.id] <= s.max);
+    return ok ? Object.fromEntries(SLIDERS.map((s) => [s.id, a[s.id]])) as Adjust : null;
+  } catch {
+    return null;
+  }
+}
 
 export const isAdjusted = (a: Adjust): boolean => SLIDERS.some((s) => a[s.id] !== NO_ADJUST[s.id]);
 

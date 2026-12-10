@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Media } from '@sparcd/bucket';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
-import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, NO_ADJUST, clampZoom, contained, filterCounts, filtered, gridColumns, isAdjusted, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, tileLabel, zoomAt } from '../src/tag/view';
+import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, NO_ADJUST, clampZoom, contained, filterCounts, filtered, gridColumns, isAdjusted, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, tileLabel, zoomAt, storedAdjust, storedBrighten } from '../src/tag/view';
 
 const box = { w: 800, h: 600 };
 const photo = { w: 800, h: 450 }; // a 16:9 photo in a 4:3 box, letterboxed top and bottom
@@ -166,5 +166,15 @@ describe('how many', () => {
     expect(itemCount(1, kindsOf(1, 1))).toBe('1 video');
     expect(itemCount(1, kindsOf(2, 32))).toBe('1 photo or video');
     expect(itemCount(1234, 'photo')).toBe(`${(1234).toLocaleString()} photos`);
+  });
+});
+
+describe('saved Adjust and Brighten', () => {
+  it('reads back only values the sliders and button can show', () => {
+    expect(storedAdjust('{"brightness":150,"contrast":100,"saturation":80,"hue":10}')).toEqual({ brightness: 150, contrast: 100, saturation: 80, hue: 10 });
+    for (const bad of [null, '', 'null', '5', '{"brightness":100}', '{"brightness":9999,"contrast":100,"saturation":100,"hue":0}', 'oops'])
+      expect(storedAdjust(bad)).toBeNull();
+    expect(storedBrighten('2')).toBe(2);
+    for (const bad of [null, '', '7', '-1', '1.5', 'x']) expect(storedBrighten(bad)).toBe(0);
   });
 });
