@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Species } from '@sparcd/bucket';
 import { signIn } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
-import { shownKeys, withNumber } from '../src/tag/favorites';
-import { keysSaver, letterKeys, letterOf, parseKeys, pinKeys, readKeys, updateKeys, withLetter, type SavedKeys } from '../src/tag/keys';
+import { numberKeys, shownKeys, withNumber } from '../src/tag/favorites';
+import { fromStart, keysSaver, letterKeys, loadKeys, letterOf, parseKeys, pinKeys, readKeys, updateKeys, withLetter, type SavedKeys } from '../src/tag/keys';
 
 const sp = (name: string, keyBinding: string | null, observationType: Species['observationType'] = 'animal'): Species => ({
   name, scientificName: name, speciesIconURL: '', keyBinding, observationType,
@@ -141,6 +141,23 @@ describe('saving keys from a tab that is behind', () => {
     await keysSaver(bucket, done)((k) => ({ ...k, numbers: ['Bear', 'Bear'] }));
     expect(done).toHaveBeenLastCalledWith({ numbers: [], letters: {} }, 'changed');
     expect(await readKeys(bucket)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('keys carried over from this computer', () => {
+  it('a helper with old keys here, no tags of their own and no keys file keeps those keys on the first save', async () => {
+    const s3 = fakeS3();
+    vi.stubGlobal('fetch', s3.fetch);
+    const old = new Map([['sparcd-tagger-number-keys.ana.owl-canyon', JSON.stringify(['Deer', null, 'Badger'])]]);
+    vi.stubGlobal('localStorage', { length: old.size, key: (i: number) => [...old.keys()][i] ?? null, getItem: (k: string) => old.get(k) ?? null });
+    const session = await signIn({ gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' }, 'ana', 'pw');
+    const loaded = await loadKeys(session);
+    expect(loaded).toEqual({ saved: null, start: ['Deer', null, 'Badger'] });
+    const list = [bear, badger, none];
+    // What the Tagger saves first: its free keys, pinned, worked out from the keys as saved.
+    await updateKeys(session.bucket, fromStart(loaded.start, (k) => pinKeys(k, numberKeys(list, new Map(), 3, k.numbers).kept, new Set(['Bear', 'Badger', 'Deer']))));
+    expect((await readKeys(session.bucket))!.numbers).toEqual(['Deer', null, 'Badger']);
     vi.unstubAllGlobals();
   });
 });

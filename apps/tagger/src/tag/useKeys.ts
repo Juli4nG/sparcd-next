@@ -3,7 +3,7 @@ import type { Session, Species } from '@sparcd/bucket';
 import type { Card } from '../data/card';
 import { speciesKey, type PhotoTag } from '../data/tags';
 import { numberKeys, shownKeys, siteUses, withNumber } from './favorites';
-import { NO_KEYS, keysSaver, letterKeys, pinKeys, withLetter, type KeysEdit, type LoadedKeys, type SaveProblem, type SavedKeys } from './keys';
+import { NO_KEYS, fromStart, keysSaver, letterKeys, pinKeys, withLetter, type KeysEdit, type LoadedKeys, type SaveProblem, type SavedKeys } from './keys';
 
 export type Keys = {
   /** What keys 1–n tag; undefined only when the species list runs out. */
@@ -28,7 +28,7 @@ export function useKeys(session: Session, species: Species[], card: Card, tags: 
   const site = card.own || card.lab ? card.deployment.locationID : '';
   const [keys, setKeys] = useState(loaded.saved);
   const [problem, setProblem] = useState<SaveProblem>(null);
-  const kept = keys?.numbers ?? loaded.start;
+  const kept = keys?.numbers.length ? keys.numbers : loaded.start;
   const uses = useMemo(() => siteUses(card.site.observations, site ? card.site.cards : new Set(), card.photos, tags), [card, site, tags]);
   const { shown, kept: keeps } = useMemo(() => numberKeys(species, uses, n, kept), [species, uses, n, kept]);
   const own = keys?.letters ?? {};
@@ -43,7 +43,8 @@ export function useKeys(session: Session, species: Species[], card: Card, tags: 
       if (latest) setKeys(latest);
     }),
   );
-  const save = (edit: KeysEdit) => {
+  const save = (change: KeysEdit) => {
+    const edit = fromStart(loaded.start, change);
     setKeys((k) => edit(k ?? NO_KEYS));
     setProblem((p) => (p === 'changed' ? null : p));
     void saver(edit);

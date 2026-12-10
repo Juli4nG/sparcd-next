@@ -285,7 +285,11 @@ function logoutRev(): number {
 function read(kind: 'localStorage' | 'sessionStorage'): SavedSignIn | null {
   try {
     const saved = JSON.parse(store(kind)?.getItem(SIGNIN_KEY) ?? 'null') as SavedSignIn | null;
-    return saved?.rev === logoutRev() ? saved : null;
+    if (!saved) return null;
+    if (saved.rev === logoutRev()) return saved;
+    // Made before a Logout, such as a duplicated or reopened tab's copy: it never signs in, so it goes.
+    if (saved.rev < logoutRev()) store(kind)?.removeItem(SIGNIN_KEY);
+    return null;
   } catch {
     return null;
   }

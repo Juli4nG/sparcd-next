@@ -63,6 +63,12 @@ export async function updateKeys(bucket: Bucket, edit: KeysEdit): Promise<SavedK
   }
 }
 
+/** `edit` made to `start`, the layout carried over from this computer, while the file has no number keys yet. */
+export const fromStart =
+  (start: (string | null)[], edit: KeysEdit): KeysEdit =>
+  (keys) =>
+    edit(keys.numbers.length ? keys : { ...keys, numbers: start });
+
 export type SaveProblem = 'failed' | 'changed' | null;
 
 /**

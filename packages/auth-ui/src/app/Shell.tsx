@@ -92,7 +92,12 @@ export function Shell({
       forgetTabSignIn();
       location.reload();
     }, () => null);
-    const stopLogout = onLogout(() => signedIn() && location.reload());
+    const stopLogout = onLogout(() => {
+      if (!signedIn()) return;
+      // A duplicated tab's copy of the old password must not outlive the Logout.
+      forgetTabSignIn();
+      location.reload();
+    });
     return () => {
       stopShared();
       stopLogout();

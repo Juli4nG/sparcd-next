@@ -164,6 +164,18 @@ describe('staying signed in', () => {
     expect(s3.requests).toHaveLength(0);
   });
 
+  it('deletes a copy made before a Logout when it comes across it, rather than keeping the old password', () => {
+    saveSignIn('ana', 'pw', false);
+    const copy = tab.items.get('sparcd-next.signin')!;
+    saveSignIn('ana', 'pw', true);
+    const kept = computer.items.get('sparcd-next.signin')!;
+    signOut();
+    tab.items.set('sparcd-next.signin', copy);
+    computer.items.set('sparcd-next.signin', kept);
+    expect(savedSignIn()).toBeNull();
+    expect([tab.items.has('sparcd-next.signin'), computer.items.has('sparcd-next.signin')]).toEqual([false, false]);
+  });
+
   it('a 403 forgets only the login that failed, never another one saved since', async () => {
     saveSignIn('bob', 'good', true);
     tab.items.set('sparcd-next.signin', JSON.stringify({ login: 'ana', password: 'old', keep: false, rev: 0 }));
