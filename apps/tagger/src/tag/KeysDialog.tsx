@@ -36,9 +36,11 @@ export function KeysDialog({ keys, pickable, blankName, onClose }: { keys: Keys;
           <p className="text-body text-ink">
             Press a key to tag the photo. Press it again to add one to the count. Your keys are saved with your uploads, so they work on any computer.
           </p>
-          {keys.failed && (
+          {keys.problem && (
             <p role="alert" className="text-body text-warn">
-              We couldn't save your keys yet. They work on this computer, and we'll try again with your next change.
+              {keys.problem === 'failed'
+                ? "We couldn't save your keys yet. They work on this computer, and we'll try again with your next change."
+                : 'Your keys changed in another window. Try again.'}
             </p>
           )}
           <section aria-label="Number keys" className="flex flex-col gap-1.5">

@@ -61,3 +61,7 @@ export function withNumber(kept: (string | null)[], shown: (string | undefined)[
   next[i] = key;
   return next;
 }
+
+/** The layout `kept` gives: what each key shows, by species key. */
+export const shownKeys = (species: Species[], uses: Map<string, number>, n: number, kept: (string | null)[]): (string | undefined)[] =>
+  numberKeys(species, uses, n, kept).shown.map((s) => s && speciesKey(s));

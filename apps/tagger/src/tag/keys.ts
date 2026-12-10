@@ -37,17 +37,65 @@ export function parseKeys(text: string): SavedKeys | null {
 /** Null when the person has no keys of their own yet, or the file can't be used. */
 export const readKeys = (bucket: Bucket): Promise<SavedKeys | null> => bucket.getCached(KEYS_FILE, parseKeys);
 
+/** A change to the keys, such as "put this species on key 2", made to whatever the keys are when it's saved. */
+export type KeysEdit = (keys: SavedKeys) => SavedKeys;
+
+/** An edit that no longer makes a valid layout of the keys as they are now. `latest` is how they are. */
+export class KeysChanged extends Error {
+  constructor(readonly latest: SavedKeys) {
+    super('keys.json changed');
+  }
+}
+
 /**
  * Applies `edit` to the latest keys.json and writes it only if no one else wrote it since (If-Match), so two
  * open tabs don't erase each other's changes. On a clash it reads again and reapplies the same edit.
  */
-export async function updateKeys(bucket: Bucket, edit: (keys: SavedKeys) => SavedKeys): Promise<SavedKeys> {
+export async function updateKeys(bucket: Bucket, edit: KeysEdit): Promise<SavedKeys> {
   for (let attempt = 1; ; attempt++) {
     const got = await bucket.getTagged(KEYS_FILE);
-    const next = edit((got && parseKeys(got.text)) ?? NO_KEYS);
-    if (await bucket.putTextIf(KEYS_FILE, JSON.stringify(next), got?.etag ?? null)) return next;
+    const latest = (got && parseKeys(got.text)) ?? NO_KEYS;
+    const text = JSON.stringify(edit(latest));
+    const next = parseKeys(text);
+    if (!next) throw new KeysChanged(latest);
+    if (await bucket.putTextIf(KEYS_FILE, text, got?.etag ?? null)) return next;
     if (attempt === ATTEMPTS) throw new Error('keys.json kept changing');
   }
+}
+
+export type SaveProblem = 'failed' | 'changed' | null;
+
+/**
+ * Saves edits one at a time, in order. One that fails stays queued with those after it, and they all go again,
+ * first, with the next edit. One that no longer applies is dropped. `done` gets the keys as stored once the
+ * queue is empty, and what went wrong on the way.
+ */
+export function keysSaver(bucket: Bucket, done: (latest: SavedKeys | null, problem: SaveProblem) => void): (edit: KeysEdit) => Promise<void> {
+  const queue: KeysEdit[] = [];
+  let running: Promise<void> | null = null;
+  const run = async () => {
+    let latest: SavedKeys | null = null;
+    let problem: SaveProblem = null;
+    while (queue.length) {
+      try {
+        latest = await updateKeys(bucket, queue[0]);
+      } catch (err) {
+        if (!(err instanceof KeysChanged)) {
+          running = null;
+          return done(null, 'failed');
+        }
+        latest = err.latest;
+        problem = 'changed';
+      }
+      queue.shift();
+    }
+    running = null;
+    done(latest, problem);
+  };
+  return (edit) => {
+    queue.push(edit);
+    return (running ??= run());
+  };
 }
 
 /** What keys.json and this computer give to start from; reading them never stops tagging. */
