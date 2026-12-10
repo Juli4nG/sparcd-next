@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AwsClient } from 'aws4fetch';
 import { S3Error, type Session } from '@sparcd/bucket';
 import { openShards } from '../src/send/shards';
 
@@ -7,7 +8,10 @@ vi.mock('@sparcd/bucket', async (actual) => ({ ...(await actual<object>()), load
 
 const HOST = 'server.example.org';
 const EXTRA = [8443, 8444, 8445, 8446, 8447, 8448, 8449];
-const session = { bucket: { name: 'sparcd-next-ana' } } as unknown as Session;
+const session = {
+  bucket: { name: 'sparcd-next-ana' },
+  signer: new AwsClient({ accessKeyId: 'ana', secretAccessKey: 'pw', service: 's3', region: 'us-east-1', retries: 0 }),
+} as unknown as Session;
 const bytes = new Blob([new Uint8Array([1, 2, 3])]);
 const SHA = 'a'.repeat(64);
 const JPEG = 'image/jpeg';
@@ -16,10 +20,9 @@ type Call = { method: string; host: string; path: string; headers: Headers };
 type Answer = number | 'network';
 let calls: Call[];
 
-/** Stubs the page: its sign-in, its host name, and `fetch`, which answers per request and never leaves the process. */
+/** Stubs the page: its host name, and `fetch`, which answers per request and never leaves the process. */
 function page(answer: (c: Call) => Answer = () => 200) {
   calls = [];
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'sparcd-next.signin' ? JSON.stringify({ login: 'ana', password: 'pw', keep: false, rev: 0 }) : null) });
   vi.stubGlobal('location', { hostname: HOST, origin: `https://${HOST}` });
   vi.stubGlobal('fetch', async (req: Request) => {
     const url = new URL(req.url);

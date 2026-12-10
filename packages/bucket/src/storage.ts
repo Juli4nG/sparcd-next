@@ -252,6 +252,8 @@ export type Session = {
   admin: boolean;
   /** A signed call to one of the gate's own endpoints, such as `/-/lab`. */
   gate: (path: string, options?: SendOptions) => Promise<Response>;
+  /** Signs requests as this sign-in, for the gate's extra upload ports. */
+  signer: AwsClient;
 };
 
 /**
@@ -259,7 +261,7 @@ export type Session = {
  * sessionStorage. `rev` is the logout revision it was made under; a Logout anywhere raises the revision, so an
  * older record, such as a reopened tab's copy, never signs anyone in again.
  */
-type SavedSignIn = { login: string; password: string; keep: boolean; rev: number };
+export type SavedSignIn = { login: string; password: string; keep: boolean; rev: number };
 const SIGNIN_KEY = 'sparcd-next.signin';
 const LOGOUT_KEY = 'sparcd-next.logout';
 
@@ -292,11 +294,10 @@ function read(kind: 'localStorage' | 'sessionStorage'): SavedSignIn | null {
 /** The saved sign-in, if no Logout came after it. This tab's own comes first. */
 const saved = (): SavedSignIn | null => read('sessionStorage') ?? read('localStorage');
 
-/** The login and password this browser is signed in with: the gate's extra ports sign with them too. */
-export function savedSignIn(): { login: string; password: string } | null {
-  const s = saved();
-  return s && { login: s.login, password: s.password };
-}
+/** The sign-in a restore would use now. */
+export const savedSignIn = saved;
+
+const same = (a: SavedSignIn | null, b: SavedSignIn) => a?.login === b.login && a.password === b.password && a.rev === b.rev;
 
 /** Saves a sign-in that just worked: on this computer until Logout when `keep`, else for this tab only. One account per browser, so it replaces any other. */
 export function saveSignIn(login: string, password: string, keep: boolean): void {
@@ -314,16 +315,24 @@ export function forgetTabSignIn(): void {
   } catch {}
 }
 
-/** Removes `record` where it's stored, and nothing else: a stale tab's failure must not drop another's sign-in. */
-function forget(record: SavedSignIn): void {
+/** Removes `record` where it's stored, and nothing else: a stale tab's failure must not drop another's sign-in. True when it did. */
+export function forgetSignIn(record: SavedSignIn): boolean {
+  let forgot = false;
   for (const kind of ['sessionStorage', 'localStorage'] as const) {
-    const there = read(kind);
-    if (there?.login === record.login && there.password === record.password && there.rev === record.rev) {
-      try {
-        store(kind)?.removeItem(SIGNIN_KEY);
-      } catch {}
-    }
+    if (!same(read(kind), record)) continue;
+    try {
+      store(kind)?.removeItem(SIGNIN_KEY);
+      forgot = true;
+    } catch {}
   }
+  return forgot;
+}
+
+/** Calls `then` when a Logout in another tab raises the logout revision. Returns the way to stop. */
+export function onLogout(then: () => void): () => void {
+  const listen = (e: StorageEvent) => e.key === LOGOUT_KEY && then();
+  addEventListener('storage', listen);
+  return () => removeEventListener('storage', listen);
 }
 
 /** Throws `S3Error` with status 403 for a wrong login or password. */
@@ -345,25 +354,29 @@ export async function signIn(config: Config, login: string, password: string): P
     settings: new Bucket(connection, who.settingsBucket),
     admin: who.admin === true,
     gate: async (path, options) => (config.gate ? connection.send(path, options) : new Response(null, { status: 404 })),
+    signer: connection.aws,
   };
 }
 
 /**
- * Signs in again from the saved sign-in, or returns null. It writes nothing back, and a Logout while it runs wins.
+ * Signs in again from the saved sign-in, or returns null. It writes nothing back. It holds only if the saved
+ * sign-in is still the one it started from, so a Logout or another account while it runs wins; else it starts over.
  * `kept` says it came from this computer rather than this tab, and `password` is the one it used.
  */
 export async function restoreSession(config: Config): Promise<{ session: Session; password: string; kept: boolean } | null> {
-  const record = saved();
-  if (!record) return null;
-  let session: Session;
-  try {
-    session = await signIn(config, record.login, record.password);
-  } catch (err) {
-    if (!(err instanceof S3Error && err.status === 403)) throw err;
-    forget(record);
-    return null;
+  for (let record = saved(); record; ) {
+    let session: Session | null = null;
+    try {
+      session = await signIn(config, record.login, record.password);
+    } catch (err) {
+      if (!(err instanceof S3Error && err.status === 403)) throw err;
+      forgetSignIn(record);
+    }
+    const now = saved();
+    if (same(now, record)) return session && { session, password: record.password, kept: record.keep };
+    record = now;
   }
-  return record.rev === logoutRev() ? { session, password: record.password, kept: record.keep } : null;
+  return null;
 }
 
 /** Logout: every saved sign-in in this browser stops working, in every tab and on the next visit. */

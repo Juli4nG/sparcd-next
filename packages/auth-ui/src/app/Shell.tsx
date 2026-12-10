@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { forgetTabSignIn, loadConfig, restoreSession, savedSignIn, signOut, type Config, type Session } from '@sparcd/bucket';
+import { forgetSignIn, forgetTabSignIn, loadConfig, onLogout, restoreSession, savedSignIn, signOut, type Config, type SavedSignIn, type Session } from '@sparcd/bucket';
 import { BrandSwitcher } from '../BrandSwitcher';
 import { ConnectionChip } from '../ConnectionChip';
 import { clearSharedConnection, joinKeptConnection, loadSessionConnection, subscribeSharedConnection } from '../session';
@@ -41,7 +41,7 @@ function useTheme(): [Theme, (theme: Theme) => void] {
   return [theme, choose];
 }
 
-type Start = { config: Config; session: Session | null } | { failed: true };
+type Start = { config: Config; session: Session | null } | { failed: true; tried: SavedSignIn | null };
 
 /**
  * Sign-in, then the header and the app. The sign-in lives in this tab's
@@ -79,15 +79,24 @@ export function Shell({
         if (restored?.kept) joinKeptConnection(restored.password);
         setStart({ config, session: restored?.session ?? null });
       })
-      .catch(() => setStart({ failed: true }));
-    // Logging out in one tab logs out every open tab, including duplicates that copied this one's sign-in.
-    // One account per browser: someone else signing in, in another tab, signs this tab out too.
-    return subscribeSharedConnection((cfg) => {
+      .catch(() => setStart({ failed: true, tried: savedSignIn() }));
+    // One account per browser, and a Logout anywhere logs out every tab: a signed-in tab that sees another
+    // account or a Logout reloads, and follows whatever sign-in is saved then.
+    const signedIn = () => {
       const s = shown.current;
-      if (!s || !('config' in s) || !s.session || s.session.code === cfg?.accessKey.trim().toLowerCase()) return;
+      return s && 'session' in s ? s.session : null;
+    };
+    const stopShared = subscribeSharedConnection((cfg) => {
+      const session = signedIn();
+      if (!session || session.code === cfg?.accessKey.trim().toLowerCase()) return;
       forgetTabSignIn();
-      setStart({ config: s.config, session: null });
+      location.reload();
     }, () => null);
+    const stopLogout = onLogout(() => signedIn() && location.reload());
+    return () => {
+      stopShared();
+      stopLogout();
+    };
   }, []);
 
   if (!start) return <Message>Loading…</Message>;
@@ -96,11 +105,11 @@ export function Shell({
       <Message
         warn
         action={
-          savedSignIn() && (
+          start.tried && (
             <button
               onClick={() => {
-                signOut();
-                clearSharedConnection();
+                // Only the sign-in that failed: someone may have signed in since, in another tab.
+                if (forgetSignIn(start.tried!)) clearSharedConnection();
                 location.reload();
               }}
               className={bigSecondary}

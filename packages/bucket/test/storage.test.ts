@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { S3Error, restoreSession, saveSignIn, savedSignIn, signIn, signOut, type Config } from '../src';
+import { S3Error, forgetSignIn, restoreSession, saveSignIn, savedSignIn, signIn, signOut, type Config } from '../src';
 import { fakeS3 } from './fakeS3';
 
 const gate: Config = { gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' };
@@ -168,13 +168,37 @@ describe('staying signed in', () => {
     saveSignIn('bob', 'good', true);
     tab.items.set('sparcd-next.signin', JSON.stringify({ login: 'ana', password: 'old', keep: false, rev: 0 }));
     s3.failures.push(403);
-    expect(await restoreSession(gate)).toBeNull();
+    expect((await restoreSession(gate))?.password).toBe('good');
     expect(tab.items.has('sparcd-next.signin')).toBe(false);
-    expect(savedSignIn()).toEqual({ login: 'bob', password: 'good' });
+    expect(savedSignIn()).toMatchObject({ login: 'bob', password: 'good' });
 
     reopen();
     s3.failures.push(403);
     expect(await restoreSession(gate)).toBeNull();
+    expect(savedSignIn()).toBeNull();
+  });
+
+  it('another account signing in while a restore runs: the restore starts over with that one', async () => {
+    saveSignIn('ana', 'pw', true);
+    let answer: (() => void) | undefined;
+    vi.stubGlobal('fetch', async (req: Request) => {
+      if (!answer) await new Promise<void>((resolve) => (answer = resolve));
+      return s3.fetch(req);
+    });
+    const restoring = restoreSession(gate);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    saveSignIn('bob', 'pw2', true);
+    answer!();
+    expect((await restoring)?.password).toBe('pw2');
+  });
+
+  it("the can't-reach-the-server Sign out forgets only the sign-in that failed, not another account's saved since", () => {
+    saveSignIn('ana', 'pw', true);
+    const tried = savedSignIn()!;
+    saveSignIn('bob', 'pw2', true);
+    expect(forgetSignIn(tried)).toBe(false);
+    expect(savedSignIn()).toMatchObject({ login: 'bob' });
+    expect(forgetSignIn(savedSignIn()!)).toBe(true);
     expect(savedSignIn()).toBeNull();
   });
 });

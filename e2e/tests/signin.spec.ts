@@ -63,7 +63,7 @@ test('unticked, the sign-in lasts only until the browser closes', async ({ brows
   await context.close();
 });
 
-test('one account per browser: someone else signing in, in another tab, sends this tab back to the sign-in form', async ({ browser }) => {
+test('one account per browser: someone else signing in, in another tab, switches this tab to them', async ({ browser }) => {
   const context = await browser.newContext();
   const ana = await context.newPage();
   const bob = await context.newPage();
@@ -73,9 +73,6 @@ test('one account per browser: someone else signing in, in another tab, sends th
   await signedIn(ana);
   await signIn(bob, 'brightener');
   await signedIn(bob);
-  await signedOut(ana);
-  await ana.reload();
-  await signedIn(ana);
   await expect(ana.getByText('Bri', { exact: true })).toBeVisible();
   await context.close();
 });

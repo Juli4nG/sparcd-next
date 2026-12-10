@@ -28,10 +28,12 @@ people store and CLI.
   `sparcd-next.signin`: in `localStorage` with "Keep me signed in on this
   computer", ticked by default, so it outlasts closing the browser, else in
   the tab's `sessionStorage`. A new sign-in replaces it: one account per
-  browser, and a tab signed in as someone else goes back to the sign-in form.
+  browser. A tab signed in as someone else reloads and follows what's saved.
 - `rev` is the logout revision, `sparcd-next.logout` in `localStorage`. Logout
-  raises it, so no older record signs anyone in again, in any tab. The apps
-  share all this because they're served from one origin.
+  raises it, so no older record signs anyone in again, and signed-in tabs
+  reload. A restore holds only if the record is unchanged when it finishes,
+  else it starts over from the record saved then. The apps share all this
+  because they're served from one origin.
 
 ## Where things are
 
