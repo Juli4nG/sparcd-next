@@ -35,3 +35,22 @@ describe('letterKeys', () => {
     expect(letterOf(none, keys)).toBeNull();
   });
 });
+
+describe('letterKeys with the person\'s own', () => {
+  const keys = letterKeys([bear, bobcat, badger, ghost, none], { x: 'Deer', b: 'Badger', l: null, q: 'gone from the list' });
+
+  it('puts their species on a letter, over the lab\'s, and null turns a lab letter off', () => {
+    expect(keys.get('x')).toBe(none);
+    expect(keys.get('b')).toBe(badger);
+    expect(keys.has('l')).toBe(false);
+    expect(keys.has('q')).toBe(false);
+    expect(keys.get('g')).toBe(ghost);
+  });
+
+  it('shows the first letter that tags a species', () => {
+    expect(letterOf(none, keys)).toBe('X');
+    expect(letterOf(badger, keys)).toBe('B');
+    expect(letterOf(bear, keys)).toBeNull();
+    expect(letterOf(badger, letterKeys([badger], { z: 'Badger', c: 'Badger' }))).toBe('B');
+  });
+});

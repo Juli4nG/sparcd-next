@@ -14,7 +14,7 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
   counts: BatchCounts;
   oneBurst: boolean;
   pickable: Species[];
-  favorites: Species[];
+  favorites: (Species | undefined)[];
   letters: Map<string, Species>;
   blankName: string;
   blankLetter: string | null | undefined;
@@ -39,7 +39,8 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target instanceof HTMLInputElement) return;
     const digit = /^[0-9]$/.test(e.key) ? Number(e.key) : -1;
     const letter = e.key.length === 1 ? letters.get(e.key.toLowerCase()) : undefined;
-    if (digit > 0 && digit <= favorites.length) pick(favorites[digit - 1]);
+    const favorite = digit > 0 ? favorites[digit - 1] : undefined;
+    if (favorite) pick(favorite);
     else if (digit === 0 && !noBlank) onPick(NOTHING);
     else if (letter) pick(letter);
     else if (e.key === '/') filterInput.current?.focus();
@@ -81,9 +82,7 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
             <div role="group" aria-label="Common species" className="flex flex-col gap-1.5">
               <Kicker>Common species</Kicker>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {favorites.map((s, i) => (
-                  <Favorite key={speciesKey(s) + s.name} species={s} on={false} keycap={String(i + 1)} onClick={() => pick(s)} />
-                ))}
+                {favorites.map((s, i) => s && <Favorite key={speciesKey(s)} species={s} on={false} keycap={String(i + 1)} onClick={() => pick(s)} />)}
               </div>
             </div>
             <button

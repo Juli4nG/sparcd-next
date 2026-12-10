@@ -4,7 +4,7 @@ import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
 import type { SaveStatus } from '../data/saver';
-import { addTag, NOTHING, removeTag, setCount as setTagCount, speciesKey, speciesTag, tagState, type PhotoTag } from '../data/tags';
+import { addTag, incrementTag, NOTHING, removeTag, setCount as setTagCount, speciesKey, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
@@ -15,11 +15,12 @@ import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
-import { letterKeys, letterOf } from './keys';
+import { KeysDialog } from './KeysDialog';
+import { letterOf, type SavedKeys } from './keys';
+import { useKeys, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
-import { siteFavorites } from './favorites';
 import './simple.css';
 
 const FAVORITES = 6;
@@ -31,7 +32,6 @@ const NO_HELPERS: Helper[] = [];
 const SETTLE_MS = 300;
 const MOVE_ON = 'sparcd-tagger-move-on';
 const ADJUST_KEPT = 'sparcd-tagger-adjust-kept';
-const FAVORITE_KEYS = 'sparcd-tagger-number-keys';
 const WIDE = '(min-width: 900px)';
 
 /** True at widths where the species panel sits beside the photo rather than under it. */
@@ -65,34 +65,14 @@ type Props = {
   helpers?: Helper[];
   actions?: ReactNode;
   note?: ReactNode;
+  /** The person's own keys, from their bucket; null before they have any. */
+  savedKeys: SavedKeys | null;
 };
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const { species, card, session } = props;
-  // A shared card, or one with no site, has no history to rank by.
-  const site = card.own || card.lab ? card.deployment.locationID : '';
-  const keysAt = `${FAVORITE_KEYS}.${session.code}.${site}`;
-  const favorites = useMemo(
-    () => siteFavorites(species, card.site.observations, site ? card.site.cards : new Set(), FAVORITES, site ? keptKeys(keysAt) : []),
-    [species, card, site, keysAt],
-  );
-  useEffect(() => {
-    if (!site) return;
-    try {
-      localStorage.setItem(keysAt, JSON.stringify(favorites.map(speciesKey)));
-    } catch {}
-  }, [site, keysAt, favorites]);
-  return <Screen {...props} favorites={favorites} />;
-}
-
-/** What the number keys held last time at this site, on this computer. */
-function keptKeys(at: string): string[] {
-  try {
-    return JSON.parse(localStorage.getItem(at) ?? '[]');
-  } catch {
-    return [];
-  }
+  const keys = useKeys(props.session, props.species, props.card, props.savedKeys, FAVORITES);
+  return <Screen {...props} keys={keys} />;
 }
 
 /** "Next photo after tagging", remembered on this computer. */
@@ -135,13 +115,14 @@ function useAdjust() {
   return { ...state, setAdjust: (adjust: Adjust) => save({ ...state, adjust }), setKeep: (keep: boolean) => save({ ...state, keep }) };
 }
 
-function Screen({ species, card, title, phoneTitle, tagging, back, queue, helpers = NO_HELPERS, actions, note, favorites }: Props & { favorites: Species[] }) {
+function Screen({ species, card, title, phoneTitle, tagging, back, queue, helpers = NO_HELPERS, actions, note, keys }: Props & { keys: Keys }) {
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
   // The lab's blank entry is listed under its own name too, so looking for that name finds it.
   const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
-  const letters = useMemo(() => letterKeys(species), [species]);
+  const { numbers: favorites, letters } = keys;
+  const [keysOpen, setKeysOpen] = useState(false);
   // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its letter key.
   const blankEntry = species.find((s) => s.observationType === 'blank');
   const blankName = blankEntry?.name ?? 'Blank';
@@ -259,7 +240,17 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     const next = nextAfterTagging(photos, after, focus, tagState(currentTags), moveOn);
     if (next !== null) moveTo(next);
   };
-  const pickSpecies = (s: Species) => apply(s.observationType === 'blank' ? NOTHING : speciesTag(s, count));
+  const pickSpecies = (s: Species) => {
+    if (shown && s.observationType !== 'blank') keys.used(s);
+    apply(s.observationType === 'blank' ? NOTHING : speciesTag(s, count));
+  };
+  /** A species key: tags the photo, or adds one to the count when the species is on it already. */
+  const pressKey = (s: Species | undefined) => {
+    if (!s) return;
+    const had = s.observationType !== 'blank' && currentTags.find((t) => t.key === speciesKey(s));
+    if (!had) return pickSpecies(s);
+    change([current!.mediaID], (list) => incrementTag(list, had), `${nameOf(had)}: ${had.count + 1} on ${word} ${no(focus)}`);
+  };
   const adopt = (code: string, theirs: PhotoTag[]) => {
     if (!current) return;
     const after = change([current.mediaID], (list) => (tagState(list) === 'untagged' ? theirs : list), `Used ${code}'s tags on ${word} ${no(focus)}`);
@@ -350,9 +341,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const digit = /^[0-9]$/.test(e.key) && !e.repeat ? Number(e.key) : -1;
     const letter = e.key.length === 1 && !e.repeat ? letters.get(e.key.toLowerCase()) : undefined;
-    if (digit > 0 && digit <= favorites.length) pickSpecies(favorites[digit - 1]);
+    if (digit > 0 && digit <= favorites.length) pressKey(favorites[digit - 1]);
     else if (digit === 0) apply(NOTHING);
-    else if (letter) pickSpecies(letter);
+    else if (letter) pressKey(letter);
     // On a video the arrows seek.
     else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
     else if (e.key === 'ArrowRight') go(focus + 1);
@@ -627,11 +618,21 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
             ) : (
               <>
                 <div role="group" aria-label="Common species" className="flex flex-col gap-1.5">
-                  <Kicker>Common species</Kicker>
+                  <div className="flex items-end justify-between gap-3">
+                    <Kicker>Common species</Kicker>
+                    <button
+                      onClick={() => setKeysOpen(true)}
+                      title="What each key tags, and how to change it"
+                      className={`-mb-1 h-9 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`}
+                    >
+                      Keys
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-2 gap-1.5">
-                    {favorites.map((s, i) => (
-                      <Favorite key={s.scientificName + s.name} species={s} on={applied.has(speciesTag(s).key)} keycap={String(i + 1)} onClick={() => pickSpecies(s)} />
-                    ))}
+                    {favorites.map(
+                      (s, i) =>
+                        s && <Favorite key={speciesKey(s)} species={s} on={applied.has(speciesTag(s).key)} keycap={String(i + 1)} onClick={() => pickSpecies(s)} />,
+                    )}
                   </div>
                 </div>
 
@@ -665,6 +666,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ) : (
         <p className="p-8 text-body text-inkSoft">This upload has no photos.</p>
       )}
+      {keysOpen && <KeysDialog keys={keys} pickable={pickable} blankName={blankName} onClose={() => setKeysOpen(false)} />}
       {batch && (
         <BatchDialog
           what={batch.what}

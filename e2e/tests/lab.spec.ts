@@ -42,7 +42,8 @@ test.beforeAll(async ({ browser }) => {
   lea = await (await browser.newContext()).newPage();
   gus = await (await browser.newContext()).newPage();
   for (const page of [lea, gus]) await page.context().route(SPECIES_PICTURES, (route) => route.abort());
-  gus.on('response', (r) => r.request().method() === 'PUT' && tagSaves.push(r));
+  // His keys.json goes to his own bucket, so it isn't a save into Lea's.
+  gus.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/keys.json') && tagSaves.push(r));
   folder = await makeFolder(lea, 'owl-canyon', 3, 12);
   await labTagging(true);
 });

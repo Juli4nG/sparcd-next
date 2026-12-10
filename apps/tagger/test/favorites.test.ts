@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Observation, Species } from '@sparcd/bucket';
-import { siteFavorites } from '../src/tag/favorites';
+import { numberKeys, withNumber } from '../src/tag/favorites';
 
 const sp = (name: string, scientificName: string, keyBinding: string | null, observationType: Species['observationType'] = 'animal'): Species => ({
   name, scientificName, speciesIconURL: '', keyBinding, observationType,
@@ -17,7 +17,9 @@ const obs = (deploymentID: string, observationType: string, scientificName: stri
   observationID: `${deploymentID}-${scientificName}-${Math.random()}`, deploymentID, mediaID: 'm', eventStart: 'x', eventEnd: 'x', observationLevel: 'media', observationType, scientificName,
 });
 const times = (n: number, ...args: [string, string, string]) => Array.from({ length: n }, () => obs(...args));
-const names = (list: Species[]) => list.map((s) => s.name);
+const names = (list: (Species | undefined)[]) => list.map((s) => s?.name);
+const siteFavorites = (species: Species[], rows: Observation[], cards: Set<string>, n: number, kept: (string | null)[] = []) =>
+  numberKeys(species, rows, cards, n, kept).shown.filter((s) => s);
 
 describe('siteFavorites', () => {
   const site = new Set(['juniper_1', 'juniper_2']);
@@ -61,9 +63,8 @@ describe('siteFavorites', () => {
   });
 });
 
-describe('siteFavorites, on a later visit', () => {
+describe('numberKeys, on a later visit', () => {
   const site = new Set(['juniper_1']);
-  const keys = (list: Species[]) => list.map((s) => s.scientificName || s.observationType);
   const kept = ['Canis latrans', 'Lynx rufus', 'Odocoileus hemionus', 'Vulpes vulpes'];
 
   it('keeps each species on its key, however the counts change', () => {
@@ -76,21 +77,32 @@ describe('siteFavorites, on a later visit', () => {
     expect(names(siteFavorites(all, rows, site, 4, ['Canis latrans', 'gone from the list', 'Odocoileus hemionus']))).toEqual(['Coyote', 'Unknown', 'Deer', 'Bobcat']);
   });
 
-  it('gives it the key of the species used least, the highest such key, and moves no other', () => {
-    const rows = [...times(2, 'juniper_1', 'animal', 'Canis latrans'), ...times(1, 'juniper_1', 'animal', 'Lynx rufus'), ...times(3, 'juniper_1', 'unknown', '')];
-    expect(names(siteFavorites(all, rows, site, 4, kept))).toEqual(['Coyote', 'Bobcat', 'Deer', 'Unknown']);
+  it('never gives a species used more the key of one used less', () => {
+    const rows = [...times(1, 'juniper_1', 'animal', 'Lynx rufus'), ...times(9, 'juniper_1', 'unknown', '')];
+    expect(names(siteFavorites(all, rows, site, 4, kept))).toEqual(['Coyote', 'Bobcat', 'Deer', 'Fox']);
   });
 
-  it('takes no key from a species used as often', () => {
-    const rows = [...times(2, 'juniper_1', 'animal', 'Canis latrans'), ...times(2, 'juniper_1', 'animal', 'Lynx rufus'), ...times(2, 'juniper_1', 'unknown', '')];
-    expect(names(siteFavorites(all, rows, site, 2, kept))).toEqual(['Coyote', 'Bobcat']);
-  });
-
-  it('gives the same keys back on the next visit', () => {
+  it('keeps what a key took from the site, and leaves the keys showing the lab\'s species free', () => {
     const rows = times(4, 'juniper_1', 'animal', 'Vulpes vulpes');
-    const first = siteFavorites(all, rows, site, 3);
-    expect(names(first)).toEqual(['Fox', 'Coyote', 'Bobcat']);
-    const more = [...rows, ...times(9, 'juniper_1', 'animal', 'Lynx rufus')];
-    expect(names(siteFavorites(all, more, site, 3, keys(first)))).toEqual(['Fox', 'Coyote', 'Bobcat']);
+    const first = numberKeys(all, rows, site, 3, []);
+    expect(names(first.shown)).toEqual(['Fox', 'Coyote', 'Bobcat']);
+    expect(first.kept).toEqual(['Vulpes vulpes', null, null]);
+    const more = [...rows, ...times(9, 'juniper_1', 'animal', 'Odocoileus hemionus')];
+    const next = numberKeys(all, more, site, 3, first.kept);
+    expect(names(next.shown)).toEqual(['Fox', 'Deer', 'Coyote']);
+    expect(next.kept).toEqual(['Vulpes vulpes', 'Odocoileus hemionus', null]);
+  });
+
+  it('leaves a key empty only when the list runs out, so no key moves', () => {
+    const { shown } = numberKeys([coyote, bobcat], [], site, 4, [null, 'Lynx rufus']);
+    expect(names(shown)).toEqual(['Coyote', 'Bobcat', undefined, undefined]);
+  });
+});
+
+describe('withNumber', () => {
+  it('puts a species on a key, and the key that had it takes what that key kept', () => {
+    expect(withNumber(['Canis latrans', 'Lynx rufus', null], 3, 0, fox)).toEqual(['Vulpes vulpes', 'Lynx rufus', null]);
+    expect(withNumber(['Canis latrans', 'Lynx rufus', null], 3, 0, bobcat)).toEqual(['Lynx rufus', 'Canis latrans', null]);
+    expect(withNumber([], 3, 2, deer)).toEqual([null, null, 'Odocoileus hemionus']);
   });
 });

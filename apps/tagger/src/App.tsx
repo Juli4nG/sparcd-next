@@ -11,6 +11,7 @@ import { Home } from './Home';
 import { usePanelSide } from './panelSide';
 import { hashOf, inOrder, queueOf, routeOf, routeTo, type Filters } from './queue';
 import { endDate, ShareButton } from './tag/Share';
+import { readKeys, type SavedKeys } from './tag/keys';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
 const NO_FILTERS: Filters = { site: '', range: '' };
@@ -135,14 +136,14 @@ function QueuePage({ session, filters, back, leave }: { session: Session; filter
 
 /** One upload: the person's own, or the lab member's with this `owner` code. */
 function CardPage({ session, cardId, owner, back, queue }: { session: Session; cardId: string; owner?: string; back: string; queue?: QueueStep }) {
-  const [state, setState] = useState<{ card: Card | null; about: About; species: Species[] } | 'failed' | null>(null);
+  const [state, setState] = useState<{ card: Card | null; about: About; species: Species[]; keys: SavedKeys | null } | 'failed' | null>(null);
   const [helpers, setHelpers] = useState<Helper[]>([]);
   useEffect(() => {
     const load = loadSettings(session);
     const loadingCard = owner ? load.then(({ species }) => loadLabCard(session, owner, cardId, species)) : loadCard(session, cardId);
-    Promise.all([load, loadingCard]).then(
-      ([settings, card]) => {
-        setState({ ...settings, card });
+    Promise.all([load, loadingCard, readKeys(session.bucket)]).then(
+      ([settings, card, keys]) => {
+        setState({ ...settings, card, keys });
         // Others' tags come after the photos; the screen works without them.
         if (card?.own)
           readHelpers(session.bucket, card.photos, settings.species, card.site.observations, cardId).then(
@@ -177,19 +178,19 @@ function CardPage({ session, cardId, owner, back, queue }: { session: Session; c
         These photos aren't here. <a className="text-accent underline" href={back}>Go back to the start</a>.
       </Message>
     );
-  return <CardScreen session={session} about={state.about} species={state.species} card={state.card} back={back} queue={queue} helpers={helpers} />;
+  return <CardScreen session={session} about={state.about} species={state.species} keys={state.keys} card={state.card} back={back} queue={queue} helpers={helpers} />;
 }
 
 /** An upload someone shared, opened from its link. Tags save to the person's own package and go back to the owner. */
 function SharePage({ session, url, back }: { session: Session; url: string; back: string }) {
-  const [state, setState] = useState<{ card: Card; about: About; species: Species[] } | { refused: string } | 'failed' | null>(null);
+  const [state, setState] = useState<{ card: Card; about: About; species: Species[]; keys: SavedKeys | null } | { refused: string } | 'failed' | null>(null);
   useEffect(() => {
     loadConfig()
-      .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint)]))
+      .then((config) => Promise.all([loadSettings(session), loadShareCard(session, url, config.endpoint), readKeys(session.bucket)]))
       .then(
-        ([settings, card]) => {
+        ([settings, card, keys]) => {
           rememberLink(card.share.id, url, card.share.by, session.code, card.photos.length);
-          setState({ ...settings, card });
+          setState({ ...settings, card, keys });
         },
         (err) => setState(err instanceof LinkGone ? { refused: BROKEN_LINK } : err instanceof NothingToTag ? { refused: err.message } : 'failed'),
       );
@@ -206,13 +207,14 @@ function SharePage({ session, url, back }: { session: Session; url: string; back
         </a>
       </Message>
     );
-  return <CardScreen session={session} about={state.about} species={state.species} card={state.card} back={back} />;
+  return <CardScreen session={session} about={state.about} species={state.species} keys={state.keys} card={state.card} back={back} />;
 }
 
-function CardScreen({ session, about, species, card, back, queue, helpers }: {
+function CardScreen({ session, about, species, keys, card, back, queue, helpers }: {
   session: Session;
   about: About;
   species: Species[];
+  keys: SavedKeys | null;
   card: Card;
   back: string;
   queue?: QueueStep;
@@ -223,6 +225,7 @@ function CardScreen({ session, about, species, card, back, queue, helpers }: {
     <SimpleTag
       session={session}
       species={species}
+      savedKeys={keys}
       card={card}
       title={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment)}
       phoneTitle={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment, false)}

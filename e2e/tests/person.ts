@@ -16,6 +16,7 @@ export const PEOPLE = {
   oldReader: ['ola', 'Ola'],
   volunteer: ['vol', 'Val'],
   brightener: ['bri', 'Bri'],
+  keyer: ['kay', 'Kay'],
 } as const;
 
 export type Role = keyof typeof PEOPLE;

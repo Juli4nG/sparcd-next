@@ -26,6 +26,7 @@ Media/<sha256>/<original file name>   the photo or video without its camera data
 Media/<sha256>/thumb.jpg              320 px long side, no EXIF; a still frame for a video
 Media/<sha256>/view.jpg               1600 px long side, no EXIF; a still frame for a video
 shares.json                           share recipes (sharing only)
+keys.json                             the person's own Tagger keys (below)
 shared/<share id>/...                 one generated package per share
 shared/<share id>/tags/<code>.csv     one helper's tags for that share (drop box)
 tags/<deploymentID>/<code>.csv        one lab member's tags on that upload (lab tagging)
@@ -348,6 +349,25 @@ It's rewritten whenever the CSVs change.
   `uvx --with "jsonschema<4.18" frictionless validate datapackage.json`. The
   pin is needed because the 1.0 profile's `#$defs/version` reference is
   rejected by newer `jsonschema` releases.
+
+### keys.json
+
+The person's own Tagger keys, so they follow them to any computer. It isn't a
+package resource, and a bucket without it has no keys of its own yet.
+
+```json
+{ "numbers": ["Lynx rufus", "Ursus americanus", null, null, null, null], "letters": { "x": "Panthera onca", "l": null } }
+```
+
+- A species is named by its `scientificName`, or by its `observationType` for
+  the `unknown` and `blank` entries, as in `species.json`.
+- `numbers` holds keys 1 to 6 in order. A key keeps its species, however
+  common others get. null is a key still free: it takes the species tagged
+  most at the site being tagged that has no key yet, and until then shows one
+  of the lab's keyboard species, which keeps it once it's tagged.
+- `letters` are the person's own letter keys, lower-case, over the lab's
+  `keyBinding`s. null turns one of the lab's off.
+- The Tagger rewrites the whole file when a key changes.
 
 ## Writing safely
 
