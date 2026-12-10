@@ -116,9 +116,13 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const { tags } = tagging;
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
-  // The lab's blank entry is listed under its own name too (SPARC'd calls it Ghost), so looking for that name finds Blank.
+  // The lab's blank entry is listed under its own name too, so looking for that name finds it.
   const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
   const letters = useMemo(() => letterKeys(species), [species]);
+  // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its letter key.
+  const blankEntry = species.find((s) => s.observationType === 'blank');
+  const blankName = blankEntry?.name ?? 'Blank';
+  const blankLetter = blankEntry && letterOf(blankEntry, letters);
   const [query, setQuery] = useState('');
   const results = useSpeciesResults(pickable, query);
 
@@ -185,7 +189,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   }, [card, photos, focus]);
 
   const no = (i: number) => (i + 1).toLocaleString();
-  const nameOf = (t: PhotoTag) => (t.observationType === 'blank' ? 'Blank' : (byKey.get(t.key)?.name ?? (t.scientificName || 'Unknown')));
+  const nameOf = (t: PhotoTag) => (t.observationType === 'blank' ? blankName : (byKey.get(t.key)?.name ?? (t.scientificName || 'Unknown')));
   const moveTo = (i: number) => {
     // A photo seen moments ago loads and settles again before it takes tags.
     if (i !== focus) {
@@ -225,8 +229,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const apply = (tag: PhotoTag) => {
     if (!current) return;
     if (!shown) return tooEarly();
-    const note = tag.observationType === 'blank' ? `${Word} ${no(focus)} marked blank` : `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)} on ${word} ${no(focus)}`;
-    // Blank on a Blank photo changes nothing, but says it's right, so it moves on too.
+    const note = tag.observationType === 'blank' ? `${Word} ${no(focus)} marked ${blankName}` : `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)} on ${word} ${no(focus)}`;
+    // Blank on a blank photo changes nothing, but says it's right, so it moves on too.
     const after = record([current.mediaID], (list) => addTag(list, tag), note, current.mediaID) ?? tags;
     const next = nextAfterTagging(photos, after, focus, tagState(currentTags), moveOn);
     if (next !== null) moveTo(next);
@@ -261,7 +265,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     const event = had ? undefined : batch.event;
     const name = `${tag.count > 1 ? `${tag.count} × ` : ''}${nameOf(tag)}`;
     const note = isBlank
-      ? `${counts.untagged.toLocaleString()} marked blank${had ? `, ${had.toLocaleString()} kept as tagged` : ''}`
+      ? `${counts.untagged.toLocaleString()} marked ${blankName}${had ? `, ${had.toLocaleString()} kept as tagged` : ''}`
       : had === ids.length
         ? `${nameOf(tag)} was on ${what} already`
         : had
@@ -352,7 +356,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     setQuery('');
     return true;
   };
-  const blankLetter = species.find((s) => s.observationType === 'blank' && letterOf(s, letters));
 
   const photoPane = current && (
     <section key="photo" className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
@@ -612,10 +615,10 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                     aria-pressed={applied.has(NOTHING.key)}
                     className={`h-11 flex items-center justify-between gap-2 px-3 border text-left text-body font-[600] text-ink ${chosen(applied.has(NOTHING.key))} ${press} ${focusRing}`}
                   >
-                    Blank
+                    {blankName}
                     <span className="flex gap-1">
                       <Keycap>0</Keycap>
-                      {blankLetter && <Keycap>{letterOf(blankLetter, letters)}</Keycap>}
+                      {blankLetter && <Keycap>{blankLetter}</Keycap>}
                     </span>
                   </button>
                   <label className="sm:col-span-2 min-[900px]:col-span-1 min-h-8 flex items-center gap-2 pl-1 text-small text-inkSoft cursor-pointer">
@@ -644,7 +647,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           pickable={pickable}
           favorites={favorites}
           letters={letters}
-          blank={blankLetter}
+          blankName={blankName}
+          blankLetter={blankLetter}
           onPick={applyBatch}
           onClose={() => setBatching(false)}
         />

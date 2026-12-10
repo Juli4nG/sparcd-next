@@ -244,7 +244,8 @@ test('a big photo that fails to load offers Try again, which loads it', async ()
   await photoShown(2);
   expect(views.length).toBeGreaterThan(before);
 
-  await page.getByRole('button', { name: 'Blank', exact: true }).click();
+  // The lab calls its blank entry Ghost, and the button says so.
+  await page.getByRole('button', { name: 'Ghost', exact: true }).click();
   await expect(page.getByTestId('strip').getByRole('button', { name: 'Photo 2, tagged' })).toBeVisible();
   await saved();
   await expect(page.getByTestId('progress')).toContainText(`2 / ${PHOTOS} tagged`);
@@ -264,7 +265,7 @@ test('All photos shows the counts, filters, and opens a photo big', async () => 
   await expect(grid.locator('[aria-current="true"]')).toHaveAccessibleName('Photo 3');
 
   await filter('Tagged (2)').click();
-  await expect(grid.getByRole('button')).toHaveText(['Bobcat', 'Blank']);
+  await expect(grid.getByRole('button')).toHaveText(['Bobcat', 'Ghost']);
   await expect(grid.getByRole('button').first()).toHaveAccessibleName('Photo 1, Bobcat');
   await filter(`Left to tag (${PHOTOS - 2})`).click();
   await expect(grid.getByRole('button').first()).toHaveAccessibleName('Photo 3');
@@ -331,10 +332,10 @@ test('with Next photo after tagging off, tagging keeps the photo', async () => {
   await expect(moveOn).toBeChecked();
   await moveOn.uncheck();
   await page.keyboard.press('0');
-  await expect(page.getByTestId('receipt')).toContainText('Photo 3 marked blank');
+  await expect(page.getByTestId('receipt')).toContainText('Photo 3 marked Ghost');
   await expect(page.getByTestId('progress')).toContainText(`4 / ${PHOTOS} tagged`);
   await expect(page.getByText(`Photo 3 of ${PHOTOS}`)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Remove Blank from this photo' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Ghost from this photo' })).toBeVisible();
   await saved();
   // It stays off on this computer until turned back on.
   await page.reload();
@@ -390,7 +391,7 @@ test("a video the browser can't play shows its still, and tags", async () => {
   await expect(page.getByText("This video can't play in this browser.")).toBeVisible();
   await expect(page.locator('video')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
-  // The lab's name for Blank finds it.
+  // The lab's name for its blank entry finds it.
   await page.getByRole('textbox', { name: 'Filter species' }).fill('ghost');
   await page.keyboard.press('Enter');
   await saved();

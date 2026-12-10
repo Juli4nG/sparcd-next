@@ -79,10 +79,10 @@ test('after tagging every photo Blank at once, a photo opened from the grid is t
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   await page.getByRole('button', { name: 'Select all 6' }).click();
   await page.getByRole('button', { name: /^Tag selected/ }).click();
-  await page.getByRole('dialog').getByRole('button', { name: /^Blank/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Ghost( \(|$)/ }).click();
   await expect(page.getByTestId('progress')).toContainText('6 / 6 tagged');
 
-  await grid.getByRole('button', { name: 'Photo 3, Blank' }).click();
+  await grid.getByRole('button', { name: 'Photo 3, Ghost' }).click();
   await showing('Photo 3', 6);
   await page.getByRole('button', { name: 'Next photo' }).click();
   await showing('Photo 4', 6);
@@ -124,7 +124,7 @@ test('Space plays a video, and never presses again the button clicked last', asy
   // A species clicked on photo 2 moves on to the video; Space there plays it, and tags nothing.
   await page.keyboard.press('ArrowLeft');
   await showing('Photo 2', 6);
-  await page.getByRole('button', { name: 'Blank', exact: true }).click();
+  await page.getByRole('button', { name: 'Ghost', exact: true }).click();
   await showing('Video 3', 6);
   await page.locator('video').evaluate((v: HTMLVideoElement) => (v.muted = true));
   await page.keyboard.press(' ');

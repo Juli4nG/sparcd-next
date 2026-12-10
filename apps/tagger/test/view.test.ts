@@ -75,7 +75,7 @@ const media = (n: number): Media => ({
 const coyote: PhotoTag = { key: 'Canis latrans', observationType: 'animal', scientificName: 'Canis latrans', count: 1 };
 const deer: PhotoTag = { key: 'Odocoileus', observationType: 'animal', scientificName: 'Odocoileus', count: 2 };
 const fox: PhotoTag = { key: 'Vulpes', observationType: 'animal', scientificName: 'Vulpes', count: 1 };
-const names: Record<string, string> = { 'Canis latrans': 'Coyote', Odocoileus: 'Mule deer', Vulpes: 'Gray fox' };
+const names: Record<string, string> = { 'Canis latrans': 'Coyote', Odocoileus: 'Mule deer', Vulpes: 'Gray fox', blank: 'Ghost' };
 const nameOf = (t: PhotoTag) => names[t.key];
 
 describe('grid', () => {
@@ -97,10 +97,10 @@ describe('grid', () => {
     expect(filtered(photos, tags, 'all')).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('labels a tile with its first species, and +N for more', () => {
+  it('labels a tile with its first species, and +N for more; a blank photo by the lab\'s name for blank', () => {
     expect(tileLabel(undefined, nameOf)).toBe('');
     expect(tileLabel([], nameOf)).toBe('');
-    expect(tileLabel([NOTHING], nameOf)).toBe('Blank');
+    expect(tileLabel([NOTHING], nameOf)).toBe('Ghost');
     expect(tileLabel([coyote], nameOf)).toBe('Coyote');
     expect(tileLabel([deer, coyote], nameOf)).toBe('Mule deer +1');
     expect(tileLabel([deer, coyote, fox], nameOf)).toBe('Mule deer +2');

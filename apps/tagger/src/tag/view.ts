@@ -120,10 +120,9 @@ export function filtered(photos: Media[], tags: Map<string, PhotoTag[]>, filter:
   return out;
 }
 
-/** "Coyote", "Coyote +1", or "Blank"; empty for an untagged photo. */
+/** "Coyote", "Coyote +1", or the lab's name for blank; empty for an untagged photo. */
 export function tileLabel(tags: PhotoTag[] | undefined, nameOf: (t: PhotoTag) => string): string {
   if (!tags?.length) return '';
-  if (tagState(tags) === 'nothing') return 'Blank';
   return tags.length > 1 ? `${nameOf(tags[0])} +${tags.length - 1}` : nameOf(tags[0]);
 }
 

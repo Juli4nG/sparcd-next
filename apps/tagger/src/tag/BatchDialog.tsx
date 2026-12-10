@@ -3,21 +3,21 @@ import type { Species } from '@sparcd/bucket';
 import { Dialog, DialogHeader, focusRing, press } from '@sparcd/auth-ui';
 import { NOTHING, speciesKey, speciesTag, type PhotoTag } from '../data/tags';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
-import { letterOf } from './keys';
 import type { BatchCounts } from './select';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 
 const NO_TAGS = new Set<string>();
 
 /** One answer for every photo selected. The lines under the title say what happens to the ones already tagged. */
-export function BatchDialog({ what, counts, oneBurst, pickable, favorites, letters, blank, onPick, onClose }: {
+export function BatchDialog({ what, counts, oneBurst, pickable, favorites, letters, blankName, blankLetter, onPick, onClose }: {
   what: string;
   counts: BatchCounts;
   oneBurst: boolean;
   pickable: Species[];
   favorites: Species[];
   letters: Map<string, Species>;
-  blank: Species | undefined;
+  blankName: string;
+  blankLetter: string | null | undefined;
   onPick: (tag: PhotoTag) => void;
   onClose: () => void;
 }) {
@@ -64,7 +64,9 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
               {n(counts.tagged)} already tagged. {counts.tagged === 1 ? 'It keeps its tags' : 'They keep their tags'} and the species is added.
             </li>
           )}
-          {counts.blank > 0 && <li>{n(counts.blank)} marked blank. A species replaces Blank.</li>}
+          {counts.blank > 0 && <li>
+              {n(counts.blank)} marked {blankName}. A species replaces {blankName}.
+            </li>}
           {oneBurst && <li className="text-small text-inkSoft">This is one whole burst, so its tags are saved as one event.</li>}
         </ul>
         <div className="flex items-center justify-between gap-3">
@@ -90,14 +92,14 @@ export function BatchDialog({ what, counts, oneBurst, pickable, favorites, lette
               className={`min-h-11 flex items-center justify-between gap-2 px-3 border text-left text-body font-[600] text-ink disabled:text-inkMute ${chosen(false)} ${press} ${focusRing}`}
             >
               <span>
-                Blank{' '}
+                {blankName}{' '}
                 {counts.untagged < counts.all && (
                   <span className="font-[400] text-inkSoft">{noBlank ? '(all are tagged)' : `(only the ${n(counts.untagged)} not tagged yet)`}</span>
                 )}
               </span>
               <span className="flex gap-1">
                 <Keycap>0</Keycap>
-                {blank && <Keycap>{letterOf(blank, letters)}</Keycap>}
+                {blankLetter && <Keycap>{blankLetter}</Keycap>}
               </span>
             </button>
             <div role="group" aria-label="All species" className="flex flex-col gap-1.5">
