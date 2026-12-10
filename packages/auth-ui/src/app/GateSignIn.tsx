@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { Connection } from '../Connection';
 import { loadPersistedConnection, saveSharedConnection } from '../session';
-import { S3Error, keepSignIn, signIn, type Config, type Session } from '@sparcd/bucket';
+import { S3Error, saveSignIn, signIn, type Config, type Session } from '@sparcd/bucket';
 
 /** The Field Notebook sign-in, checked against the gate's /-/whoami. `note` says what opens after it. */
 export function GateSignIn({
@@ -34,7 +34,7 @@ export function GateSignIn({
         }
       }}
       onConnect={(c, keep) => {
-        keepSignIn(keep);
+        saveSignIn(c.accessKey, c.secretKey, keep);
         saveSharedConnection(c, keep);
         onSignedIn(session.current!);
       }}

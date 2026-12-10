@@ -1,5 +1,5 @@
 import { AwsClient } from 'aws4fetch';
-import { S3Error, loadConfig, type Session } from '@sparcd/bucket';
+import { S3Error, loadConfig, savedSignIn, type Session } from '@sparcd/bucket';
 
 /**
  * Photo PUTs spread round-robin over the gate's extra ports (8443-8449) next
@@ -13,7 +13,6 @@ const SHARD_PUT_MS = 120_000;
 const MAX_ATTEMPTS = 5;
 const BASE_BACKOFF_MS = 500;
 /** `@sparcd/bucket` keeps this browser session's login here. */
-const SIGNIN_KEY = 'sparcd-next.signin';
 
 const encode = (s: string) =>
   encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -34,7 +33,7 @@ export async function openShards(session: Session): Promise<Shards> {
       live: () => 1,
       put: async (key, body, sha256, contentType) => void (await session.bucket.putObject(key, body, { contentType, sha256 })),
     };
-  const { login, password } = JSON.parse(sessionStorage.getItem(SIGNIN_KEY)!) as { login: string; password: string };
+  const { login, password } = savedSignIn()!;
   const aws = new AwsClient({ accessKeyId: login, secretAccessKey: password, service: 's3', region: 'us-east-1', retries: 0 });
   const host = location.hostname;
   const shards: Shard[] = [

@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { loadConfig, restoreSession, signOut, type Config, type Session } from '@sparcd/bucket';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { forgetTabSignIn, loadConfig, restoreSession, savedSignIn, signOut, type Config, type Session } from '@sparcd/bucket';
 import { BrandSwitcher } from '../BrandSwitcher';
 import { ConnectionChip } from '../ConnectionChip';
 import { clearSharedConnection, joinKeptConnection, loadSessionConnection, subscribeSharedConnection } from '../session';
 import { loadSharedTheme, saveSharedTheme, type Theme } from '../theme';
 import { GateSignIn } from './GateSignIn';
+import { bigSecondary } from './look';
 import { PawTrail } from './Paw';
 import { SettingChoice, Settings } from './Settings';
 
@@ -67,6 +68,8 @@ export function Shell({
   children: (session: Session, signOut: () => void) => ReactNode;
 }) {
   const [start, setStart] = useState<Start | null>(null);
+  const shown = useRef(start);
+  shown.current = start;
   const [theme, setTheme] = useTheme();
 
   useEffect(() => {
@@ -78,16 +81,38 @@ export function Shell({
       })
       .catch(() => setStart({ failed: true }));
     // Logging out in one tab logs out every open tab, including duplicates that copied this one's sign-in.
+    // One account per browser: someone else signing in, in another tab, signs this tab out too.
     return subscribeSharedConnection((cfg) => {
-      if (cfg) return;
-      signOut();
-      setStart((s) => (s && 'config' in s ? { config: s.config, session: null } : s));
+      const s = shown.current;
+      if (!s || !('config' in s) || !s.session || s.session.code === cfg?.accessKey.trim().toLowerCase()) return;
+      forgetTabSignIn();
+      setStart({ config: s.config, session: null });
     }, () => null);
   }, []);
 
   if (!start) return <Message>Loading…</Message>;
   if ('failed' in start)
-    return <Message warn>We couldn't reach the server. Check your internet connection, then reload the page.</Message>;
+    return (
+      <Message
+        warn
+        action={
+          savedSignIn() && (
+            <button
+              onClick={() => {
+                signOut();
+                clearSharedConnection();
+                location.reload();
+              }}
+              className={bigSecondary}
+            >
+              Sign out
+            </button>
+          )
+        }
+      >
+        We couldn't reach the server. Check your internet connection, then reload the page.
+      </Message>
+    );
   const { config, session } = start;
   if (!session) return <GateSignIn config={config} toolName={toolName} note={signInNote} onSignedIn={(s) => setStart({ config, session: s })} />;
 
@@ -121,13 +146,14 @@ export function Shell({
   );
 }
 
-export function Message({ children, warn }: { children: ReactNode; warn?: boolean }) {
+export function Message({ children, warn, action }: { children: ReactNode; warn?: boolean; action?: ReactNode }) {
   return (
     <div className="h-full grid place-content-center justify-items-center gap-5 p-8 bg-paper">
       {!warn && <PawTrail />}
       <p role={warn ? 'alert' : 'status'} className={`text-body max-w-[36rem] text-center ${warn ? 'text-warn' : 'text-inkSoft'}`}>
         {children}
       </p>
+      {action}
     </div>
   );
 }

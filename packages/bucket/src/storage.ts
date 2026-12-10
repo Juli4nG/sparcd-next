@@ -254,15 +254,75 @@ export type Session = {
   gate: (path: string, options?: SendOptions) => Promise<Response>;
 };
 
-/** This browser session's login, in sessionStorage; with Keep me signed in, in localStorage too until Logout. */
+/**
+ * The one saved sign-in, written in one step: in localStorage when kept on this computer, else in this tab's
+ * sessionStorage. `rev` is the logout revision it was made under; a Logout anywhere raises the revision, so an
+ * older record, such as a reopened tab's copy, never signs anyone in again.
+ */
+type SavedSignIn = { login: string; password: string; keep: boolean; rev: number };
 const SIGNIN_KEY = 'sparcd-next.signin';
+const LOGOUT_KEY = 'sparcd-next.logout';
 
-/** The login kept on this computer, or null. Storage can throw when the browser blocks it. */
-function keptSignIn(): string | null {
+/** The browser's storage, or null under Node or when the browser blocks it. */
+function store(kind: 'localStorage' | 'sessionStorage'): Storage | null {
   try {
-    return globalThis.localStorage?.getItem(SIGNIN_KEY) ?? null;
+    return globalThis[kind] ?? null;
   } catch {
     return null;
+  }
+}
+
+function logoutRev(): number {
+  try {
+    return Number(store('localStorage')?.getItem(LOGOUT_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function read(kind: 'localStorage' | 'sessionStorage'): SavedSignIn | null {
+  try {
+    const saved = JSON.parse(store(kind)?.getItem(SIGNIN_KEY) ?? 'null') as SavedSignIn | null;
+    return saved?.rev === logoutRev() ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The saved sign-in, if no Logout came after it. This tab's own comes first. */
+const saved = (): SavedSignIn | null => read('sessionStorage') ?? read('localStorage');
+
+/** The login and password this browser is signed in with: the gate's extra ports sign with them too. */
+export function savedSignIn(): { login: string; password: string } | null {
+  const s = saved();
+  return s && { login: s.login, password: s.password };
+}
+
+/** Saves a sign-in that just worked: on this computer until Logout when `keep`, else for this tab only. One account per browser, so it replaces any other. */
+export function saveSignIn(login: string, password: string, keep: boolean): void {
+  const record: SavedSignIn = { login: login.trim().toLowerCase(), password: password.trim(), keep, rev: logoutRev() };
+  try {
+    store(keep ? 'localStorage' : 'sessionStorage')?.setItem(SIGNIN_KEY, JSON.stringify(record));
+    store(keep ? 'sessionStorage' : 'localStorage')?.removeItem(SIGNIN_KEY);
+  } catch {}
+}
+
+/** Forgets this tab's own copy, for a tab that another account or a Logout elsewhere has signed out. */
+export function forgetTabSignIn(): void {
+  try {
+    store('sessionStorage')?.removeItem(SIGNIN_KEY);
+  } catch {}
+}
+
+/** Removes `record` where it's stored, and nothing else: a stale tab's failure must not drop another's sign-in. */
+function forget(record: SavedSignIn): void {
+  for (const kind of ['sessionStorage', 'localStorage'] as const) {
+    const there = read(kind);
+    if (there?.login === record.login && there.password === record.password && there.rev === record.rev) {
+      try {
+        store(kind)?.removeItem(SIGNIN_KEY);
+      } catch {}
+    }
   }
 }
 
@@ -278,8 +338,6 @@ export async function signIn(config: Config, login: string, password: string): P
     who = { name: login, code: login, bucket: `${config.bucketPrefix}${login}`, settingsBucket: config.settingsBucket! };
     await ok(await connection.send(`/${encode(who.bucket)}`, { query: { 'list-type': '2', 'max-keys': '1' } }));
   }
-  // Absent under Node (tests, scripts).
-  globalThis.sessionStorage?.setItem(SIGNIN_KEY, JSON.stringify({ login, password }));
   return {
     name: who.name,
     code: who.code,
@@ -290,34 +348,30 @@ export async function signIn(config: Config, login: string, password: string): P
   };
 }
 
-/** Keeps the login of the last `signIn` on this computer until `signOut`, or, with `false`, only for this browser session. */
-export function keepSignIn(keep: boolean): void {
-  const saved = globalThis.sessionStorage?.getItem(SIGNIN_KEY);
-  try {
-    if (keep && saved) globalThis.localStorage?.setItem(SIGNIN_KEY, saved);
-    else globalThis.localStorage?.removeItem(SIGNIN_KEY);
-  } catch {}
-}
-
 /**
- * Signs in again from this browser session's login, or the one kept on this computer (`kept`), or returns null.
- * `password` is the one it signed in with.
+ * Signs in again from the saved sign-in, or returns null. It writes nothing back, and a Logout while it runs wins.
+ * `kept` says it came from this computer rather than this tab, and `password` is the one it used.
  */
 export async function restoreSession(config: Config): Promise<{ session: Session; password: string; kept: boolean } | null> {
-  const fromTab = globalThis.sessionStorage?.getItem(SIGNIN_KEY);
-  const saved = fromTab ?? keptSignIn();
-  if (!saved) return null;
-  const { login, password } = JSON.parse(saved) as { login: string; password: string };
+  const record = saved();
+  if (!record) return null;
+  let session: Session;
   try {
-    return { session: await signIn(config, login, password), password, kept: !fromTab };
+    session = await signIn(config, record.login, record.password);
   } catch (err) {
     if (!(err instanceof S3Error && err.status === 403)) throw err;
-    signOut();
+    forget(record);
     return null;
   }
+  return record.rev === logoutRev() ? { session, password: record.password, kept: record.keep } : null;
 }
 
+/** Logout: every saved sign-in in this browser stops working, in every tab and on the next visit. */
 export function signOut(): void {
-  globalThis.sessionStorage?.removeItem(SIGNIN_KEY);
-  keepSignIn(false);
+  try {
+    const local = store('localStorage');
+    local?.setItem(LOGOUT_KEY, String(logoutRev() + 1));
+    local?.removeItem(SIGNIN_KEY);
+  } catch {}
+  forgetTabSignIn();
 }

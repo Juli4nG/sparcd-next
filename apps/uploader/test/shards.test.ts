@@ -19,7 +19,7 @@ let calls: Call[];
 /** Stubs the page: its sign-in, its host name, and `fetch`, which answers per request and never leaves the process. */
 function page(answer: (c: Call) => Answer = () => 200) {
   calls = [];
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'sparcd-next.signin' ? JSON.stringify({ login: 'ana', password: 'pw' }) : null) });
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'sparcd-next.signin' ? JSON.stringify({ login: 'ana', password: 'pw', keep: false, rev: 0 }) : null) });
   vi.stubGlobal('location', { hostname: HOST, origin: `https://${HOST}` });
   vi.stubGlobal('fetch', async (req: Request) => {
     const url = new URL(req.url);

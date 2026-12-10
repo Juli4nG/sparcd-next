@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { S3Error, keepSignIn, restoreSession, signIn, signOut, type Config } from '../src';
+import { S3Error, restoreSession, saveSignIn, savedSignIn, signIn, signOut, type Config } from '../src';
 import { fakeS3 } from './fakeS3';
 
 const gate: Config = { gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' };
@@ -116,31 +116,65 @@ describe('staying signed in', () => {
     tab = store();
     vi.stubGlobal('sessionStorage', tab);
   };
+  const signin = () => tab.items.get('sparcd-next.signin') ?? computer.items.get('sparcd-next.signin');
 
   it('keeps the login on this computer only when asked, and Logout clears it', async () => {
-    await signIn(gate, 'ana', 'pw');
-    keepSignIn(false);
+    saveSignIn('Ana ', 'pw', false);
+    expect(computer.items.has('sparcd-next.signin')).toBe(false);
     reopen();
     expect(await restoreSession(gate)).toBeNull();
 
-    await signIn(gate, 'ana', 'pw');
-    keepSignIn(true);
+    saveSignIn('ana', 'pw', true);
+    expect(tab.items.has('sparcd-next.signin')).toBe(false);
     reopen();
     const restored = await restoreSession(gate);
     expect([restored?.session.code, restored?.password, restored?.kept]).toEqual(['ana', 'pw', true]);
-    expect((await restoreSession(gate))?.kept).toBe(false);
 
     signOut();
-    expect([tab.items.size, computer.items.size]).toEqual([0, 0]);
+    expect(signin()).toBeUndefined();
     expect(await restoreSession(gate)).toBeNull();
   });
 
-  it('signs out, from both, when the kept password no longer works', async () => {
-    await signIn(gate, 'ana', 'pw');
-    keepSignIn(true);
+  it('writes nothing back when restoring, and a Logout while it runs wins', async () => {
+    saveSignIn('ana', 'pw', true);
+    const kept = computer.items.get('sparcd-next.signin');
+    expect(await restoreSession(gate)).not.toBeNull();
+    expect([tab.items.size, computer.items.get('sparcd-next.signin')]).toEqual([0, kept]);
+
+    let answer: (() => void) | undefined;
+    vi.stubGlobal('fetch', async (req: Request) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return s3.fetch(req);
+    });
+    const restoring = restoreSession(gate);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    signOut();
+    answer!();
+    expect(await restoring).toBeNull();
+    expect(signin()).toBeUndefined();
+  });
+
+  it('never signs in from a copy made before a Logout, such as a reopened tab\'s', async () => {
+    saveSignIn('ana', 'pw', false);
+    const copy = tab.items.get('sparcd-next.signin')!;
+    signOut();
+    tab.items.set('sparcd-next.signin', copy);
+    expect(savedSignIn()).toBeNull();
+    expect(await restoreSession(gate)).toBeNull();
+    expect(s3.requests).toHaveLength(0);
+  });
+
+  it('a 403 forgets only the login that failed, never another one saved since', async () => {
+    saveSignIn('bob', 'good', true);
+    tab.items.set('sparcd-next.signin', JSON.stringify({ login: 'ana', password: 'old', keep: false, rev: 0 }));
+    s3.failures.push(403);
+    expect(await restoreSession(gate)).toBeNull();
+    expect(tab.items.has('sparcd-next.signin')).toBe(false);
+    expect(savedSignIn()).toEqual({ login: 'bob', password: 'good' });
+
     reopen();
     s3.failures.push(403);
     expect(await restoreSession(gate)).toBeNull();
-    expect([tab.items.size, computer.items.size]).toEqual([0, 0]);
+    expect(savedSignIn()).toBeNull();
   });
 });

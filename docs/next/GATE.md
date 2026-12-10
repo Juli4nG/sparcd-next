@@ -24,12 +24,14 @@ people store and CLI.
 - The CLI makes passwords of four common words joined by hyphens
   (`maple-river-stone-cloud`). They're easy to read aloud over the phone, at
   about 40 bits or more.
-- The apps keep `{ login, password }` in `sessionStorage` under
-  `sparcd-next.signin`, so a person stays signed in for the browser session.
-  With "Keep me signed in on this computer", ticked by default, they keep it
-  in `localStorage` under the same key too, so it outlasts closing the
-  browser. Logout clears both, in every open tab. The apps share it because
-  they're served from one origin.
+- The apps keep one record, `{ login, password, keep, rev }`, under
+  `sparcd-next.signin`: in `localStorage` with "Keep me signed in on this
+  computer", ticked by default, so it outlasts closing the browser, else in
+  the tab's `sessionStorage`. A new sign-in replaces it: one account per
+  browser, and a tab signed in as someone else goes back to the sign-in form.
+- `rev` is the logout revision, `sparcd-next.logout` in `localStorage`. Logout
+  raises it, so no older record signs anyone in again, in any tab. The apps
+  share all this because they're served from one origin.
 
 ## Where things are
 
