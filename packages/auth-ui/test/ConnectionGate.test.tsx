@@ -35,7 +35,18 @@ describe('Connection in gate mode', () => {
     fill('ana', 'pw');
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() => expect(onConnect).toHaveBeenCalled());
-    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ endpoint: window.location.origin, accessKey: 'ana', secretKey: 'pw' }), false);
+    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ endpoint: window.location.origin, accessKey: 'ana', secretKey: 'pw' }), true);
+  });
+
+  it('keeps the sign-in on this computer unless the box is unticked', async () => {
+    const onConnect = vi.fn();
+    render(<Connection toolName="Uploader" gate onConnect={onConnect} onTestConnection={() => Promise.resolve({ ok: true })} />);
+    const keep = screen.getByLabelText('Keep me signed in on this computer') as HTMLInputElement;
+    expect(keep.checked).toBe(true);
+    fireEvent.click(keep);
+    fill('ana', 'pw');
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ accessKey: 'ana' }), false));
   });
 
   it('says the login name and password did not work when the check is rejected, and does not connect', async () => {

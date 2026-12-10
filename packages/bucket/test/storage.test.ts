@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { S3Error, signIn, type Config } from '../src';
+import { S3Error, keepSignIn, restoreSession, signIn, signOut, type Config } from '../src';
 import { fakeS3 } from './fakeS3';
 
 const gate: Config = { gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' };
@@ -94,5 +94,53 @@ describe('storage', () => {
     expect(a.searchParams.get('X-Amz-Expires')).toBe('7200');
     const week = new URL(await bucket.presignGet('shared/k3/datapackage.json', { expiresSeconds: 604_800 }));
     expect(week.searchParams.get('X-Amz-Expires')).toBe('604800');
+  });
+});
+
+describe('staying signed in', () => {
+  const store = () => {
+    const items = new Map<string, string>();
+    return { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k), items };
+  };
+  let tab: ReturnType<typeof store>;
+  let computer: ReturnType<typeof store>;
+  beforeEach(() => {
+    tab = store();
+    computer = store();
+    vi.stubGlobal('sessionStorage', tab);
+    vi.stubGlobal('localStorage', computer);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  /** The browser closed and opened again: the tab's storage is gone, the computer's stays. */
+  const reopen = () => {
+    tab = store();
+    vi.stubGlobal('sessionStorage', tab);
+  };
+
+  it('keeps the login on this computer only when asked, and Logout clears it', async () => {
+    await signIn(gate, 'ana', 'pw');
+    keepSignIn(false);
+    reopen();
+    expect(await restoreSession(gate)).toBeNull();
+
+    await signIn(gate, 'ana', 'pw');
+    keepSignIn(true);
+    reopen();
+    const restored = await restoreSession(gate);
+    expect([restored?.session.code, restored?.password, restored?.kept]).toEqual(['ana', 'pw', true]);
+    expect((await restoreSession(gate))?.kept).toBe(false);
+
+    signOut();
+    expect([tab.items.size, computer.items.size]).toEqual([0, 0]);
+    expect(await restoreSession(gate)).toBeNull();
+  });
+
+  it('signs out, from both, when the kept password no longer works', async () => {
+    await signIn(gate, 'ana', 'pw');
+    keepSignIn(true);
+    reopen();
+    s3.failures.push(403);
+    expect(await restoreSession(gate)).toBeNull();
+    expect([tab.items.size, computer.items.size]).toEqual([0, 0]);
   });
 });

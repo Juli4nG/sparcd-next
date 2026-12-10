@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { loadConfig, restoreSession, signOut, type Config, type Session } from '@sparcd/bucket';
 import { BrandSwitcher } from '../BrandSwitcher';
 import { ConnectionChip } from '../ConnectionChip';
-import { clearSharedConnection, loadSessionConnection, subscribeSharedConnection } from '../session';
+import { clearSharedConnection, joinKeptConnection, loadSessionConnection, subscribeSharedConnection } from '../session';
 import { loadSharedTheme, saveSharedTheme, type Theme } from '../theme';
 import { GateSignIn } from './GateSignIn';
 import { PawTrail } from './Paw';
@@ -44,7 +44,8 @@ type Start = { config: Config; session: Session | null } | { failed: true };
 
 /**
  * Sign-in, then the header and the app. The sign-in lives in this tab's
- * sessionStorage, so it carries between the apps.
+ * sessionStorage, so it carries between the apps, and with Keep me signed in
+ * in localStorage too, so it outlasts closing the browser until Logout.
  * `beforeSignOut` lets an app finish its work first; `busy` blocks signing out.
  * `settings` adds the app's own choices to the header's Settings, after Appearance.
  * `signInNote` tells someone signing in what opens after.
@@ -70,7 +71,11 @@ export function Shell({
 
   useEffect(() => {
     loadConfig()
-      .then(async (config) => setStart({ config, session: await restoreSession(config) }))
+      .then(async (config) => {
+        const restored = await restoreSession(config);
+        if (restored?.kept) joinKeptConnection(restored.password);
+        setStart({ config, session: restored?.session ?? null });
+      })
       .catch(() => setStart({ failed: true }));
     // Logging out in one tab logs out every open tab, including duplicates that copied this one's sign-in.
     return subscribeSharedConnection((cfg) => {

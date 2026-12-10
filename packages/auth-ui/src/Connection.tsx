@@ -13,7 +13,8 @@ export type ConnectionProps = {
    *  here; the field always starts blank regardless. */
   initialConfig?: Partial<S3Config>;
   /** `remember` reflects the "Remember me" checkbox at submit time — the
-   *  caller decides what to persist (never the secret key) based on it. */
+   *  caller decides what to persist (never the secret key) based on it.
+   *  Behind the gate the box is "Keep me signed in on this computer". */
   onConnect: (config: S3Config, remember: boolean) => void;
   /** When provided and the browser is online, a read-only connectivity/
    *  credential check runs before `onConnect` — see `testConnection` in
@@ -63,7 +64,8 @@ export function Connection({
   // Reflects reality by default: pre-filled fields mean a connection is
   // already being remembered, so the box starts checked to match — not an
   // opt-in surprise for anyone already relying on the pre-fill today.
-  const [remember, setRemember] = useState(!!(gate ? initialConfig?.accessKey : initialConfig?.endpoint));
+  // Behind the gate it starts ticked: volunteers tag on their own computers, and an overnight restart shouldn't sign them out.
+  const [remember, setRemember] = useState(gate || !!initialConfig?.endpoint);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   // Overrides are undefined until the user explicitly sets one.
@@ -329,11 +331,11 @@ export function Connection({
               onChange={(e) => setRemember(e.target.checked)}
               disabled={pending}
             />
-            {gate ? 'Remember login name on this device' : <>Remember endpoint &amp; access key on this device</>}
+            {gate ? 'Keep me signed in on this computer' : <>Remember endpoint &amp; access key on this device</>}
           </label>
           <p id={rememberHelpId} className="font-body text-small text-inkMute italic">
             {gate
-              ? "(Don't set remember login name if on a public computer)"
+              ? 'Untick this on a computer other people use.'
               : <>(Don't set remember endpoint &amp; access key if on a public computer)</>}
           </p>
         </div>

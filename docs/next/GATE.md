@@ -26,7 +26,10 @@ people store and CLI.
   about 40 bits or more.
 - The apps keep `{ login, password }` in `sessionStorage` under
   `sparcd-next.signin`, so a person stays signed in for the browser session.
-  Both apps share it because they're served from one origin.
+  With "Keep me signed in on this computer", ticked by default, they keep it
+  in `localStorage` under the same key too, so it outlasts closing the
+  browser. Logout clears both, in every open tab. The apps share it because
+  they're served from one origin.
 
 ## Where things are
 

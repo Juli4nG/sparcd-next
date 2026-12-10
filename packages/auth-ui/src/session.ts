@@ -279,6 +279,17 @@ export function loadSessionConnection(): S3Config | null {
 }
 
 /**
+ * Takes up a sign-in kept on this computer, after the browser was closed, as this tab's live connection, under the
+ * sign-in that made it: a tab with no live connection never hears a Logout from the others.
+ */
+export function joinKeptConnection(secretKey: string): void {
+  const persisted = loadPersistedConnection();
+  const latest = currentHead();
+  if (liveConfig || !persisted || !latest?.connected) return;
+  accept(latest, { ...persisted, secretKey }, false);
+}
+
+/**
  * Stashes the full config (secret included) in this tab's sessionStorage,
  * live-relays it to any other tab open right now — nothing secret ever hits
  * localStorage — and, only when `remember` is true, persists the non-secret

@@ -64,6 +64,7 @@ export {
   loadConfig,
   signIn,
   restoreSession,
+  keepSignIn,
   signOut,
   sha256Hex,
   etagOf,

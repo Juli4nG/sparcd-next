@@ -254,7 +254,17 @@ export type Session = {
   gate: (path: string, options?: SendOptions) => Promise<Response>;
 };
 
+/** This browser session's login, in sessionStorage; with Keep me signed in, in localStorage too until Logout. */
 const SIGNIN_KEY = 'sparcd-next.signin';
+
+/** The login kept on this computer, or null. Storage can throw when the browser blocks it. */
+function keptSignIn(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(SIGNIN_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** Throws `S3Error` with status 403 for a wrong login or password. */
 export async function signIn(config: Config, login: string, password: string): Promise<Session> {
@@ -280,13 +290,26 @@ export async function signIn(config: Config, login: string, password: string): P
   };
 }
 
-/** Signs in again from this browser session's saved login, or returns null. */
-export async function restoreSession(config: Config): Promise<Session | null> {
+/** Keeps the login of the last `signIn` on this computer until `signOut`, or, with `false`, only for this browser session. */
+export function keepSignIn(keep: boolean): void {
   const saved = globalThis.sessionStorage?.getItem(SIGNIN_KEY);
+  try {
+    if (keep && saved) globalThis.localStorage?.setItem(SIGNIN_KEY, saved);
+    else globalThis.localStorage?.removeItem(SIGNIN_KEY);
+  } catch {}
+}
+
+/**
+ * Signs in again from this browser session's login, or the one kept on this computer (`kept`), or returns null.
+ * `password` is the one it signed in with.
+ */
+export async function restoreSession(config: Config): Promise<{ session: Session; password: string; kept: boolean } | null> {
+  const fromTab = globalThis.sessionStorage?.getItem(SIGNIN_KEY);
+  const saved = fromTab ?? keptSignIn();
   if (!saved) return null;
   const { login, password } = JSON.parse(saved) as { login: string; password: string };
   try {
-    return await signIn(config, login, password);
+    return { session: await signIn(config, login, password), password, kept: !fromTab };
   } catch (err) {
     if (!(err instanceof S3Error && err.status === 403)) throw err;
     signOut();
@@ -296,4 +319,5 @@ export async function restoreSession(config: Config): Promise<Session | null> {
 
 export function signOut(): void {
   globalThis.sessionStorage?.removeItem(SIGNIN_KEY);
+  keepSignIn(false);
 }
