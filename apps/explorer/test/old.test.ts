@@ -733,6 +733,28 @@ describe("the old storage's server", () => {
     expect(urls.map((u) => [u.searchParams.get('delimiter'), u.searchParams.get('continuation-token')])).toEqual([['/', null], ['/', 'next']]);
   });
 
+  it('gives up on a listing that stalls, so a check over kept data ends', async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_req: Request, init: RequestInit) =>
+          new Promise((_, reject) => {
+            const stop = () => reject(init.signal!.reason);
+            if (init.signal!.aborted) stop();
+            else init.signal!.addEventListener('abort', stop);
+          }),
+      ),
+    );
+    const server = new OldServer('https://old.example.org', 'oldlogin', 'oldpass', new AbortController().signal);
+    const listed = server.listFiles('sparcd-x', 'u/');
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    deadline.abort(new DOMException('stalled', 'TimeoutError'));
+    await expect(listed).rejects.toThrow('stalled');
+    timeout.mockRestore();
+  });
+
   it('signs a photo link the same all hour, so the browser reuses what it fetched', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const server = new OldServer('https://old.example.org', 'oldlogin', 'oldpass', new AbortController().signal);

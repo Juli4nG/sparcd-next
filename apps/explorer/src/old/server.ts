@@ -21,6 +21,13 @@ export const isOutOfReach = (err: unknown) => err instanceof TypeError || (err i
 /** An object as read: its text and ETag; `'same'` when it still has the ETag asked with; null when it isn't there. */
 export type Read = { text: string; etag: string } | 'same' | null;
 
+/**
+ * A listing page is a few kilobytes, so one this slow has stalled. Without a
+ * deadline a stalled check would say "Checking…" forever over kept data.
+ * File reads get none: a big media.csv on a slow line can take minutes.
+ */
+const LIST_MS = 30_000;
+
 /** How long a photo link works. Signed on the hour, so it has an hour left at least. */
 const LINK_SECONDS = 7200;
 
@@ -73,7 +80,8 @@ export class OldServer {
     let token = '';
     do {
       const query: Record<string, string> = { 'list-type': '2', prefix, delimiter: '/', ...(token ? { 'continuation-token': token } : {}) };
-      const res = await this.get(this.url(bucket, undefined, query), {}, signal);
+      const deadline = AbortSignal.timeout(LIST_MS);
+      const res = await this.get(this.url(bucket, undefined, query), {}, signal ? AbortSignal.any([signal, deadline]) : deadline);
       if (!res.ok) throw new OldError(res.status);
       const xml = await res.text();
       folders.push(...xmlValues(xml, 'Prefix').filter((p) => p !== prefix));
