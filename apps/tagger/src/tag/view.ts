@@ -11,8 +11,11 @@ export type Kinds = 'photo' | 'video' | 'both';
 export const kindsOf = (videos: number, all: number): Kinds => (!videos ? 'photo' : videos === all ? 'video' : 'both');
 const WORDS = { photo: ['photo', 'photos'], video: ['video', 'videos'], both: ['photo or video', 'photos and videos'] };
 
+/** "photo", "videos", or "photos and videos", for `n` of them. */
+export const itemWord = (n: number, kinds: Kinds): string => WORDS[kinds][n === 1 ? 0 : 1];
+
 /** "1 photo", "14 videos", or "32 photos and videos". */
-export const itemCount = (n: number, kinds: Kinds): string => `${n.toLocaleString()} ${WORDS[kinds][n === 1 ? 0 : 1]}`;
+export const itemCount = (n: number, kinds: Kinds): string => `${n.toLocaleString()} ${itemWord(n, kinds)}`;
 
 /**
  * Where tagging photo `from` moves to when "Next photo after tagging" is on. An untagged photo moves to the

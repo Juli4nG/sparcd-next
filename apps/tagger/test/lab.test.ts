@@ -76,14 +76,29 @@ describe('in a lab', () => {
   const save = async (id: string, tags: PhotoTag[]) =>
     saveTags(ben, { personName: 'Ben', lab }, (await loadLabCard(ben, 'ana', JUNIPER, SPECIES))!, [id], () => tags, () => '2026-11-19T09:00:00-07:00');
 
-  it("lists everyone's uploads, newest first, with whose they are and this person's progress", async () => {
+  it("lists everyone's uploads, newest first, with whose they are, their progress and what this person tagged", async () => {
     await ana.bucket.putText(labTagsKey(JUNIPER, 'ben'), serializeTable('observations', rows(a, 'ben', animal)));
     const { cards, failed } = await readLabCards(ben, SPECIES);
-    expect(cards.map((x) => [x.by?.name, x.deployment.deploymentID, x.photos, x.tagged, x.untagged])).toEqual([
-      ['Cal', OWL, 1, 0, 1],
-      ['Ana', JUNIPER, 2, 1, 1],
+    expect(cards.map((x) => [x.by?.name, x.deployment.deploymentID, x.photos, x.tagged, x.untagged, x.mine])).toEqual([
+      ['Cal', OWL, 1, 0, 1, 0],
+      ['Ana', JUNIPER, 2, 1, 1, 1],
     ]);
     expect(failed).toEqual([]);
+  });
+
+  it('counts all of an upload, so one the owner and others tagged is listed as done', async () => {
+    const pine = photo('e', 'pine-flat_2026-11-20');
+    await savePackage(
+      cal.bucket,
+      { deployments: (list) => [...list, deployment('pine-flat_2026-11-20')], media: (list) => [...list, pine], observations: () => rows(photo('c', OWL), 'cal', human) },
+      { personName: 'Cal', lab },
+    );
+    await cal.bucket.putText(labTagsKey('pine-flat_2026-11-20', 'dee'), serializeTable('observations', rows(pine, 'dee', animal)));
+    const { cards } = await readLabCards(ben, SPECIES);
+    expect(cards.filter((x) => x.by?.code === 'cal').map((x) => [x.deployment.deploymentID, x.photos, x.tagged, x.untagged, x.mine])).toEqual([
+      ['pine-flat_2026-11-20', 1, 1, 0, 0],
+      [OWL, 1, 1, 0, 0],
+    ]);
   });
 
   it('is empty with lab tagging off, even for an admin who may read everyone', async () => {

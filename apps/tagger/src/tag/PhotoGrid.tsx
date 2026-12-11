@@ -55,7 +55,7 @@ function useGridBrighten(): [number, (level: number) => void] {
 }
 
 const FILTERS: { id: GridFilter; label: string }[] = [
-  { id: 'left', label: 'Left to tag' },
+  { id: 'left', label: 'Untagged' },
   { id: 'tagged', label: 'Tagged' },
   { id: 'all', label: 'All' },
 ];

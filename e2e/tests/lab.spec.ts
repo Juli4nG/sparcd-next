@@ -89,6 +89,7 @@ test("Gus tags two of them, saving only his tags file in Lea's storage, and a re
   await photoShown(gus, 3);
   await gus.getByRole('link', { name: 'Back to uploads' }).click();
   await expect(leasRow()).toContainText('1 left');
+  await expect(leasRow()).toContainText('You tagged 2 here');
 });
 
 test("Lea sees Gus's tags on Home and uses them", async () => {
@@ -115,5 +116,6 @@ test("a photo Lea tags Human leaves Gus's Home by itself", async () => {
   // His own two tags stay his, so the upload is done for him.
   await expect(leasRow()).toHaveCount(0, { timeout: SETTLES });
   await gus.getByRole('button', { name: /^Tagged/ }).click();
-  await expect(leasRow()).toContainText('Done');
+  // Everyone's lists done uploads too, so an earlier run's Lea may be here as well.
+  await expect(leasRow().filter({ hasText: 'You tagged 2 here' })).toContainText('Done');
 });

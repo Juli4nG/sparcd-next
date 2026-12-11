@@ -52,8 +52,11 @@ export type Card = {
   lab?: LabMember;
 };
 
-/** `photos` counts photos and videos together; `videos` is how many of them are videos. `by` is whose upload it is, when not the person's own. */
-export type CardSummary = { deployment: Deployment; photos: number; videos: number; tagged: number; untagged: number; by?: LabMember };
+/**
+ * `photos` counts photos and videos together; `videos` is how many of them are videos. `by` is whose upload it is, when not
+ * the person's own, and `mine` how many of its photos this person tagged.
+ */
+export type CardSummary = { deployment: Deployment; photos: number; videos: number; tagged: number; untagged: number; by?: LabMember; mine?: number };
 
 export { isShared };
 

@@ -16,7 +16,7 @@ import {
   type Session,
   type Species,
 } from '@sparcd/bucket';
-import { bucketImages, byTime, ownCards, summaryOf, type Card, type CardSummary } from './card';
+import { bucketImages, byTime, cardSummaries, ownCards, summaryOf, type Card, type CardSummary } from './card';
 import { draftKey, readDraft } from './draft';
 import { tagsFromRows, type PhotoTag } from './tags';
 
@@ -52,7 +52,10 @@ const PEOPLE = 4;
 /** `failed` names the people whose uploads couldn't be read; the others' are still here. */
 export type LabCards = { cards: CardSummary[]; failed: LabMember[] };
 
-/** Everyone else's uploads this person may tag, newest first. */
+/**
+ * Everyone else's uploads, newest first. Each counts all its photos; the untagged ones are those nobody has tagged, which
+ * are what's left for this person, and `mine` is how many this person tagged there.
+ */
 export async function readLabCards(session: Session, species: Species[]): Promise<LabCards> {
   const { tagging, people } = await readLab(session);
   if (!tagging) return { cards: [], failed: [] };
@@ -61,7 +64,14 @@ export async function readLabCards(session: Session, species: Species[]): Promis
     try {
       const rows = await readPackageCached(by.bucket);
       const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin);
-      return labUploads(rows, helpers, session.code).map((u) => summaryOf(u.deployment, u.photos, u.tags, by));
+      const left = new Map(labUploads(rows, helpers, session.code).map((u) => [u.deployment.deploymentID, summaryOf(u.deployment, u.photos, u.tags)]));
+      return cardSummaries(rows)
+        .filter((c) => c.photos > 0)
+        .map((c) => {
+          const theirs = left.get(c.deployment.deploymentID);
+          const untagged = theirs?.untagged ?? 0;
+          return { ...c, tagged: c.photos - untagged, untagged, by, mine: theirs?.tagged ?? 0 };
+        });
     } catch {
       failed.push(by);
       return [];

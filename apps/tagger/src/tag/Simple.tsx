@@ -267,7 +267,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ids,
       what: itemCount(ids.length, kindsOf([...selected].filter((i) => isVideo(photos[i])).length, ids.length)),
       counts: batchCounts(ids.map((id) => tags.get(id))),
-      // Someone else's upload lists only the photos left to tag, so its bursts may be cut short.
+      // Someone else's upload lists only the photos still untagged or tagged by this person, so its bursts may be cut short.
       event: card.own ? burstEvent(selected, photos, burstStarts(photos)) : undefined,
     };
   }, [batching, selected, photos, tags, card.own]);
