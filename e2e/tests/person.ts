@@ -18,6 +18,7 @@ export const PEOPLE = {
   brightener: ['bri', 'Bri'],
   keyer: ['kay', 'Kay'],
   stayer: ['sty', 'Sty'],
+  newcomer: ['new', 'Nia'],
 } as const;
 
 export type Role = keyof typeof PEOPLE;

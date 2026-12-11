@@ -5,7 +5,8 @@ import {
 } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import { saveTags } from '../src/data/card';
-import { keepShown, labUploads, loadLabCard, readLabCards } from '../src/data/lab';
+import { keepShown, labUploads, loadLabCard, readLabCards, readQueue } from '../src/data/lab';
+import { queueOf, type Filters } from '../src/queue';
 import { tagsFromRows, type PhotoTag } from '../src/data/tags';
 
 const lab: Lab = { title: 'Example Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
@@ -76,14 +77,29 @@ describe('in a lab', () => {
   const save = async (id: string, tags: PhotoTag[]) =>
     saveTags(ben, { personName: 'Ben', lab }, (await loadLabCard(ben, 'ana', JUNIPER, SPECIES))!, [id], () => tags, () => '2026-11-19T09:00:00-07:00');
 
-  it("lists everyone's uploads, newest first, with whose they are and this person's progress", async () => {
+  it("lists everyone's uploads, newest first, with whose they are, their progress and what this person tagged", async () => {
     await ana.bucket.putText(labTagsKey(JUNIPER, 'ben'), serializeTable('observations', rows(a, 'ben', animal)));
     const { cards, failed } = await readLabCards(ben, SPECIES);
-    expect(cards.map((x) => [x.by?.name, x.deployment.deploymentID, x.photos, x.tagged, x.untagged])).toEqual([
-      ['Cal', OWL, 1, 0, 1],
-      ['Ana', JUNIPER, 2, 1, 1],
+    expect(cards.map((x) => [x.by?.name, x.deployment.deploymentID, x.photos, x.tagged, x.untagged, x.mine])).toEqual([
+      ['Cal', OWL, 1, 0, 1, 0],
+      ['Ana', JUNIPER, 2, 1, 1, 1],
     ]);
     expect(failed).toEqual([]);
+  });
+
+  it('counts all of an upload, so one the owner and others tagged is listed as done', async () => {
+    const pine = photo('e', 'pine-flat_2026-11-20');
+    await savePackage(
+      cal.bucket,
+      { deployments: (list) => [...list, deployment('pine-flat_2026-11-20')], media: (list) => [...list, pine], observations: () => rows(photo('c', OWL), 'cal', human) },
+      { personName: 'Cal', lab },
+    );
+    await cal.bucket.putText(labTagsKey('pine-flat_2026-11-20', 'dee'), serializeTable('observations', rows(pine, 'dee', animal)));
+    const { cards } = await readLabCards(ben, SPECIES);
+    expect(cards.filter((x) => x.by?.code === 'cal').map((x) => [x.deployment.deploymentID, x.photos, x.tagged, x.untagged, x.mine])).toEqual([
+      ['pine-flat_2026-11-20', 1, 1, 0, 0],
+      [OWL, 1, 1, 0, 0],
+    ]);
   });
 
   it('is empty with lab tagging off, even for an admin who may read everyone', async () => {
@@ -100,6 +116,35 @@ describe('in a lab', () => {
     expect(now.cards.map((x) => x.by?.name)).toEqual(['Cal']);
     expect(keepShown(before, now).cards.map((x) => x.by?.name)).toEqual(['Cal', 'Ana']);
     expect(keepShown(null, now)).toBe(now);
+  });
+
+  it("lists a paused person's uploads for an admin, but none of them to tag", async () => {
+    const lab = labWith(true, ana, cal);
+    const people = [{ code: 'ana', status: 'paused' }, { code: 'cal', status: 'active' }];
+    ben = { ...ben, admin: true, gate: async (path) => (path === '/-/admin/people' ? Response.json(people) : lab()) };
+    const { cards } = await readLabCards(ben, SPECIES);
+    expect(cards.map((x) => [x.by?.code, x.untagged, !!x.paused])).toEqual([
+      ['cal', 1, false],
+      ['ana', 2, true],
+    ]);
+    const everyone: Filters = { list: 'everyone', by: '', site: '', range: '' };
+    expect(queueOf(cards, everyone, 'ben').map((x) => x.by?.code)).toEqual(['cal']);
+    expect(await loadLabCard(ben, 'ana', JUNIPER, SPECIES)).toBeNull();
+    expect(await loadLabCard(ben, 'cal', OWL, SPECIES)).not.toBeNull();
+  });
+
+  it("queues My uploads without reading the lab's, and Everyone's queues them when the lab can't be read", async () => {
+    const asked: string[] = [];
+    ben = { ...ben, gate: async (path) => (asked.push(path), Response.json({}, { status: 500 })) };
+    const filters = (list: Filters['list']): Filters => ({ list, by: '', site: '', range: '' });
+    expect(await readQueue(ben, filters('mine'))).toEqual([]);
+    await savePackage(ben.bucket, { deployments: () => [deployment(OWL)], media: () => [photo('e', OWL)] }, { personName: 'Ben', lab });
+    expect(asked).toEqual([]);
+    const ids = (queue: Awaited<ReturnType<typeof readQueue>>) => (queue === 'failed' ? queue : queue.map((x) => x.deployment.deploymentID));
+    expect(ids(await readQueue(ben, filters('mine')))).toEqual([OWL]);
+    expect(asked).toEqual([]);
+    expect(ids(await readQueue(ben, filters('everyone')))).toEqual([OWL]);
+    expect(asked).toEqual(['/-/lab']);
   });
 
   it("opens an upload with its photos from the owner's storage and this person's tags", async () => {

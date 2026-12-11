@@ -259,7 +259,7 @@ test('All photos shows the counts, filters, and opens a photo big', async () => 
   await page.getByRole('button', { name: 'All photos' }).click();
   const grid = page.getByRole('list', { name: 'All photos' });
   const filter = (name: string) => page.getByRole('group', { name: 'Show' }).getByRole('button', { name });
-  await expect(filter(`Left to tag (${PHOTOS - 2})`)).toBeVisible();
+  await expect(filter(`Untagged (${PHOTOS - 2})`)).toBeVisible();
   await expect(filter('Tagged (2)')).toBeVisible();
   await expect(filter(`All (${PHOTOS})`)).toHaveAttribute('aria-pressed', 'true');
   await expect(grid.locator('[aria-current="true"]')).toHaveAccessibleName('Photo 3');
@@ -267,7 +267,7 @@ test('All photos shows the counts, filters, and opens a photo big', async () => 
   await filter('Tagged (2)').click();
   await expect(grid.getByRole('button')).toHaveText(['Bobcat', 'Ghost']);
   await expect(grid.getByRole('button').first()).toHaveAccessibleName('Photo 1, Bobcat');
-  await filter(`Left to tag (${PHOTOS - 2})`).click();
+  await filter(`Untagged (${PHOTOS - 2})`).click();
   await expect(grid.getByRole('button').first()).toHaveAccessibleName('Photo 3');
 
   // One way out of the grid, and it isn't a second Back: the view switch, where All photos is pressed.
@@ -427,7 +427,7 @@ test('finishing an upload says so, and Home keeps it under Tagged', async () => 
   await show.getByRole('button', { name: 'Tagged (1)' }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Done');
-  await expect(rows.getByRole('link')).toHaveAttribute('href', videoCardHref.slice('/tag/'.length));
+  await expect(rows.getByRole('link')).toHaveAttribute('href', `${videoCardHref.slice('/tag/'.length)}&list=mine`);
 });
 
 test('uploads from two more sites, for the queue', async () => {
@@ -440,11 +440,11 @@ test('uploads from two more sites, for the queue', async () => {
 
 test("Tag photos opens the upload at the top of Home's list", async () => {
   await page.goto('/tag/');
-  await expect(page.getByText(`${PHOTOS - 4 + 2 + 2} photos left to tag in 3 uploads`)).toBeVisible();
+  await expect(page.getByText(`${PHOTOS - 4 + 2 + 2} untagged photos in your 3 uploads`)).toBeVisible();
   // Home's first row is the upload the queue opens.
   await expect(page.getByTestId('card-row').first()).toContainText(/Cholla Flat.*cholla-flat/);
   await page.getByRole('link', { name: 'Tag photos' }).click();
-  await expect(page).toHaveURL('/tag/#tag');
+  await expect(page).toHaveURL('/tag/#tag&list=mine');
   await expect(page.getByRole('heading', { name: /^Cholla Flat – cholla-flat/ })).toBeVisible();
   await expect(page.getByText('Upload 1 of 3')).toBeVisible();
 });
@@ -458,7 +458,7 @@ test('finishing an upload in the queue offers the next, with focus, and Enter op
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: /Juniper Draw – juniper-draw/ })).toBeVisible();
   await expect(page.getByText('Upload 2 of 3')).toBeVisible();
-  await expect(page).toHaveURL('/tag/#tag');
+  await expect(page).toHaveURL('/tag/#tag&list=mine');
   await photoShown(1);
 });
 
@@ -466,16 +466,16 @@ test('a Site filter narrows the queue, its last upload says so, and Back to uplo
   await page.getByRole('link', { name: 'Back to uploads' }).click();
   await expect(page.getByRole('heading', { name: 'Uploads', exact: true })).toBeVisible();
   // Home reads the stored package, so Cholla Flat's tags made it before Next moved on.
-  await expect(page.getByText(`${PHOTOS - 4 + 2} photos left to tag in 2 uploads`)).toBeVisible();
+  await expect(page.getByText(`${PHOTOS - 4 + 2} untagged photos in your 2 uploads`)).toBeVisible();
   await page.getByRole('combobox', { name: 'Site' }).selectOption('Juniper Draw');
-  await expect(page).toHaveURL('/tag/#site=Juniper%20Draw');
-  await expect(page.getByText('2 photos left to tag in 1 upload')).toBeVisible();
+  await expect(page).toHaveURL('/tag/#list=mine&site=Juniper%20Draw');
+  await expect(page.getByText('2 untagged photos in your 1 upload')).toBeVisible();
   const row = page.getByTestId('card-row');
   await expect(row).toHaveCount(1);
-  await expect(row.getByRole('link')).toHaveAttribute('href', /^#card=juniper-draw_[\d-]+&site=Juniper%20Draw$/);
+  await expect(row.getByRole('link')).toHaveAttribute('href', /^#card=juniper-draw_[\d-]+&list=mine&site=Juniper%20Draw$/);
 
   await page.getByRole('link', { name: 'Tag photos' }).click();
-  await expect(page).toHaveURL('/tag/#tag&site=Juniper%20Draw');
+  await expect(page).toHaveURL('/tag/#tag&list=mine&site=Juniper%20Draw');
   await expect(page.getByRole('heading', { name: /Juniper Draw – juniper-draw/ })).toBeVisible();
   await expect(page.getByText('Upload 1 of 1')).toBeVisible();
   await blankAll(2);
@@ -485,9 +485,9 @@ test('a Site filter narrows the queue, its last upload says so, and Back to uplo
   await saved();
 
   await rail.getByRole('link', { name: 'Back to uploads' }).click();
-  await expect(page).toHaveURL('/tag/#site=Juniper%20Draw');
+  await expect(page).toHaveURL('/tag/#list=mine&site=Juniper%20Draw');
   await expect(page.getByRole('combobox', { name: 'Site' })).toHaveValue('Juniper Draw');
-  await expect(page.getByText('Every photo in 1 upload is tagged.')).toBeVisible();
+  await expect(page.getByText('Every photo in your 1 upload is tagged.')).toBeVisible();
 });
 
 test('the species panel sits left of the photo until Settings moves it right, and the choice stays after a reload', async () => {

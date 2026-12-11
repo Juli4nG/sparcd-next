@@ -52,8 +52,22 @@ export type Card = {
   lab?: LabMember;
 };
 
-/** `photos` counts photos and videos together; `videos` is how many of them are videos. `by` is whose upload it is, when not the person's own. */
-export type CardSummary = { deployment: Deployment; photos: number; videos: number; tagged: number; untagged: number; by?: LabMember };
+/**
+ * `photos` counts photos and videos together; `videos` is how many of them are videos. `by` is whose upload it is, when not
+ * the person's own, `mine` how many of its photos this person tagged, and `paused` set when its owner is paused, so nobody
+ * may tag it (GATE.md, Lab tagging).
+ */
+export type CardSummary = {
+  deployment: Deployment;
+  photos: number;
+  videos: number;
+  tagged: number;
+  untagged: number;
+  untaggedVideos: number;
+  by?: LabMember;
+  mine?: number;
+  paused?: boolean;
+};
 
 export { isShared };
 
@@ -68,9 +82,17 @@ export const ownCards = (deployments: Deployment[]): Deployment[] =>
   deployments.filter((d) => !isShared(d)).sort(newestFirst);
 
 export function summaryOf(deployment: Deployment, photos: Media[], tags: Map<string, PhotoTag[]>, by?: LabMember): CardSummary {
-  const untagged = photos.filter((m) => tagState(tags.get(m.mediaID)) === 'untagged').length;
-  const videos = photos.filter((m) => m.fileMediatype.startsWith('video/')).length;
-  return { deployment, photos: photos.length, videos, tagged: photos.length - untagged, untagged, by };
+  const isVideo = (m: Media) => m.fileMediatype.startsWith('video/');
+  const untagged = photos.filter((m) => tagState(tags.get(m.mediaID)) === 'untagged');
+  return {
+    deployment,
+    photos: photos.length,
+    videos: photos.filter(isVideo).length,
+    tagged: photos.length - untagged.length,
+    untagged: untagged.length,
+    untaggedVideos: untagged.filter(isVideo).length,
+    by,
+  };
 }
 
 /** The person's own cards with their counts, newest first. */

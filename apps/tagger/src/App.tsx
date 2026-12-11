@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-ui';
 import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
-import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
+import { loadCard, loadSettings, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
-import { loadLabCard, readLabCards } from './data/lab';
+import { loadLabCard, readQueue } from './data/lab';
 import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
-import { hashOf, inOrder, queueOf, routeOf, routeTo, type Filters } from './queue';
+import { hashOf, routeOf, routeTo, type Filters } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { loadKeys, type LoadedKeys } from './tag/keys';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
-const NO_FILTERS: Filters = { site: '', range: '' };
+const NO_FILTERS: Filters = { list: '', by: '', site: '', range: '' };
 
 /** The hash keeps the place on reload: Home, the queue, one upload, another lab member's, or a shared one, each with Home's filters (see routeOf). */
 export function App() {
@@ -99,23 +99,15 @@ function PanelSideSetting() {
 }
 
 /**
- * Every upload with photos left to tag, the person's own and the lab's, one after another, in Home's order. The list is read once on the way in;
+ * Every upload with untagged photos in Home's list, one after another, in Home's order. The list is read once on the way in;
  * a reload reads it again and so opens the first upload still not done, which is where the person was.
  */
 function QueuePage({ session, filters, back, leave }: { session: Session; filters: Filters; back: string; leave: (go: () => void) => void }) {
   const [queue, setQueue] = useState<CardSummary[] | 'failed' | null>(null);
   const [at, setAt] = useState(0);
   useEffect(() => {
-    const lab = loadSettings(session).then(({ species }) => readLabCards(session, species));
-    // The person's own uploads can be tagged without the lab's.
-    Promise.all([readCards(session.bucket), lab.catch(() => null)]).then(
-      ([own, others]) => {
-        const left = queueOf(inOrder(own, others?.cards), filters);
-        setQueue(left.length || (others && !others.failed.length) ? left : 'failed');
-      },
-      () => setQueue('failed'),
-    );
-  }, [session, filters.site, filters.range]);
+    readQueue(session, filters).then(setQueue, () => setQueue('failed'));
+  }, [session, filters.list, filters.by, filters.site, filters.range]);
 
   if (!queue) return <Message>Loading the photos…</Message>;
   if (queue === 'failed') return <Message warn>We couldn't open these photos. Check your internet connection, then reload the page.</Message>;

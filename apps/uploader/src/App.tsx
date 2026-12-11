@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, DialogHeader, Shell, bigPrimary, bigSecondary } from '@sparcd/auth-ui';
 import { Home } from './Home';
+import { readLabUploadsOnce } from './lab';
 import { SendFlow } from './SendFlow';
 
 /** '' is the start, '#send' uploads a folder. The hash keeps the place on reload. */
@@ -39,7 +40,7 @@ export function App() {
     <Shell toolName="Uploader" busy={sending}>
       {(session, signOut) => (
         <>
-          {hash === '#send' ? <SendFlow session={session} onSending={setSending} onSignIn={signOut} /> : <Home session={session} />}
+          {hash === '#send' ? <SendFlow session={session} onSending={setSending} onSignIn={signOut} /> : <Home session={session} lab={readLabUploadsOnce(session)} />}
           {leaving && (
             <Dialog label="Stop uploading?" onClose={stay}>
               <DialogHeader title="Stop uploading?" onClose={stay} />

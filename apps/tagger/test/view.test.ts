@@ -86,7 +86,7 @@ describe('grid', () => {
     ['m4', []],
   ]);
 
-  it('counts the photos left to tag, tagged, and all; Blank counts as tagged', () => {
+  it('counts the untagged photos, tagged, and all; Blank counts as tagged', () => {
     expect(filterCounts(photos, tags)).toEqual({ left: 3, tagged: 2, all: 5 });
     expect(filterCounts([], tags)).toEqual({ left: 0, tagged: 0, all: 0 });
   });
@@ -144,7 +144,7 @@ describe('next photo after tagging', () => {
     expect(nextAfterTagging(photos, after, 1, 'nothing', false)).toBeNull();
   });
 
-  it('stays put when no photo is left to tag', () => {
+  it('stays put when no photo is untagged', () => {
     const done = new Map(photos.map((p) => [p.mediaID, [coyote]]));
     expect(nextAfterTagging(photos, done, 2, 'untagged', true)).toBeNull();
   });
