@@ -11,6 +11,8 @@ import { isOutOfReach, isRefusal, type OldServer, type Read } from './server';
 
 /** Uploads, or collections, read at once; an upload read in full asks for its four files together. */
 const IN_FLIGHT = 16;
+/** Kept uploads checked at once: a check is one listing, so as many requests are in flight as for full reads. */
+const CHECKS_IN_FLIGHT = IN_FLIGHT * 4;
 
 const BUCKET = /^sparcd-([0-9a-f-]{36})$/;
 
@@ -262,15 +264,19 @@ export async function loadCollections(
   const now = uploads.filter((u) => !skips(u));
   const skipped = uploads.filter(skips);
   const hadSkipped = skipped.map((u) => kept.get(idOf(u))!);
+  const checked = (u: Listed) => kept.get(idOf(u))?.basis === conv.basis;
   let done = 0;
   onProgress(0, now.length);
-  const read = await limited(now, IN_FLIGHT, async (upload) => {
+  const counted = async (upload: Listed) => {
     try {
       return await check(upload);
     } finally {
       onProgress(++done, now.length);
     }
-  });
+  };
+  const read = (
+    await Promise.all([limited(now.filter(checked), CHECKS_IN_FLIGHT, counted), limited(now.filter((u) => !checked(u)), IN_FLIGHT, counted)])
+  ).flat();
   const listedIds = new Set(uploads.map(idOf));
   for (const id of kept.keys()) {
     if (listedIds.has(id)) continue;
@@ -279,7 +285,7 @@ export async function loadCollections(
   }
   const shown = (others: (KeptUpload | null)[]) => assemble(server.endpoint, picked, [...read, ...others].filter((u) => u !== null), from, to, failed);
   const waited = unchecked;
-  const later = limited(skipped, IN_FLIGHT, check).then(
+  const later = limited(skipped, CHECKS_IN_FLIGHT, check).then(
     (again): Checked => ({ data: again.some((u, i) => u !== hadSkipped[i]) ? shown(again) : null, unchecked: unchecked - waited }),
   );
   return { data: shown(hadSkipped), changed, unchecked: waited, later };
