@@ -36,7 +36,8 @@ test('the Uploader opens on My uploads, with one way to upload', async ({ page }
   await expect(lists.getByRole('button', { name: /^My uploads/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: 'Your uploads will be listed here' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Upload photos' })).toHaveCount(1);
-  await page.getByRole('button', { name: "Everyone's", exact: true }).click();
-  await expect(lists.getByRole('button', { name: /^Everyone's/ })).toHaveAttribute('aria-pressed', 'true');
+  const everyone = lists.getByRole('button', { name: /^Everyone's/ });
+  await everyone.click();
+  await expect(everyone).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('link', { name: 'Upload photos' })).toHaveCount(1);
 });

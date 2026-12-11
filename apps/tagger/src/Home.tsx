@@ -5,7 +5,7 @@ import { sharedLine } from './cardLine';
 import type { CardSummary } from './data/card';
 import { linkEnded } from './data/share';
 import { useUploads } from './data/useUploads';
-import { hashOf, inList, inOrder, matches, queueOf, rangeOfCard, routeTo, siteOf, uploaderOf, type Filters, type List } from './queue';
+import { hashOf, inList, inOrder, matches, queueOf, rangeOfCard, routeTo, siteOf, uploaderOf, withPicked, type Filters, type List } from './queue';
 import { itemWord, kindsOf } from './tag/view';
 
 const ALL = '';
@@ -42,7 +42,7 @@ function rememberList(code: string, list: List) {
 }
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-const sum = (list: CardSummary[], n: 'photos' | 'videos' | 'untagged') => list.reduce((t, c) => t + c[n], 0);
+const sum = (list: CardSummary[], n: 'photos' | 'videos' | 'untagged' | 'untaggedVideos') => list.reduce((t, c) => t + c[n], 0);
 const EVERY = { photo: 'photo', video: 'video', both: 'photo and video' };
 
 const names = new Intl.ListFormat('en');
@@ -79,14 +79,17 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   const shared = own?.shared ?? [];
   const missing = labFailed ? ['the lab'] : (lab?.failed.map((p) => p.name) ?? []);
 
-  const sites = useMemo(() => [...new Set((cards ?? []).map(siteOf))].filter(Boolean).sort(), [cards]);
-  const ranges = useMemo(() => [...new Set((cards ?? []).map(rangeOfCard))].filter(Boolean).sort(), [cards]);
-  const people = useMemo(() => uploaders(everyone ?? [], me), [everyone, me]);
+  const sites = useMemo(() => withPicked([...new Set((cards ?? []).map(siteOf))].filter(Boolean).sort(), f.site), [cards, f.site]);
+  const ranges = useMemo(() => withPicked([...new Set((cards ?? []).map(rangeOfCard))].filter(Boolean).sort(), f.range), [cards, f.range]);
+  const people = useMemo(() => uploaders(everyone ?? [], me, f.by), [everyone, me, f.by]);
+  // A filter that's set stays in view, so it can be cleared even when no upload in this list has its value.
+  const byShown = list === 'everyone' && (people.length > 1 || !!f.by);
+  const siteShown = sites.length > 1 || !!f.site;
+  const rangeShown = ranges.length > 1 || !!f.range;
   const matching = (cards ?? []).filter((c) => inList(c, f, me) && matches(c, f));
   const shown = matching.filter((c) => inTab(c, tab));
   const waiting = queueOf(cards ?? [], f, me);
   const left = sum(waiting, 'untagged');
-  const kinds = (list: CardSummary[]) => kindsOf(sum(list, 'videos'), sum(list, 'photos'));
   const uploads = (n: number) => (list === 'mine' ? `your ${plural(n, 'upload')}` : `${plural(n, 'upload')} from the lab`);
 
   const summary = !cards
@@ -100,8 +103,8 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
       : !matching.length
         ? ''
         : left
-          ? `${left.toLocaleString()} untagged ${itemWord(left, kinds(waiting))} in ${uploads(waiting.length)}`
-          : `Every ${EVERY[kinds(matching)]} in ${uploads(matching.length)} is tagged.`;
+          ? `${left.toLocaleString()} untagged ${itemWord(left, kindsOf(sum(waiting, 'untaggedVideos'), left))} in ${uploads(waiting.length)}`
+          : `Every ${EVERY[kindsOf(sum(matching, 'videos'), sum(matching, 'photos'))]} in ${uploads(matching.length)} is tagged.`;
 
   return (
     <main className="relative h-full overflow-y-auto">
@@ -143,9 +146,9 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
                 </button>
               ))}
             </div>
-            {((list === 'everyone' && people.length > 1) || sites.length > 1 || ranges.length > 1) && (
+            {(byShown || siteShown || rangeShown) && (
               <div className="flex flex-wrap gap-3">
-                {list === 'everyone' && people.length > 1 && (
+                {byShown && (
                   <Filter label="Uploaded by" value={f.by} onChange={(by) => onFilters({ ...f, by })}>
                     <option value={ALL}>Everyone</option>
                     {people[0].code === me && <option value={me}>{personLine('You', people[0])}</option>}
@@ -160,12 +163,12 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
                     </optgroup>
                   </Filter>
                 )}
-                {sites.length > 1 && (
+                {siteShown && (
                   <Filter label="Site" value={f.site} onChange={(site) => onFilters({ ...f, site })}>
                     <Options all="All sites" options={sites} />
                   </Filter>
                 )}
-                {ranges.length > 1 && (
+                {rangeShown && (
                   <Filter label="Range" value={f.range} onChange={(range) => onFilters({ ...f, range })}>
                     <Options all="All ranges" options={ranges} />
                   </Filter>
@@ -212,8 +215,8 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
                       card={c}
                       columns={list!}
                       helpers={c.by ? undefined : notes.get(c.deployment.deploymentID)}
-                      // Someone else's upload that's all tagged, none of it by this person, has nothing to open.
-                      href={c.by && !c.untagged && !c.mine ? undefined : href}
+                      // Someone else's upload that's all tagged, none of it by this person, has nothing to open; a paused person's takes no tags.
+                      href={c.by && (c.paused || (!c.untagged && !c.mine)) ? undefined : href}
                     />
                   </li>
                 );
@@ -266,19 +269,22 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
 
 type Uploader = { code: string; name: string; uploads: number; untagged: number };
 
-/** Who uploaded what's in Everyone's: this person first, then the others A to Z. */
-function uploaders(cards: CardSummary[], me: string): Uploader[] {
+/** Who uploaded what's in Everyone's, with the one picked even when nothing of theirs is listed: this person first, then the others A to Z. */
+function uploaders(cards: CardSummary[], me: string, picked: string): Uploader[] {
   const people = new Map<string, Uploader>();
+  if (picked) people.set(picked, { code: picked, name: picked, uploads: 0, untagged: 0 });
   for (const c of cards) {
     const code = uploaderOf(c, me);
-    const p = people.get(code) ?? people.set(code, { code, name: c.by?.name ?? '', uploads: 0, untagged: 0 }).get(code)!;
+    const p = people.get(code) ?? people.set(code, { code, name: '', uploads: 0, untagged: 0 }).get(code)!;
+    p.name = c.by?.name ?? '';
     p.uploads++;
     p.untagged += c.untagged;
   }
   return [...people.values()].sort((a, b) => Number(b.code === me) - Number(a.code === me) || a.name.localeCompare(b.name));
 }
 
-const personLine = (name: string, p: Uploader) => `${name} · ${plural(p.uploads, 'upload')}, ${p.untagged ? `${p.untagged.toLocaleString()} left` : 'all tagged'}`;
+const personLine = (name: string, p: Uploader) =>
+  `${name} · ${plural(p.uploads, 'upload')}${!p.uploads ? '' : p.untagged ? `, ${p.untagged.toLocaleString()} left` : ', all tagged'}`;
 
 /** My uploads, then Everyone's: the same two, in the same place, for everyone. */
 function Lists({ list, counts, onPick }: { list: List; counts: Record<List, number | undefined>; onPick: (l: List) => void }) {

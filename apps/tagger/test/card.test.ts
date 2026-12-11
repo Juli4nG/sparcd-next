@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serializeTable, type Deployment, type Media, type Observation, type Session } from '@sparcd/bucket';
 import { cardSummaries, loadCard, readCards } from '../src/data/card';
+import { itemWord, kindsOf } from '../src/tag/view';
 
 const dep = (id: string, end: string, locationID: string, groups = ''): Deployment => ({
   deploymentID: id, locationID, latitude: '1', longitude: '2', deploymentStart: '2026-11-01T06:00:00-07:00', deploymentEnd: end, deploymentGroups: groups,
@@ -122,6 +123,14 @@ describe('cardSummaries', () => {
     const video = { ...media[0], mediaID: 'v'.repeat(64), fileMediatype: 'video/mp4' };
     const rows = { deployments: [A], media: [media[0], video], observations: [] };
     expect(cardSummaries(rows).map((c) => [c.photos, c.videos])).toEqual([[2, 1]]);
+  });
+
+  it('counts the untagged videos apart, so what is left is worded from those alone', () => {
+    const video = { ...media[0], mediaID: 'v'.repeat(64), fileMediatype: 'video/mp4' };
+    const rows = { deployments: [A], media: [media[0], media[1], video], observations: [obs(1, video.mediaID, A.deploymentID)] };
+    const [c] = cardSummaries(rows);
+    expect([c.videos, c.untagged, c.untaggedVideos]).toEqual([1, 2, 0]);
+    expect(itemWord(c.untagged, kindsOf(c.untaggedVideos, c.untagged))).toBe('photos');
   });
 
   it('lists own cards newest first, leaves out shares and photos of unknown cards, and counts a card with no photos as zero', () => {

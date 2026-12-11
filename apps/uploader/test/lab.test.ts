@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { labTagsKey, savePackage, serializeTable, signIn, tagRows, type Deployment, type Lab, type LabMember, type Media, type Session, type Tag } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
-import { readLabUploads } from '../src/lab';
+import { readLabUploads, readLabUploadsOnce } from '../src/lab';
 
 const lab: Lab = { title: 'Example Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
 const JUNIPER = 'juniper-draw_2026-11-17';
@@ -51,9 +51,29 @@ it("counts everyone's tags on each upload, and this person's apart", async () =>
   expect(failed).toEqual([]);
 });
 
-it('is empty with lab tagging off', async () => {
+it('is empty with lab tagging off, after asking only that', async () => {
   ben = { ...ben, gate: labWith(false) };
+  const before = s3.current.requests.length;
   expect(await readLabUploads(ben)).toEqual({ uploads: [], failed: [] });
+  expect(s3.current.requests.length).toBe(before);
+});
+
+it("lists a paused person's uploads for an admin, marked as taking no tags", async () => {
+  const lab = labWith(true);
+  const people = [{ code: 'ana', status: 'paused' }, { code: 'cal', status: 'active' }];
+  ben = { ...ben, admin: true, gate: async (path) => (path === '/-/admin/people' ? Response.json(people) : lab()) };
+  const { uploads } = await readLabUploads(ben);
+  expect(uploads.map((u) => [u.by.code, u.paused])).toEqual([
+    ['ana', true],
+    ['cal', false],
+  ]);
+});
+
+it('reads the lab once for each sign-in', async () => {
+  const first = readLabUploadsOnce(ben);
+  expect(readLabUploadsOnce(ben)).toBe(first);
+  expect(readLabUploadsOnce({ ...ben })).not.toBe(first);
+  await first;
 });
 
 it("names whose package couldn't be read, and keeps the others'", async () => {

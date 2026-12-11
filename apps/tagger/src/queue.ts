@@ -31,7 +31,10 @@ export const inOrder = (own: CardSummary[], lab: CardSummary[] = []): CardSummar
   [...own, ...lab].sort((a, b) => uploadDay(b.deployment).localeCompare(uploadDay(a.deployment)) || Number(!!a.by) - Number(!!b.by) || newestFirst(a.deployment, b.deployment));
 
 /** The uploads with untagged photos that the list and filters let through, in Home's order, so the queue starts at the top of Home's list. */
-export const queueOf = (cards: CardSummary[], f: Filters, me: string): CardSummary[] => cards.filter((c) => c.untagged > 0 && inList(c, f, me) && matches(c, f));
+export const queueOf = (cards: CardSummary[], f: Filters, me: string): CardSummary[] => cards.filter((c) => c.untagged > 0 && !c.paused && inList(c, f, me) && matches(c, f));
+
+/** A filter's choices with its current pick among them, so a pick the list no longer has can still be seen and cleared. */
+export const withPicked = (options: string[], picked: string): string[] => (!picked || options.includes(picked) ? options : [...options, picked].sort());
 
 /** Where a card on Home opens. */
 export const routeTo = ({ by, deployment: { deploymentID: card } }: CardSummary, filters: Filters): Route =>

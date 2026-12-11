@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { sharedLine, shortLine } from '../src/cardLine';
 import type { CardSummary } from '../src/data/card';
-import { hashOf, queueOf, routeOf, routeTo, type Filters, type Route } from '../src/queue';
+import { hashOf, queueOf, routeOf, routeTo, withPicked, type Filters, type Route } from '../src/queue';
 
 const card = (id: string, end: string, site: { id: string; name?: string; groups?: string }, photos: number, untagged: number): CardSummary => ({
   deployment: {
     deploymentID: id, locationID: site.id, locationName: site.name, latitude: '1', longitude: '2',
     deploymentStart: '2026-11-01T06:00:00-07:00', deploymentEnd: end, deploymentGroups: site.groups ?? '',
   },
-  photos, videos: 0, tagged: photos - untagged, untagged,
+  photos, videos: 0, tagged: photos - untagged, untagged, untaggedVideos: 0,
 });
 
 const OWL = { id: 'owl-canyon', name: 'Owl Canyon', groups: 'area:North Slope | habitat:riparian' };
@@ -58,6 +58,21 @@ describe('queueOf', () => {
     expect(ids(queueOf(both, f({ list: 'everyone', by: 'liz' }), 'liz'))).toEqual(ids(queueOf(cards, ALL, 'liz')));
     // Uploaded by applies to Everyone's only.
     expect(ids(queueOf(both, f({ list: 'mine', by: 'ana' }), 'liz'))).toEqual(ids(queueOf(cards, ALL, 'liz')));
+  });
+
+  it("leaves out a paused person's uploads, which take no tags", () => {
+    const ana = { code: 'ana', name: 'Ana', bucket: null as never };
+    const theirs = { ...card('saddle-spring_2026-11-19', '2026-11-19T07:00:00-07:00', JUNIPER, 4, 2), by: ana, paused: true };
+    expect(ids(queueOf([...cards, theirs], f({ list: 'everyone' }), 'liz'))).toEqual(ids(queueOf(cards, ALL, 'liz')));
+  });
+});
+
+describe('withPicked', () => {
+  it('adds a pick the choices no longer have, in order, so it can be seen and cleared', () => {
+    expect(withPicked(['Cholla Flat', 'Owl Canyon'], 'Juniper Draw')).toEqual(['Cholla Flat', 'Juniper Draw', 'Owl Canyon']);
+    expect(withPicked(['Owl Canyon'], 'Owl Canyon')).toEqual(['Owl Canyon']);
+    expect(withPicked([], 'Juniper Draw')).toEqual(['Juniper Draw']);
+    expect(withPicked(['Owl Canyon'], '')).toEqual(['Owl Canyon']);
   });
 });
 

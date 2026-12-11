@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-ui';
 import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
-import { loadCard, loadSettings, readCards, type Card, type CardSummary } from './data/card';
+import { loadCard, loadSettings, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
-import { loadLabCard, readLabCards } from './data/lab';
+import { loadLabCard, readQueue } from './data/lab';
 import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
-import { hashOf, inOrder, queueOf, routeOf, routeTo, type Filters } from './queue';
+import { hashOf, routeOf, routeTo, type Filters } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { loadKeys, type LoadedKeys } from './tag/keys';
 import { SimpleTag, type QueueStep } from './tag/Simple';
@@ -106,15 +106,7 @@ function QueuePage({ session, filters, back, leave }: { session: Session; filter
   const [queue, setQueue] = useState<CardSummary[] | 'failed' | null>(null);
   const [at, setAt] = useState(0);
   useEffect(() => {
-    const lab = loadSettings(session).then(({ species }) => readLabCards(session, species));
-    // The person's own uploads can be tagged without the lab's.
-    Promise.all([readCards(session.bucket), lab.catch(() => null)]).then(
-      ([own, others]) => {
-        const left = queueOf(inOrder(own, others?.cards), filters, session.code);
-        setQueue(left.length || (others && !others.failed.length) ? left : 'failed');
-      },
-      () => setQueue('failed'),
-    );
+    readQueue(session, filters).then(setQueue, () => setQueue('failed'));
   }, [session, filters.list, filters.by, filters.site, filters.range]);
 
   if (!queue) return <Message>Loading the photos…</Message>;

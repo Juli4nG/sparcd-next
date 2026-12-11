@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { PawTrail, TAG_URL, bigPrimary, focusRing } from '@sparcd/auth-ui';
 import { newestFirst, uploadDay, type Deployment, type LabMember, type Session } from '@sparcd/bucket';
 import { rangeOf } from './cardLine';
-import { readLabUploads, type LabUploads } from './lab';
+import type { LabUploads } from './lab';
 import { readUploads, type Counts } from './uploads';
 
 type List = 'mine' | 'everyone';
@@ -12,7 +12,7 @@ const LISTS: { id: List; label: string }[] = [
 ];
 
 /** One row: the person's own upload, whose counts may still be on the way, or someone else's with `by` and `mine` set. */
-type Item = { deployment: Deployment; counts?: Counts; by?: LabMember; mine?: number };
+type Item = { deployment: Deployment; counts?: Counts; by?: LabMember; mine?: number; paused?: boolean };
 
 const tagHref = ({ deployment: d, by }: Item) =>
   `${TAG_URL}#${by ? `lab=${encodeURIComponent(by.code)}/${encodeURIComponent(d.deploymentID)}` : `card=${encodeURIComponent(d.deploymentID)}`}`;
@@ -31,8 +31,11 @@ const COLUMNS = {
   everyone: 'sm:grid-cols-[6.5rem_minmax(0,1fr)_7rem_6rem_9.5rem_4rem] sm:gap-x-6',
 };
 
-/** Always opens on My uploads. The list shows once deployments.csv is in; the counts follow. Everyone's waits for the lab's. */
-export function Home({ session }: { session: Session }) {
+/**
+ * Always opens on My uploads. The list shows once deployments.csv is in; the counts follow. Everyone's waits for `lab`, the
+ * lab's uploads as read once for the page.
+ */
+export function Home({ session, lab: reading }: { session: Session; lab: Promise<LabUploads> }) {
   const [list, setList] = useState<List>('mine');
   const [uploads, setUploads] = useState<Deployment[] | null>(null);
   const [counts, setCounts] = useState<Map<string, Counts> | null>(null);
@@ -43,8 +46,8 @@ export function Home({ session }: { session: Session }) {
     const read = readUploads(session.bucket);
     read.uploads.then(setUploads, () => {});
     read.counts.then(setCounts, () => setFailed(true));
-    readLabUploads(session).then(setLab, () => setLab('failed'));
   }, [session]);
+  useEffect(() => void reading.then(setLab, () => setLab('failed')), [reading]);
 
   const mine: Item[] | null = uploads && uploads.map((d) => ({ deployment: d, counts: counts?.get(d.deploymentID) }));
   const everyone = mine && lab ? inOrder([...mine, ...(lab === 'failed' ? [] : lab.uploads)]) : null;
@@ -178,8 +181,8 @@ function Row({ item, columns, failed }: { item: Item; columns: List; failed: boo
   const count = (n: 'files' | 'tagged') => (c ? c[n].toLocaleString() : failed ? '' : '…');
   const left = c && c.files - c.tagged;
   const everyone = columns === 'everyone';
-  // Someone else's upload that's all tagged, none of it by this person, has nothing to open in the Tagger.
-  const opens = !by || !!left || !!item.mine;
+  // Someone else's upload that's all tagged, none of it by this person, has nothing to open in the Tagger; a paused person's takes no tags.
+  const opens = !by || (!item.paused && (!!left || !!item.mine));
   const cells = (
     <>
       <span className="max-sm:col-start-2 max-sm:row-start-1 font-mono text-detail text-ink tabular-nums">{d.deploymentID.slice(-10)}</span>

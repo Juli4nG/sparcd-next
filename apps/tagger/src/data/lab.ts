@@ -7,6 +7,7 @@ import {
   parseTable,
   readLab,
   readPackageCached,
+  S3Error,
   withHelperTags,
   type Deployment,
   type HelperTags,
@@ -16,7 +17,8 @@ import {
   type Session,
   type Species,
 } from '@sparcd/bucket';
-import { bucketImages, byTime, cardSummaries, ownCards, summaryOf, type Card, type CardSummary } from './card';
+import { inOrder, queueOf, type Filters } from '../queue';
+import { bucketImages, byTime, cardSummaries, loadSettings, ownCards, readCards, summaryOf, type Card, type CardSummary } from './card';
 import { draftKey, readDraft } from './draft';
 import { tagsFromRows, type PhotoTag } from './tags';
 
@@ -49,6 +51,15 @@ export function labUploads(rows: PackageRows, helpers: HelperTags[], code: strin
 
 const PEOPLE = 4;
 
+/** Paused people, by code. Only an admin reads their uploads (GATE.md, `/-/lab`), and the gate takes nobody's tags into them. */
+async function pausedPeople(session: Session): Promise<Set<string>> {
+  if (!session.admin) return new Set();
+  const res = await session.gate('/-/admin/people');
+  if (!res.ok) throw new S3Error(res.status, `/-/admin/people ${res.status}`);
+  const people = (await res.json()) as { code: string; status: string }[];
+  return new Set(people.filter((p) => p.status === 'paused').map((p) => p.code));
+}
+
 /** `failed` names the people whose uploads couldn't be read; the others' are still here. */
 export type LabCards = { cards: CardSummary[]; failed: LabMember[] };
 
@@ -59,6 +70,7 @@ export type LabCards = { cards: CardSummary[]; failed: LabMember[] };
 export async function readLabCards(session: Session, species: Species[]): Promise<LabCards> {
   const { tagging, people } = await readLab(session);
   if (!tagging) return { cards: [], failed: [] };
+  const paused = await pausedPeople(session);
   const failed: LabMember[] = [];
   const cards = await limited(people, PEOPLE, async (by) => {
     try {
@@ -70,7 +82,7 @@ export async function readLabCards(session: Session, species: Species[]): Promis
         .map((c) => {
           const theirs = left.get(c.deployment.deploymentID);
           const untagged = theirs?.untagged ?? 0;
-          return { ...c, tagged: c.photos - untagged, untagged, by, mine: theirs?.tagged ?? 0 };
+          return { ...c, tagged: c.photos - untagged, untagged, untaggedVideos: theirs?.untaggedVideos ?? 0, by, mine: theirs?.tagged ?? 0, paused: paused.has(by.code) };
         });
     } catch {
       failed.push(by);
@@ -99,8 +111,8 @@ async function ownLabTags(owner: LabMember, deploymentID: string, code: string):
 
 /** Someone else's upload. Null when it isn't there, or nothing in it is left for this person. */
 export async function loadLabCard(session: Session, owner: string, deploymentID: string, species: Species[]): Promise<Card | null> {
-  const { tagging, people } = await readLab(session);
-  const lab = tagging && people.find((p) => p.code === owner);
+  const [{ tagging, people }, paused] = await Promise.all([readLab(session), pausedPeople(session)]);
+  const lab = tagging && !paused.has(owner) && people.find((p) => p.code === owner);
   if (!lab) return null;
   const rows = await readPackageCached(lab.bucket);
   const [helpers, saved] = await Promise.all([
@@ -125,4 +137,16 @@ export async function loadLabCard(session: Session, owner: string, deploymentID:
     },
     lab,
   };
+}
+
+/**
+ * The queue: the uploads with untagged photos that Home's list and filters let through, in Home's order. My uploads reads
+ * nothing of the lab's. Everyone's can still tag the person's own when the lab's can't be read, so it fails only with nothing
+ * left and some of the lab unread.
+ */
+export async function readQueue(session: Session, filters: Filters): Promise<CardSummary[] | 'failed'> {
+  const lab = filters.list === 'mine' ? null : loadSettings(session).then(({ species }) => readLabCards(session, species)).catch(() => null);
+  const [own, others] = await Promise.all([readCards(session.bucket), lab]);
+  const left = queueOf(inOrder(own, others?.cards), filters, session.code);
+  return left.length || !lab || (others && !others.failed.length) ? left : 'failed';
 }
