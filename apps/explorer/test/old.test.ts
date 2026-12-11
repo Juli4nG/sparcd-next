@@ -508,14 +508,19 @@ describe('the old storage, read again', () => {
     [`${LATER}observations.csv`]: '',
   });
 
-  /** Old storage that answers 304 to the ETag an object has, and counts every request. */
+  /** Old storage that lists an upload's files with their ETags, answers 304 to the ETag an object has, and keeps every request. */
   function storage(stored = files()) {
     const etags: Record<string, string> = {};
     const asked: { key: string; etag?: string | null }[] = [];
+    const listed: string[] = [];
     const server = {
       endpoint: ENDPOINT,
       session: new AbortController().signal,
       listFolders: vi.fn(async () => [UPLOAD, LATER].filter((p) => `${p}UploadMeta.json` in stored).sort()),
+      listFiles: vi.fn(async (_bucket: string, prefix: string) => {
+        listed.push(prefix);
+        return new Map(Object.keys(stored).filter((k) => k.startsWith(prefix)).map((k) => [k.slice(prefix.length), etags[k] ?? '"1"']));
+      }),
       read: vi.fn(async (_bucket: string, k: string, etag?: string | null) => {
         asked.push({ key: k, etag });
         if (!(k in stored)) return null;
@@ -523,19 +528,25 @@ describe('the old storage, read again', () => {
         return etag === now ? 'same' : { text: stored[k], etag: now };
       }),
     };
-    return { server: server as unknown as OldServer, read: server.read, listFolders: server.listFolders, stored, etags, asked };
+    return { server: server as unknown as OldServer, read: server.read, listFiles: server.listFiles, listFolders: server.listFolders, stored, etags, asked, listed };
   }
 
   const conv = () => converter({ lab, species: LIST, sitesCsv: SITES });
 
-  it('keeps an upload whose files are unchanged, asking with their ETags only', async () => {
+  it('keeps an upload whose files are unchanged, from one listing of its folder', async () => {
     const s = storage();
     const c = await conv();
     const first = (await readUpload(s.server, c, BUCKET, UPLOAD, undefined))!;
     expect(first).toMatchObject({ id: uploadId(ENDPOINT, BUCKET, UPLOAD), etags: ['"1"', '"1"', '"1"', '"1"'], first: '2024-01-10', last: '2024-03-10', untimed: 1 });
+    expect(s.listed).toEqual([]);
     s.asked.length = 0;
     expect(await readUpload(s.server, c, BUCKET, UPLOAD, first)).toBe(first);
-    expect(s.asked).toEqual(['UploadMeta.json', 'deployments.csv', 'media.csv', 'observations.csv'].map((f) => ({ key: key(f), etag: '"1"' })));
+    expect(s.listed).toEqual([UPLOAD]);
+    expect(s.asked).toEqual([]);
+    // Gone, or never finished, once its UploadMeta.json isn't listed.
+    delete s.stored[key('UploadMeta.json')];
+    expect(await readUpload(s.server, c, BUCKET, UPLOAD, first)).toBeNull();
+    expect(s.asked).toEqual([]);
   });
 
   it('reads all four files at once, and reads an upload again when one changed or the lab settings did', async () => {
@@ -548,12 +559,15 @@ describe('the old storage, read again', () => {
     const again = (await readUpload(s.server, c, BUCKET, UPLOAD, first))!;
     expect(again.rows.observations.map((o) => o.scientificName)).toEqual(['Odocoileus hemionus']);
     expect(again.etags).toEqual(['"1"', '"1"', '"1"', '"2"']);
-    // The three unchanged files answered 304 and are read whole again: only rows are kept.
-    expect(s.asked.filter((a) => !a.etag)).toHaveLength(3);
+    // Only rows are kept, so the three unchanged files are read whole again.
+    expect(s.asked).toHaveLength(4);
+    expect(s.asked.every((a) => !a.etag)).toBe(true);
     s.asked.length = 0;
+    s.listed.length = 0;
     const renamed = await converter({ lab, species: LIST.slice(1), sitesCsv: SITES });
     expect(await readUpload(s.server, renamed, BUCKET, UPLOAD, again)).not.toBe(again);
-    expect(s.asked.every((a) => !a.etag)).toBe(true);
+    expect(s.listed).toEqual([]);
+    expect(s.asked).toHaveLength(4);
 
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
@@ -581,19 +595,21 @@ describe('the old storage, read again', () => {
     s.asked.length = 0;
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    const read = s.read.getMockImplementation()!;
-    s.read.mockImplementation(async (bucket, k, etag) => {
-      if (k.startsWith(LATER)) await held;
-      return read(bucket, k, etag);
+    s.listed.length = 0;
+    const list = s.listFiles.getMockImplementation()!;
+    s.listFiles.mockImplementation(async (bucket, prefix) => {
+      if (prefix === LATER) await held;
+      return list(bucket, prefix);
     });
     const options = { from: '2024-01-01', to: '2024-12-31', kept, onProgress: () => {} };
-    const { data, changed, later } = await loadCollections(s.server, [canyon], c, options);
-    expect(changed).toBe(false);
+    const { data, changed, unchecked, later } = await loadCollections(s.server, [canyon], c, options);
+    expect([changed, unchecked]).toEqual([false, 0]);
     expect(data.people[0].rows.media.map((m) => m.fileName)).toEqual(['jan.jpg', 'mar.jpg']);
-    // Checked after the rest, with its ETags only.
+    // Checked after the rest, by listing its folder.
     release();
-    expect(await later).toBeNull();
-    expect(s.asked.filter((a) => a.key.startsWith(LATER)).map((a) => a.etag)).toEqual(['"1"', '"1"', '"1"', '"1"']);
+    expect(await later).toEqual({ data: null, unchecked: 0 });
+    expect(s.listed.sort()).toEqual([LATER, UPLOAD].sort());
+    expect(s.asked).toEqual([]);
 
     delete s.stored[`${LATER}UploadMeta.json`];
     expect((await loadCollections(s.server, [canyon], c, options)).changed).toBe(true);
@@ -608,7 +624,7 @@ describe('the old storage, read again', () => {
     const options = { from: '2024-01-01', to: '2024-12-31', kept: new Map([[u.id, u]]), onProgress: () => {} };
     const { data, later } = await loadCollections(s.server, [canyon], c, options);
     expect(data.people[0].rows.media.map((m) => m.fileName)).toEqual(['jan.jpg', 'mar.jpg']);
-    expect((await later)!.people[0].rows.media.map((m) => m.fileName)).toEqual(['old.jpg', 'jan.jpg', 'mar.jpg']);
+    expect((await later).data!.people[0].rows.media.map((m) => m.fileName)).toEqual(['old.jpg', 'jan.jpg', 'mar.jpg']);
   });
 
   it('never skips a kept upload with no readable time, whatever the dates', async () => {
@@ -621,9 +637,10 @@ describe('the old storage, read again', () => {
     let total: number | null = null;
     const options = { from: '2024-01-01', to: '2024-01-31', kept: new Map([[u.id, u]]), onProgress: (_: number, t: number | null) => (total = t) };
     await loadCollections(s.server, [canyon], c, options);
-    // Both uploads were waited for, the kept one asked about with its ETags.
+    // Both uploads were waited for, the kept one checked by listing its folder.
     expect(total).toBe(2);
-    expect(s.asked.filter((a) => a.key.startsWith(LATER)).map((a) => a.etag)).toEqual(['"1"', '"1"', '"1"', '"1"']);
+    expect(s.listed).toEqual([LATER]);
+    expect(s.asked.filter((a) => a.key.startsWith(LATER))).toEqual([]);
   });
 
   it('lets go of a kept upload the login may no longer read, and keeps one out of reach', async () => {
@@ -632,14 +649,21 @@ describe('the old storage, read again', () => {
     const u = (await readUpload(s.server, c, BUCKET, UPLOAD, undefined))!;
     const options = { from: '2024-01-01', to: '2024-12-31', kept: new Map([[u.id, u]]), onProgress: () => {} };
     for (const [err, photos] of [[new TypeError('Failed to fetch'), 2], [new OldError(503), 2], [new OldError(403), 0]] as const) {
+      s.listFiles.mockRejectedValue(err);
       s.read.mockImplementation(async (_bucket, k) => {
         if (k.startsWith(UPLOAD)) throw err;
         return null;
       });
-      const { data } = await loadCollections(s.server, [canyon], c, options);
+      const { data, unchecked } = await loadCollections(s.server, [canyon], c, options);
       expect(data.people[0].rows.media).toHaveLength(photos);
       expect(data.failed).toBe(photos ? 0 : 1);
+      // Shown as kept, and said so.
+      expect(unchecked).toBe(photos ? 1 : 0);
     }
+    // A collection out of reach keeps what this device has of it, unchecked.
+    s.listFolders.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { data, unchecked } = await loadCollections(s.server, [canyon], c, options);
+    expect([data.people[0].rows.media.length, unchecked]).toEqual([2, 1]);
   });
 
   it('cuts kept uploads to the dates, and counts what the lab\'s lists lack', async () => {
@@ -689,6 +713,24 @@ describe("the old storage's server", () => {
     expect(await server.read('sparcd-x', 'a.csv')).toEqual({ text: 'a,b', etag: '"abc"' });
     expect(await server.read('sparcd-x', 'a.csv', '"abc"')).toBe('same');
     expect(seen).toEqual([null, '"abc"']);
+  });
+
+  it("lists a folder's objects by name with their ETags, page after page", async () => {
+    const pages = [
+      '<ListBucketResult><Prefix>u/</Prefix><Contents><Key>u/media.csv</Key><ETag>&quot;m1&quot;</ETag><Size>9</Size></Contents><CommonPrefixes><Prefix>u/photos/</Prefix></CommonPrefixes><NextContinuationToken>next</NextContinuationToken></ListBucketResult>',
+      '<ListBucketResult><Prefix>u/</Prefix><Contents><Key>u/UploadMeta.json</Key><ETag>"u1"</ETag></Contents></ListBucketResult>',
+    ];
+    const urls: URL[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (req: Request) => {
+        urls.push(new URL(req.url));
+        return new Response(pages[urls.length - 1]);
+      }),
+    );
+    const server = new OldServer('https://old.example.org', 'oldlogin', 'oldpass', new AbortController().signal);
+    expect(await server.listFiles('sparcd-x', 'u/')).toEqual(new Map([['media.csv', '"m1"'], ['UploadMeta.json', '"u1"']]));
+    expect(urls.map((u) => [u.searchParams.get('delimiter'), u.searchParams.get('continuation-token')])).toEqual([['/', null], ['/', 'next']]);
   });
 
   it('signs a photo link the same all hour, so the browser reuses what it fetched', async () => {

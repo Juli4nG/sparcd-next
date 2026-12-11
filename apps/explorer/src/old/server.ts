@@ -66,9 +66,10 @@ export class OldServer {
     return xmlValues(await res.text(), 'Name');
   }
 
-  /** The "folders" right under `prefix`. */
-  async listFolders(bucket: string, prefix: string, signal?: AbortSignal): Promise<string[]> {
+  /** What sits right under `prefix`: its "folders", and its objects by name with their ETags. */
+  private async list(bucket: string, prefix: string, signal?: AbortSignal): Promise<{ folders: string[]; files: Map<string, string> }> {
     const folders: string[] = [];
+    const files = new Map<string, string>();
     let token = '';
     do {
       const query: Record<string, string> = { 'list-type': '2', prefix, delimiter: '/', ...(token ? { 'continuation-token': token } : {}) };
@@ -76,9 +77,24 @@ export class OldServer {
       if (!res.ok) throw new OldError(res.status);
       const xml = await res.text();
       folders.push(...xmlValues(xml, 'Prefix').filter((p) => p !== prefix));
+      for (const [contents] of xml.matchAll(/<Contents>[\s\S]*?<\/Contents>/g)) {
+        const [key] = xmlValues(contents, 'Key');
+        const [etag] = xmlValues(contents, 'ETag');
+        files.set(key.slice(prefix.length), etag);
+      }
       [token = ''] = xmlValues(xml, 'NextContinuationToken');
     } while (token);
-    return folders;
+    return { folders, files };
+  }
+
+  /** The "folders" right under `prefix`. */
+  async listFolders(bucket: string, prefix: string, signal?: AbortSignal): Promise<string[]> {
+    return (await this.list(bucket, prefix, signal)).folders;
+  }
+
+  /** The objects right under `prefix`, by name, with their ETags. */
+  async listFiles(bucket: string, prefix: string, signal?: AbortSignal): Promise<Map<string, string>> {
+    return (await this.list(bucket, prefix, signal)).files;
   }
 
   /** An object, or `'same'` when `etag` is given and still its ETag. */

@@ -1,6 +1,6 @@
 // Reading the picked collections. Each upload is turned into Next rows once
 // and kept on this device with its files' ETags, so the next visit shows it
-// at once and only asks the server whether anything changed.
+// at once and only lists its folder to see whether anything changed.
 
 import { limited, sha256Hex, type Lab, type PackageRows, type Species } from '@sparcd/bucket';
 import type { LoadedPerson } from '@/data/people';
@@ -9,7 +9,7 @@ import type { OldData } from './combine';
 import { convertUpload, labSites, siteFinder, speciesMatcher } from './convert';
 import { isOutOfReach, isRefusal, type OldServer, type Read } from './server';
 
-/** Uploads, or collections, read at once; each upload asks for its four files together. */
+/** Uploads, or collections, read at once; an upload read in full asks for its four files together. */
 const IN_FLIGHT = 16;
 
 const BUCKET = /^sparcd-([0-9a-f-]{36})$/;
@@ -90,8 +90,9 @@ export async function converter(settings: LoadSettings): Promise<Converter> {
 }
 
 /**
- * One upload: `kept` when none of its files changed, else read and converted
- * again. Null when it has no UploadMeta.json.
+ * One upload: `kept` when one listing of its folder shows none of its files
+ * changed, else read in full and converted again. Null when it has no
+ * UploadMeta.json.
  */
 export async function readUpload(
   server: OldServer,
@@ -101,13 +102,14 @@ export async function readUpload(
   kept: KeptUpload | undefined,
   signal?: AbortSignal,
 ): Promise<KeptUpload | null> {
-  const etags = kept?.basis === conv.basis ? kept.etags : [];
-  const ask = (i: number, etag?: string | null) => server.read(bucket, prefix + FILES[i], etag, signal);
-  const got = await Promise.all(FILES.map((_, i) => ask(i, etags[i])));
-  if (got[0] === null) return null;
-  if (got.every((g, i) => g === 'same' || (g === null && etags[i] === null))) return kept!;
-  // A file that didn't change, beside one that did, is read whole again: only the rows are kept.
-  const files = (await Promise.all(got.map((g, i) => (g === 'same' ? ask(i) : g)))) as Exclude<Read, 'same'>[];
+  if (kept?.basis === conv.basis) {
+    const listed = await server.listFiles(bucket, prefix, signal);
+    if (!listed.has(FILES[0])) return null;
+    if (FILES.every((f, i) => (listed.get(f) ?? null) === kept.etags[i])) return kept;
+  }
+  // Only rows are kept, so a file that didn't change, beside one that did, is read whole again.
+  const files = (await Promise.all(FILES.map((f) => server.read(bucket, prefix + f, null, signal)))) as Exclude<Read, 'same'>[];
+  if (files[0] === null) return null;
   return conv.convert(
     uploadId(server.endpoint, bucket, prefix),
     prefix,
@@ -191,21 +193,26 @@ export type LoadOptions = {
   signal?: AbortSignal;
 };
 
+/** What a check found: `data` again when something changed, else null; `unchecked` kept uploads it couldn't reach. */
+export type Checked = { data: OldData | null; unchecked: number };
+
 /**
  * The picked collections' uploads between the dates. A kept upload whose
  * photos all fell outside them is checked after the rest and not waited for:
- * `later` is the data again when one of those changed, else null. `changed`
- * is false when every upload waited for is as kept. What changed is kept,
- * and what's gone or refused let go.
+ * `later` says whether one of those changed. `changed` is false when every
+ * upload waited for is as kept; `unchecked` counts those shown as kept as the
+ * server couldn't be reached. What changed is kept, and what's gone or
+ * refused let go.
  */
 export async function loadCollections(
   server: OldServer,
   picked: Collection[],
   conv: Converter,
   { from, to, kept, onProgress, signal }: LoadOptions,
-): Promise<{ data: OldData; changed: boolean; later: Promise<OldData | null> }> {
+): Promise<{ data: OldData; changed: boolean; unchecked: number; later: Promise<Checked> }> {
   let failed = 0;
   let changed = false;
+  let unchecked = 0;
   onProgress(0, null);
   const listed = await limited(picked, IN_FLIGHT, async (c): Promise<Listed[]> => {
     try {
@@ -215,7 +222,9 @@ export async function loadCollections(
       // A collection the login may no longer read lets go of what this device has of it; one out of reach keeps it.
       if (isRefusal(err)) return [];
       const start = uploadId(server.endpoint, c.bucket, '');
-      return [...kept.values()].filter((u) => u.id.startsWith(start)).map((u) => ({ c, prefix: u.id.slice(start.length), unlisted: true }));
+      const had = [...kept.values()].filter((u) => u.id.startsWith(start));
+      unchecked += had.length;
+      return had.map((u) => ({ c, prefix: u.id.slice(start.length), unlisted: true }));
     }
   });
   const uploads = listed.flat();
@@ -233,7 +242,10 @@ export async function loadCollections(
       return got;
     } catch (err) {
       // A kept upload out of reach stays as it was; one the login may no longer read is let go.
-      if (had && !isRefusal(err)) return had;
+      if (had && !isRefusal(err)) {
+        unchecked++;
+        return had;
+      }
       failed++;
       if (had) {
         changed = true;
@@ -266,6 +278,9 @@ export async function loadCollections(
     void dropUpload(id, server.session);
   }
   const shown = (others: (KeptUpload | null)[]) => assemble(server.endpoint, picked, [...read, ...others].filter((u) => u !== null), from, to, failed);
-  const later = limited(skipped, IN_FLIGHT, check).then((again) => (again.some((u, i) => u !== hadSkipped[i]) ? shown(again) : null));
-  return { data: shown(hadSkipped), changed, later };
+  const waited = unchecked;
+  const later = limited(skipped, IN_FLIGHT, check).then(
+    (again): Checked => ({ data: again.some((u, i) => u !== hadSkipped[i]) ? shown(again) : null, unchecked: unchecked - waited }),
+  );
+  return { data: shown(hadSkipped), changed, unchecked: waited, later };
 }

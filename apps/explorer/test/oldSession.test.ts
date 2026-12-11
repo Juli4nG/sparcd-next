@@ -115,14 +115,20 @@ const SESSION = { code: 'ana', name: 'Ana', settings: { getText: async () => nul
 
 const kept = (name: string) => stores.get(name)?.size ?? 0;
 
-const unchanged = (req: Request) => (req.headers.get('if-none-match') === '"1"' ? new Response(null, { status: 304 }) : new Response('', { status: 404 }));
+const FILES = ['UploadMeta.json', 'deployments.csv', 'media.csv', 'observations.csv'];
+
+/** The upload's folder listed with the ETags it was kept with; any of its files read is a 404. */
+const unchanged = (req: Request) =>
+  new URL(req.url).searchParams.has('list-type')
+    ? new Response(`<ListBucketResult><Prefix>${UPLOAD}</Prefix>${FILES.map((f) => `<Contents><Key>${UPLOAD}${f}</Key><ETag>&quot;1&quot;</ETag></Contents>`).join('')}</ListBucketResult>`)
+    : new Response('', { status: 404 });
 
 const named = () => new Response('{"nameProperty":"Canyon Cameras"}', { headers: { etag: '"1"' } });
 
 /**
  * Old storage with `buckets` (one collection of one upload), answering its
- * collection.json with `collection` and its upload's files with `upload`, by
- * default 304 to their ETag; every request is kept.
+ * collection.json with `collection` and its upload's folder and files with
+ * `upload`, by default unchanged; every request is kept.
  */
 function oldStorage({
   hold,
@@ -138,8 +144,8 @@ function oldStorage({
       await hold;
       const url = new URL(req.url);
       if (url.pathname.endsWith('/collection.json')) return collection();
+      if (url.pathname.includes('/Uploads/') || url.searchParams.get('prefix') === UPLOAD) return upload(req);
       if (url.searchParams.get('list-type')) return new Response(`<ListBucketResult><CommonPrefixes><Prefix>${UPLOAD}</Prefix></CommonPrefixes></ListBucketResult>`);
-      if (url.pathname.includes('/Uploads/')) return upload(req);
       return new Response(`<ListAllMyBucketsResult><Buckets>${buckets.map((b) => `<Bucket><Name>${b}</Name></Bucket>`).join('')}</Buckets></ListAllMyBucketsResult>`);
     }),
   );
@@ -160,6 +166,14 @@ const saved = (over: object = {}) =>
   JSON.stringify({ endpoint: ENDPOINT, login: 'oldlogin', password: 'oldpass', owner: 'ana', collections: [COLLECTION], skipped: 0, picked: [UUID], from: '2024-01-01', to: '2024-03-31', ...over });
 
 const settle = () => new Promise((r) => setTimeout(r));
+
+/** The requests about the upload: a listing of its folder, or the name of a file read. */
+const checks = (requests: Request[]) =>
+  requests.flatMap((r) => {
+    const url = new URL(r.url);
+    if (url.searchParams.get('prefix') === UPLOAD) return ['list'];
+    return url.pathname.includes('/Uploads/') ? [url.pathname.slice(url.pathname.lastIndexOf('/') + 1)] : [];
+  });
 
 type Ask = { type: 'ask'; id: string; owner: string; endpoint: string };
 
@@ -250,17 +264,15 @@ describe('after a reload', () => {
     await restoring;
     expect(useStore.getState().old).toBe(shown);
     expect(useOld.getState().checking).toBe(false);
-    const asked = requests.filter((r) => r.url.includes('/Uploads/') && !r.url.includes('list-type'));
-    expect(asked.map((r) => r.headers.get('if-none-match'))).toEqual(['"1"', '"1"', '"1"', '"1"']);
+    expect(checks(requests)).toEqual(['list']);
   });
 
-  it('checks a kept upload whose photos are all outside the dates with its ETags only', async () => {
+  it('checks a kept upload whose photos are all outside the dates by listing its folder', async () => {
     await keepUpload(await keptUpload(), new AbortController().signal);
     tab.setItem(LOGIN_KEY, saved({ from: '2023-01-01', to: '2023-12-31' }));
     const requests = oldStorage();
     await restoreOld(SESSION, ENDPOINT);
-    const asked = requests.filter((r) => r.url.includes('/Uploads/') && !r.url.includes('list-type'));
-    expect(asked.map((r) => r.headers.get('if-none-match'))).toEqual(['"1"', '"1"', '"1"', '"1"']);
+    expect(checks(requests)).toEqual(['list']);
     expect(useStore.getState().old!.people[0].rows.media).toHaveLength(0);
   });
 
@@ -293,11 +305,59 @@ describe('after a reload', () => {
       oldStorage({ upload: () => new Response('', { status }) });
       await restoreOld(SESSION, ENDPOINT);
       expect(useStore.getState().old!.people[0].rows.media).toHaveLength(rows);
+      // What stays is said to be as kept.
+      expect(useOld.getState()).toMatchObject({ checking: false, unchecked: rows === 1 });
       await settle();
       expect(kept('uploads')).toBe(rows);
       signOutOld();
       await settle();
     }
+  });
+
+  it('keeps showing what was kept when the old server is out of reach, and says the check didn\'t finish', async () => {
+    await keepUpload(await keptUpload(), new AbortController().signal);
+    tab.setItem(LOGIN_KEY, saved());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    await restoreOld(SESSION, ENDPOINT);
+    expect(useStore.getState().old!.people[0].rows.media.map((m) => m.fileName)).toEqual(['0.jpg']);
+    expect(useOld.getState()).toMatchObject({ checking: false, unchecked: true, error: null });
+  });
+
+  it('reads with progress when this device kept nothing of the picks', async () => {
+    tab.setItem(LOGIN_KEY, saved());
+    let answer!: () => void;
+    oldStorage({ hold: new Promise((r) => (answer = r)) });
+    const restoring = restoreOld(SESSION, ENDPOINT);
+    await vi.waitFor(() => expect(useOld.getState().progress).not.toBeNull());
+    expect(useOld.getState().checking).toBe(false);
+    answer();
+    await restoring;
+    expect(useOld.getState().progress).toBeNull();
+  });
+});
+
+describe('a load from the dialog', () => {
+  it('shows the collections this device kept at once, and checks them after', async () => {
+    oldStorage();
+    await signInOld(ENDPOINT, 'oldlogin', 'oldpass');
+    await keepUpload(await keptUpload(), new AbortController().signal);
+    let answer!: () => void;
+    const requests = oldStorage({ hold: new Promise((r) => (answer = r)) });
+    const loading = loadOld([UUID], '2024-06-01', '2024-06-30');
+    await vi.waitFor(() => expect(useStore.getState().old).not.toBeNull());
+    const shown = useStore.getState().old!;
+    expect(shown.people[0].rows.media.map((m) => m.fileName)).toEqual(['1.jpg']);
+    expect(useOld.getState()).toMatchObject({ progress: null, checking: true, picked: [UUID], from: '2024-06-01' });
+    answer();
+    await loading;
+    expect(useStore.getState().old).toBe(shown);
+    expect(useOld.getState()).toMatchObject({ checking: false, unchecked: false });
+    expect(checks(requests)).toEqual(['list']);
   });
 });
 

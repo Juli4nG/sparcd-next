@@ -9,7 +9,7 @@ import type { Session } from '@sparcd/bucket';
 import type { Thumb } from '@/data';
 import { useStore } from '@/store';
 import { forgetAll, keepThumb, keptThumb, keptUploads } from './cache';
-import { assemble, converter, keptOf, listCollections, loadCollections, type Collection } from './load';
+import { assemble, converter, keptOf, listCollections, loadCollections, uploadId, type Collection } from './load';
 import { isRefusal, OldServer } from './server';
 import { dataUrl, decodes, oldThumbnail, shrink } from './thumbs';
 
@@ -48,12 +48,14 @@ type OldState = {
   progress: { done: number; total: number | null } | null;
   /** Asking the server whether what's shown has changed. */
   checking: boolean;
+  /** The last check couldn't reach all of it: some of what's shown is as this device kept it. */
+  unchecked: boolean;
   error: string | null;
   /** The sign-in and pick dialog is open. */
   dialog: boolean;
 };
 
-const EMPTY: OldState = { server: null, collections: null, skipped: 0, picked: [], from: '', to: '', progress: null, checking: false, error: null, dialog: false };
+const EMPTY: OldState = { server: null, collections: null, skipped: 0, picked: [], from: '', to: '', progress: null, checking: false, unchecked: false, error: null, dialog: false };
 
 export const useOld = create<OldState>(() => EMPTY);
 
@@ -187,78 +189,67 @@ async function converterNow() {
   return converter({ lab: settings!.lab, species: settings!.species, sitesCsv: await session!.settings.getText('sites.csv') });
 }
 
-/** Read the picked collections between the dates and count them with Next's photos. */
-export async function loadOld(picked: string[], from: string, to: string): Promise<void> {
+const CANT_READ = "We couldn't read the old SPARC'd data. Check your internet connection and try again.";
+
+/**
+ * Read the picked collections between the dates and count them with Next's
+ * photos. When this device kept uploads of each, those show at once, with no
+ * request, and the server is asked after what changed: only that is swapped
+ * in. Else the uploads are read with progress. A picked collection `listing`
+ * no longer has goes from what's shown, the picks and this device.
+ */
+async function load(picked: string[], from: string, to: string, listing: Promise<Collection[] | null>): Promise<void> {
   const { server, collections } = useOld.getState();
   const { session, settings } = useStore.getState();
   if (!server || !collections || !session || !settings) return;
   const mine = start();
   const { signal } = loading;
-  useOld.setState({ progress: { done: 0, total: null }, checking: false, error: null });
+  useOld.setState({ progress: { done: 0, total: null }, checking: false, unchecked: false, error: null });
+  let chosen = collections.filter((c) => picked.includes(c.uuid));
+  let instant = false;
   try {
-    const chosen = collections.filter((c) => picked.includes(c.uuid));
-    const [conv, kept] = await Promise.all([converterNow(), keptUploads()]);
-    const { data, later } = await loadCollections(server, chosen, conv, {
-      from,
-      to,
-      kept: keptOf(kept, server.endpoint, chosen),
-      signal,
-      onProgress: (done, total) => mine === generation && useOld.setState({ progress: { done, total } }),
-    });
+    const kept = keptOf(await keptUploads(), server.endpoint, chosen);
     if (mine !== generation) return;
-    useOld.setState({ picked, from, to, progress: null });
-    useStore.getState().setOld(data);
+    const ids = [...kept.keys()];
+    instant = chosen.every((c) => ids.some((id) => id.startsWith(uploadId(server.endpoint, c.bucket, ''))));
+    if (instant) {
+      useOld.setState({ picked, from, to, progress: null, checking: true });
+      useStore.getState().setOld(assemble(server.endpoint, chosen, [...kept.values()], from, to));
+      remember(picked, from, to);
+    }
+    const listed = await listing;
+    if (mine !== generation) return;
+    const gone = listed !== null && chosen.some((c) => !listed.some((l) => l.uuid === c.uuid));
+    if (gone) {
+      chosen = chosen.filter((c) => listed.some((l) => l.uuid === c.uuid));
+      picked = chosen.map((c) => c.uuid);
+    }
+    const onProgress = (done: number, total: number | null) => !instant && mine === generation && useOld.setState({ progress: { done, total } });
+    // The kept uploads of a collection gone aren't listed, so the load lets them go.
+    const { data, changed, unchecked, later } = await loadCollections(server, chosen, await converterNow(), { from, to, kept, signal, onProgress });
+    if (mine !== generation) return;
+    useOld.setState({ picked, from, to, progress: null, unchecked: unchecked > 0 });
+    if (!instant || gone || changed || data.failed) useStore.getState().setOld(chosen.length ? data : null);
     remember(picked, from, to);
     const again = await later;
-    if (again && mine === generation) useStore.getState().setOld(again);
+    if (mine !== generation) return;
+    if (again.data) useStore.getState().setOld(again.data);
+    useOld.setState({ checking: false, unchecked: unchecked + again.unchecked > 0 });
   } catch {
-    if (mine === generation) useOld.setState({ progress: null, error: "We couldn't read the old SPARC'd data. Check your internet connection and try again." });
+    if (mine !== generation) return;
+    // What was kept stays shown.
+    if (instant) useOld.setState({ checking: false, unchecked: true });
+    else useOld.setState({ progress: null, error: CANT_READ });
   }
 }
+
+export const loadOld = (picked: string[], from: string, to: string): Promise<void> => load(picked, from, to, Promise.resolve(null));
 
 /** Stop the load under way: what was shown stays. */
 export function cancelOld(): void {
   generation++;
   loading.abort();
-  useOld.setState({ progress: null });
-}
-
-/**
- * Show what this device kept of the picked collections at once, with no
- * request, then ask the server what changed and swap in only that. A picked
- * collection `listing` no longer has goes from what's shown, the picks and
- * this device.
- */
-async function showKept(picked: string[], from: string, to: string, listing: Promise<Collection[] | null>): Promise<void> {
-  const { server, collections } = useOld.getState();
-  const mine = start();
-  const { signal } = loading;
-  const chosen = collections!.filter((c) => picked.includes(c.uuid));
-  const kept = keptOf(await keptUploads(), server!.endpoint, chosen);
-  if (mine !== generation) return;
-  useOld.setState({ picked, from, to, checking: true });
-  if (kept.size) useStore.getState().setOld(assemble(server!.endpoint, chosen, [...kept.values()], from, to));
-  try {
-    const listed = await listing;
-    const still = listed ? chosen.filter((c) => listed.some((l) => l.uuid === c.uuid)) : chosen;
-    if (mine !== generation) return;
-    const gone = still.length < chosen.length;
-    if (gone) {
-      picked = still.map((c) => c.uuid);
-      useOld.setState({ picked });
-      remember(picked, from, to);
-    }
-    // The kept uploads of a collection gone aren't listed, so the load lets them go.
-    const { data, changed, later } = await loadCollections(server!, still, await converterNow(), { from, to, kept, signal, onProgress: () => {} });
-    if (mine !== generation) return;
-    if (gone || changed || data.failed || !kept.size) useStore.getState().setOld(still.length ? data : null);
-    const again = await later;
-    if (again && mine === generation) useStore.getState().setOld(again);
-  } catch {
-    // What was kept stays shown.
-  } finally {
-    if (mine === generation) useOld.setState({ checking: false });
-  }
+  useOld.setState({ progress: null, checking: false });
 }
 
 /**
@@ -309,7 +300,7 @@ export async function restoreOld(session: Session, endpoint: string): Promise<vo
   const server = new OldServer(endpoint, saved.login, saved.password, oldSession.requests.signal);
   useOld.setState({ ...EMPTY, server, collections: saved.collections, skipped: saved.skipped });
   const listing = checkCollections(server);
-  if (saved.picked?.length && saved.from && saved.to) await showKept(saved.picked, saved.from, saved.to, listing);
+  if (saved.picked?.length && saved.from && saved.to) await load(saved.picked, saved.from, saved.to, listing);
 }
 
 /**

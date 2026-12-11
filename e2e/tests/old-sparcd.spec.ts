@@ -104,6 +104,28 @@ test('counts independent detections by the interval, and exports both sources', 
   await report.getByRole('button', { name: 'Close' }).click();
 });
 
+test('a reload shows the kept old data before the old server answers, and says so when it never does', async () => {
+  const checking = sidebar().getByText("Checking old SPARC'd for changes…");
+  let answer!: () => void;
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route(`${OLD}/**`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  await expect(sidebar().getByTestId('old-summary')).toHaveText('1 collection · 3 photos');
+  await expect(checking).toBeVisible();
+  answer();
+  await expect(checking).toHaveCount(0);
+  await page.unroute(`${OLD}/**`);
+
+  await page.route(`${OLD}/**`, (route) => route.abort());
+  await page.reload();
+  await expect(sidebar().getByText("Couldn't finish checking old SPARC'd for changes. This is what this device kept.")).toBeVisible();
+  await expect(sidebar().getByTestId('old-summary')).toHaveText('1 collection · 3 photos');
+  await page.unroute(`${OLD}/**`);
+});
+
 test('a reload keeps the old login and reads the same again; signing out of it drops its photos', async () => {
   await page.reload();
   await expect(sidebar().getByTestId('old-summary')).toContainText('3 photos');

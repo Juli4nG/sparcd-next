@@ -203,7 +203,7 @@ const closeDialog = () => openOldDialog(false);
 export function OldSparcdSection() {
   const endpoint = useStore((s) => s.settings?.lab.oldSparcdStorage);
   const old = useStore((s) => s.old);
-  const { progress, checking, error, dialog: open } = useOld();
+  const { progress, checking, unchecked, error, dialog: open } = useOld();
   const signedIn = useOld((s) => s.server !== null);
   if (!endpoint) return null;
   const photos = old?.people.reduce((n, p) => n + p.rows.media.length, 0) ?? 0;
@@ -224,6 +224,11 @@ export function OldSparcdSection() {
       {checking && (
         <p role="status" className="oldsec-line">
           Checking old SPARC'd for changes…
+        </p>
+      )}
+      {old && unchecked && !checking && (
+        <p role="status" className="oldsec-line">
+          Couldn't finish checking old SPARC'd for changes. This is what this device kept.
         </p>
       )}
       {old && old.failed > 0 && <p className="oldsec-line fine">{plural(old.failed, 'upload')} couldn't be read.</p>}
