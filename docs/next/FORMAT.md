@@ -384,16 +384,16 @@ package resource.
   the copy it read, and re-reads and re-applies the change on `412`, so two
   tabs don't erase each other's keys. A file that doesn't have this shape
   counts as no keys of their own, and the next change replaces it.
-- **Starting it.** A Tagger that finds no `tagger-keys.json` writes one with
+- **Starting it.** A Tagger tab that finds no `tagger-keys.json` writes one with
   `If-None-Match: *`, so the first tab to do it wins. It starts from
-  `keys.json`, the file Taggers kept the keys in before 2026-12-16, which has
+  `keys.json`, the file the Tagger app kept the keys in before 2026-12-16, which has
   the same shape:
   - Its number keys with a species were ones the person kept, and stay theirs,
     beside any letter that species has. A null number key there showed a
     common species "for now" and passed to whatever was tagged more; it starts
     as a key that tags nothing.
   - When `keys.json` is missing or has no number keys, the number keys come
-    from the browser, where Taggers before `keys.json` kept them per site:
+    from the browser, where the Tagger app kept them per site before `keys.json`:
     those of the site with the most photos the person tagged.
   - Its letters carry over as they are.
 
