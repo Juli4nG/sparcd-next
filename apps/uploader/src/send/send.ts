@@ -31,6 +31,14 @@ export const MAX_FILE_BYTES = 256 * 2 ** 20;
 export const IN_FLIGHT_BYTES = 192 * 2 ** 20;
 /** Photos in flight: about three per endpoint, within what browser memory takes comfortably. */
 const lanesFor = (endpoints: number) => Math.min(16, Math.max(6, endpoints * 3));
+/**
+ * Looks at storage for a photo whose PUT got no answer. Storage's own retries
+ * (packages/bucket) cover a few seconds each time; these give a short outage
+ * longer to pass.
+ */
+const CHECKS = 3;
+const CHECK_PAUSE_MS = 500;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export type Progress =
   | { phase: 'reading'; done: number; total: number; startedAt: number }
@@ -219,16 +227,23 @@ export async function sendCard(job: Job): Promise<Outcome> {
         job.signal.throwIfAborted();
         return savePackage(session.bucket, changes, { personName: session.name, lab: job.lab });
       });
-      saving = saved;
+      // The chain only keeps the saves in order; each caller gets its own save's result.
+      saving = saved.catch(() => {});
       return saved;
     };
 
-    /** Whether all of a photo's files are in storage; false when storage can't say. */
-    const isStored = (photo: Photo) =>
-      session.bucket.listKeys(`Media/${photo.mediaID}/`).then(
-        (keys) => Object.values(keysOf(photo)).every((k) => keys.includes(k)),
-        () => false,
-      );
+    /** Whether all of a photo's files are in storage; undefined when storage couldn't say, even after looking again. */
+    const isStored = async (photo: Photo): Promise<boolean | undefined> => {
+      for (let check = 1; check <= CHECKS; check++) {
+        try {
+          const keys = await session.bucket.listKeys(`Media/${photo.mediaID}/`);
+          return Object.values(keysOf(photo)).every((k) => keys.includes(k));
+        } catch {
+          if (check < CHECKS) await sleep(CHECK_PAUSE_MS * check);
+        }
+      }
+      return undefined;
+    };
 
     const pending: Photo[] = [...plan.rowOnly];
     /**
@@ -245,8 +260,9 @@ export async function sendCard(job: Job): Promise<Outcome> {
       } catch (err) {
         const reason = reasonFor(err);
         if (reason) return reason;
-        // A PUT whose answer never came may have stored its file all the same.
-        if (unanswered(err) && (await isStored(photo))) return 'stored';
+        // A PUT whose answer never came may have stored its file all the same. A photo storage couldn't
+        // vouch for counts as not uploaded, never as uploaded without its row, so the next run looks again.
+        if (unanswered(err) && (await isStored(photo)) === true) return 'stored';
         halted = true;
         // Otherwise starting the run again carries on sooner: before the answers are in, finishing would
         // wait for them, and offline, uploading starts again by itself once the internet is back.
@@ -255,6 +271,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
       }
     };
     const inFlight = byteBudget(IN_FLIGHT_BYTES, job.signal);
+    let checkpoints = true;
     const sendOne = async ({ photo, missing }: (typeof plan.send)[number]) => {
       const result = await inFlight(photo.file.size, async () => (halted ? undefined : tryPhoto(photo, missing)));
       if (!result) return void notTried.push(photo);
@@ -263,7 +280,14 @@ export async function sendCard(job: Job): Promise<Outcome> {
       settle(photo);
       progress('sending');
       // Long uploads save rows as they go, once the details are in.
-      if (details && pending.length >= (wrote ? CHECKPOINT_EVERY : FIRST_CHECKPOINT)) await save(pending.splice(0));
+      if (details && checkpoints && pending.length >= (wrote ? CHECKPOINT_EVERY : FIRST_CHECKPOINT)) {
+        const batch = pending.splice(0);
+        await save(batch).catch(() => {
+          // Its rows wait for the last save, with the photos the other lanes finish meanwhile.
+          pending.push(...batch);
+          checkpoints = false;
+        });
+      }
     };
 
     let next = 0;
