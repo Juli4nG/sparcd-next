@@ -207,6 +207,44 @@ describe('a partner who views Area 1', () => {
   });
 });
 
+describe('the lab’s site list', () => {
+  const COLUMNS = 'locationID,locationName,latitude,longitude,coordinateUncertainty,deploymentGroups\n';
+  const NORTH = 'north-wash,North Wash,31.5,-110.5,8000,area:Area 1\n';
+  const PUBLISHED = `${COLUMNS}${NORTH}south-mesa,South Mesa,31.2,-110.2,8000,area:Area 2\nplain-flat,Plain Flat,31.3,-110.3,8000,\n`;
+  const SETTINGS = { bucket: 'sparcd-next-settings' };
+
+  test('a partner reads only the sites in their areas, by GET and HEAD alike, with the ETag of what they get', async () => {
+    const { ask, read, write, lab } = setup({ 'sparcd-next-settings/sites.csv': PUBLISHED });
+    const got = await read('pat', 'sites.csv', SETTINGS);
+    assert.equal(got.body, COLUMNS + NORTH);
+    assert.match(got.etag, /^"[0-9a-f]{32}"$/);
+    assert.equal((await lab.answer(await ask('pat', 'HeadObject', 'sites.csv', SETTINGS), 'sparcd-next-settings', '')).etag, got.etag);
+    assert.equal((await read('pat', 'sites.csv', { ...SETTINGS, person: { ...PEOPLE.pat, areas: [] } })).body, COLUMNS);
+    // A site out of view changes, then one in view.
+    write('sparcd-next-settings/sites.csv', PUBLISHED.replace('South Mesa', 'South Bench'));
+    assert.equal((await read('pat', 'sites.csv', SETTINGS)).etag, got.etag);
+    write('sparcd-next-settings/sites.csv', PUBLISHED.replace('North Wash', 'North Bench'));
+    assert.notEqual((await read('pat', 'sites.csv', SETTINGS)).etag, got.etag);
+  });
+
+  test('a site’s area is the exact list’s, as for an upload', async () => {
+    const { read, write, lab } = setup({ 'sparcd-next-settings/sites.csv': PUBLISHED });
+    write('sparcd-next-settings/access/sites.csv', SITES.replace('area:Area 2', 'area:Area 1'));
+    lab.forgetLab();
+    assert.deepEqual(csvRows((await read('pat', 'sites.csv', SETTINGS)).body).slice(1).map(([id]) => id), ['north-wash', 'south-mesa']);
+  });
+
+  test('volunteers, helpers and admins read it as stored; a partner can’t while lab.json is unusable', async () => {
+    const { ask } = setup({ 'sparcd-next-settings/sites.csv': PUBLISHED });
+    for (const person of [PEOPLE.vic, PEOPLE.ben, PEOPLE.eve, { ...PEOPLE.eve, canUpload: false }]) {
+      for (const op of ['GetObject', 'HeadObject']) assert.deepEqual(await ask(person.code, op, 'sites.csv', { ...SETTINGS, person }), { allow: true }, person.code);
+    }
+    const broken = setup({ 'sparcd-next-settings/sites.csv': PUBLISHED, 'sparcd-next-settings/lab.json': '{"sitePositionDecimals":9}' });
+    assert.equal(await broken.read('pat', 'sites.csv', SETTINGS), null);
+    assert.equal(await setup().read('pat', 'sites.csv', SETTINGS), undefined);
+  });
+});
+
 describe('everyone else', () => {
   test('a volunteer with no areas gets only their own', async () => {
     const { ask, allowed } = setup();

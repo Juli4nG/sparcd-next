@@ -141,7 +141,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 | bucket | allowed |
 | --- | --- |
 | the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below) |
-| `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/` |
+| `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/`; `sites.csv` filtered for a login with `canUpload: false` (below) |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
 | another active person's `sparcd-next-<code>`, with `labTagging` on | the reads and the one write under **Lab tagging** (below) |
 | another active person's `sparcd-next-<code>`, for a person with `areas` | the same, filtered to the uploads in those areas, under **Area access** (below) |
@@ -279,6 +279,15 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   included: no uploads, no tags files and no shares. Such a login only reads.
   It has no effect on an admin, who writes as above whatever their record
   says.
+  - Its GetObject and HeadObject of the settings bucket's `sites.csv` are
+    answered by the gate: the header and only the sites whose area is in the
+    person's `areas`, a site's area found as an upload's is (Area access),
+    with the gate's own ETag (as under Area access). No areas is the header
+    alone. A `lab.json` that can't be read or checked refuses it. Everyone
+    else reads `sites.csv` as stored, since a volunteer picks an upload's site
+    from it.
+  - In its listings of the settings bucket, `sites.csv` has no
+    `LastModified`, `ETag` or `Size`, which are the whole list's.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.

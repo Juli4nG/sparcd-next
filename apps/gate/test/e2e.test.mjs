@@ -452,7 +452,8 @@ test('with share links kept to admins, a volunteer makes none, links made before
 
 test('with lab tagging off, a person with an area reads and tags only that area, with ETags and 304', async () => {
   const sites = await call('GET', '/-/admin/settings/sites.csv', { who: 'cal' });
-  const SITES = 'locationID,locationName,latitude,longitude,deploymentGroups\njuniper-draw,Juniper Draw,31.84213,-110.61942,area:East\n';
+  const EAST = 'locationID,locationName,latitude,longitude,deploymentGroups\njuniper-draw,Juniper Draw,31.84213,-110.61942,area:East\n';
+  const SITES = `${EAST}test-hollow,Test Hollow,10.5,-20.5,area:North\n`;
   assert.equal((await json('PUT', '/-/admin/settings/sites.csv', { who: 'cal', body: SITES, headers: { 'content-type': CSV, 'if-match': sites.headers.get('etag') } })).status, 200);
   assert.equal((await asAdmin('POST', '/-/admin/people/ben', { areas: ['West'] })).status, 400);
   const set = await asAdmin('POST', '/-/admin/people/ben', { areas: ['East'], areaAccess: 'tag' });
@@ -496,6 +497,14 @@ test('with lab tagging off, a person with an area reads and tags only that area,
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' })).status, 403);
   assert.equal((await call('PUT', '/sparcd-next-ben/media.csv', { who: 'ben', body: 'x', headers: { 'content-type': CSV } })).status, 403);
   assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canUpload, false);
+  // A login that only views reads the sites of its areas, and lists sites.csv without the whole list's size or tag.
+  const viewed = await call('GET', '/sparcd-next-settings/sites.csv', { who: 'ben' });
+  assert.deepEqual([viewed.status, viewed.text], [200, EAST]);
+  assert.match(viewed.headers.get('etag'), /^"[0-9a-f]{32}"$/);
+  assert.equal((await call('GET', '/sparcd-next-settings/sites.csv', { who: 'ben', headers: { 'if-none-match': viewed.headers.get('etag') } })).status, 304);
+  assert.equal((await call('GET', '/sparcd-next-settings/sites.csv', { who: 'dee' })).text, SITES);
+  assert.match((await call('GET', '/sparcd-next-settings?list-type=2', { who: 'ben' })).text, /<Key>sites\.csv<\/Key><StorageClass>/);
+  assert.match((await call('GET', '/sparcd-next-settings?list-type=2', { who: 'dee' })).text, /<Key>sites\.csv<\/Key><LastModified>/);
   // Share links are open to everyone again, and still not to a login that can't upload.
   assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canShare, false);
   assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, true);

@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { LAB_TAGS_KEY, LAB_TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
 import { csvLine, csvParser, csvRows, toCsv } from './csv.mjs';
 import { buildListing } from './listing.mjs';
-import { NOT_YOURS, bucketOwner, deny, mayUpload, ownBucket } from './rules.mjs';
+import { NOT_YOURS, SITES, bucketOwner, deny, mayUpload, ownBucket } from './rules.mjs';
 import { checkLab, isPosition, roundedPosition } from './settings.mjs';
 import { discardBody, entityTag, readCapped } from './upstream.mjs';
 
@@ -321,9 +321,20 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      * The file a verdict with `rebuilt` stands for: `{ body, contentType, etag }`,
      * null for a stored file that is unusable, undefined when there is none.
      * deployments.csv comes as others read it: no copies made from a share, and
-     * every position as coarse as lab.json asks.
+     * every position as coarse as lab.json asks. sites.csv keeps the sites in
+     * `areas`, each site's area found as an upload's is.
      */
-    async answer({ rebuilt, uploads }, bucket, prefix) {
+    async answer({ rebuilt, uploads, areas }, bucket, prefix) {
+      if (rebuilt === SITES) {
+        const [bytes, lab] = await Promise.all([readObject(upstream, settingsBucket, SITES, SETTINGS_MAX_BYTES), settings()]);
+        if (bytes === undefined) return undefined;
+        if (!bytes || !lab.usable) return null;
+        const [header, ...rows] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        const at = { locationID: header.indexOf('locationID'), deploymentGroups: header.indexOf('deploymentGroups') };
+        const wanted = new Set(areas);
+        const inView = (cells) => wanted.has(areaOf({ locationID: cells[at.locationID].trim(), deploymentGroups: cells[at.deploymentGroups] }, lab.sites));
+        return csvFile(SITES, toCsv([header, ...rows.filter(inView)]));
+      }
       const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
       if (rebuilt === TAGS_PREFIX) {
         const keys = (await upstream.listAll(bucket, prefix)).filter(({ key }) => {

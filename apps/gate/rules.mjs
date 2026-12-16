@@ -11,6 +11,9 @@ export const RESERVED_CODES = new Set(['settings', 'gate', 'admin']);
 /** `decide`'s reason for another person's bucket, where only labtagging.mjs and dropbox.mjs may still allow a request. */
 export const NOT_YOURS = 'not your bucket';
 
+/** The rounded site list in the settings bucket. */
+export const SITES = 'sites.csv';
+
 export const DEFAULT_PRESIGN_S = 7200;
 export const LONG_PRESIGN_S = 604800;
 const LONG_PRESIGN_KEY = /^(Media\/[0-9a-f]{64}\/(thumb|view)\.jpg$|shared\/)/;
@@ -69,7 +72,7 @@ export function bucketOwner(bucket) {
 export const mayUpload = (person) => person.admin === true || person.canUpload !== false;
 
 /**
- * @param person   { code, status, admin?, canUpload? }
+ * @param person   { code, status, admin?, canUpload?, areas? }
  * @param request  { op, bucket, key, settingsBucket, ifNoneMatch }
  *                 `ifNoneMatch` is the header's value only when it was signed.
  */
@@ -89,6 +92,8 @@ export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch })
   if (bucket === settingsBucket) {
     if (!SETTINGS_OPS.has(op)) return deny('the settings bucket is read-only');
     if (key.startsWith(ACCESS_PREFIX)) return deny('access/ belongs to the gate');
+    // Volunteers pick their upload's site from the whole list; a login that only views has none to pick.
+    if (key === SITES && !mayUpload(person)) return { allow: true, rebuilt: SITES, areas: person.areas ?? [] };
     return { allow: true };
   }
 

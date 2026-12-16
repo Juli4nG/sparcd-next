@@ -17,8 +17,8 @@ import {
   safeKeySegments, safeRequestTarget,
 } from './namespace.mjs';
 import {
-  classify, decide, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
-  BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES,
+  classify, decide, mayUpload, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
+  BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES, SITES,
 } from './rules.mjs';
 import { dropTooLarge, makeDropbox, TOO_LARGE } from './dropbox.mjs';
 import { makeLabTagging } from './labtagging.mjs';
@@ -339,7 +339,7 @@ export async function createGate(input) {
     if (!verdict.allow) return denied(verdict.reason);
 
     if (op === 'ListObjectsV2' && bucket === config.settingsBucket) {
-      return handleSettingsListing({ res, url, bucket, denied, signal });
+      return handleSettingsListing({ res, url, bucket, person, denied, signal });
     }
 
     if (verdict.rebuilt) {
@@ -419,7 +419,7 @@ export async function createGate(input) {
     }
   }
 
-  async function handleSettingsListing({ res, url, bucket, denied, signal }) {
+  async function handleSettingsListing({ res, url, bucket, person, denied, signal }) {
     const prefix = url.searchParams.get('prefix') ?? '';
     if (!settingsPrefixAllowed(prefix)) return denied('access/ belongs to the gate');
     if (settingsListings >= 4) return respondXml(res, 503, 'SlowDown', 'too many listings in flight');
@@ -432,6 +432,8 @@ export async function createGate(input) {
         upstream, bucket, prefix, delimiter, maxKeys, signal,
         after: decodeListingToken(url.searchParams.get('continuation-token')),
       });
+      // The stored list's size and tag are the whole list's, which a login that only views doesn't read.
+      if (!mayUpload(person)) page.keys = page.keys.map((entry) => (entry.key === SITES ? { key: SITES } : entry));
       const xml = buildListing({ bucket, prefix, delimiter, ...page });
       res.writeHead(200, {
         'content-type': 'application/xml',

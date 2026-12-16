@@ -97,7 +97,7 @@ The CLI keeps the list exactly as given at `access/sites.csv` and publishes
 the same. With it, `sites.csv` has `latitude` and `longitude` rounded to that
 many decimals and a `coordinateUncertainty` column after `longitude`, in
 meters: half a rounding step each way at the equator, rounded up, as for a
-share.
+share. A login that can't upload reads only the sites in its areas (GATE.md).
 
 | `sitePositionDecimals` | 0 | 1 | 2 | 3 | 4 | 5 |
 | --- | --- | --- | --- | --- | --- | --- |

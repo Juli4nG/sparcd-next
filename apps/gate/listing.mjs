@@ -28,11 +28,13 @@ export function buildListing({
   bucket, prefix = '', delimiter = '', keys, commonPrefixes,
   truncated = false, nextToken = null,
 }) {
+  // An entry without a time, tag or size is one whose stored values would tell
+  // the caller of changes they can't see, so they are left out.
   const contents = keys.map((k) =>
     `<Contents><Key>${escapeXml(k.key)}</Key>`
-    + `<LastModified>${escapeXml(k.lastModified ?? '1970-01-01T00:00:00.000Z')}</LastModified>`
-    + `<ETag>${escapeXml(k.etag ?? '""')}</ETag>`
-    + `<Size>${Number(k.size ?? 0)}</Size>`
+    + (k.lastModified === undefined ? '' : `<LastModified>${escapeXml(k.lastModified)}</LastModified>`)
+    + (k.etag === undefined ? '' : `<ETag>${escapeXml(k.etag)}</ETag>`)
+    + (k.size === undefined ? '' : `<Size>${Number(k.size)}</Size>`)
     + '<StorageClass>STANDARD</StorageClass></Contents>').join('');
   const prefixes = commonPrefixes
     .map((p) => `<CommonPrefixes><Prefix>${escapeXml(p)}</Prefix></CommonPrefixes>`).join('');
