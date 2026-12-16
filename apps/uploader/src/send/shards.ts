@@ -12,6 +12,14 @@ const SHARD_PUT_MS = 120_000;
 const MAX_ATTEMPTS = 5;
 const BASE_BACKOFF_MS = 500;
 
+/**
+ * How long 443 gives one file before trying it again: a minute, plus the time
+ * to send it at 8 KB a second, a slow uplink shared by every file in flight.
+ * A request that stays connected without an answer would otherwise hold its
+ * lane, and the whole upload, forever.
+ */
+export const primaryPutMs = (bytes: number) => 60_000 + Math.ceil(bytes / 8);
+
 const encode = (s: string) =>
   encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -77,12 +85,13 @@ export async function openShards(session: Session): Promise<Shards> {
             headers: { 'content-type': contentType, 'if-none-match': '*', 'x-amz-content-sha256': sha256 },
             aws: { allHeaders: true },
           });
-          // A shard that stops answering mid-photo is dropped instead of holding up its lane.
-          const res = await fetch(req, { cache: 'no-store', ...(!shard.primary && { signal: AbortSignal.timeout(SHARD_PUT_MS) }) });
+          // A shard that stops answering mid-photo is dropped instead of holding up its lane; on 443 the file is tried again.
+          const res = await fetch(req, { cache: 'no-store', signal: AbortSignal.timeout(shard.primary ? primaryPutMs(body.size) : SHARD_PUT_MS) });
           status = res.status;
           if (res.ok || res.status === 412) return void (await res.body?.cancel());
           // A photo too big, or any refusal on 443, is the photo's or the login's problem; any other refusal on a shard drops the shard.
-          if (res.status === 413 || (shard.primary && res.status < 500 && res.status !== 429))
+          // A 408 is the gate saying the body stalled on the way, so like a 429 it is worth another try.
+          if (res.status === 413 || (shard.primary && res.status < 500 && res.status !== 429 && res.status !== 408))
             throw new S3Error(res.status, `S3 ${res.status}: ${(await res.text()).slice(0, 300)}`);
           await res.body?.cancel();
         } catch (err) {

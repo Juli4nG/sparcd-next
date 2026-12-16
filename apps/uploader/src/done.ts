@@ -1,6 +1,6 @@
 import { longDate } from './cardLine';
-import type { Outcome } from './send/send';
-import { files, tally, uploadedLine, wasWere, type Tally } from './send/words';
+import type { Outcome, Reason } from './send/send';
+import { files, tally, uploadedLine, uploadedOf, wasWere, type Tally } from './send/words';
 
 /** A sentence, and the files it is about. */
 export type Note = { text: string; names?: string[] };
@@ -11,7 +11,11 @@ export type DoneWords = {
   heading: string;
   /** What the chosen upload got, for the line under the heading; absent when it got nothing. */
   here?: string;
+  /** The files that didn't upload, a note for each reason. */
+  failed: Required<Note>[];
   notes: Note[];
+  /** Some of the files that didn't upload may go on another try. */
+  retry: boolean;
   /** The upload to tag. */
   tagID?: string;
 };
@@ -24,23 +28,43 @@ const itThey = (names: string[]) => (one(names) ? 'it was' : 'they were');
 /** "Owl Canyon, 19 November 2026": the date is the one in the deployment ID. */
 const uploadAt = (site: string, deploymentID: string) => `${site}, ${longDate(deploymentID.slice(-10))}`;
 
+/** What went wrong, in the order the Done screen lists them. */
+const WHY: [Reason, (names: string[]) => string][] = [
+  ['connection', (n) => `${counted(n)} didn’t upload because the connection dropped.`],
+  ['unreadable', (n) => `${counted(n)} couldn’t be read from the folder.`],
+  ['damaged', (n) => `${counted(n)} can’t be opened. ${one(n) ? 'The file' : 'The files'} may be damaged.`],
+  ['notCleaned', (n) => `${counted(n)} couldn’t be cleaned of ${one(n) ? 'its' : 'their'} camera data, so ${one(n) ? 'it wasn’t' : 'they weren’t'} uploaded.`],
+  ['tooBig', (n) => `${counted(n)} ${one(n) ? 'is' : 'are'} too big to upload (over 256 MB).`],
+];
+const RETRY = new Set<Reason>(['connection', 'unreadable']);
+
 /** What the Done screen says. `site` is the name of the site the volunteer chose. */
 export function doneWords(o: Outcome, cardNames: string[], site: string): DoneWords {
   const before = o.alreadySaved.filter((g) => g.deploymentID === o.deploymentID).flatMap((g) => g.names);
   const elsewhere = o.alreadySaved.filter((g) => g.deploymentID !== o.deploymentID);
   const kept = elsewhere.flatMap((g) => g.names);
+  const lost = o.failed.map((f) => f.name);
   const all = tally(cardNames);
-  const away = tally([...o.leftOut, ...o.notCleaned, ...o.tooBig, ...o.copies, ...kept]);
-  const here: Tally = { photos: all.photos - away.photos, videos: all.videos - away.videos };
+  const minus = (names: string[]): Tally => {
+    const t = tally(names);
+    return { photos: all.photos - t.photos, videos: all.videos - t.videos };
+  };
+  const here = minus([...lost, ...o.copies, ...kept]);
   const ok = here.photos + here.videos > 0;
 
-  const heading = ok
-    ? uploadedLine(here, all)
-    : kept.length
-      ? one(kept)
+  const heading = lost.length
+    ? uploadedOf(minus(lost), all)
+    : ok
+      ? uploadedLine(here, all)
+      : one(kept)
         ? `This ${tally(kept).videos ? 'video' : 'photo'} was already uploaded`
-        : `These ${counted(kept)} were already uploaded`
-      : 'Nothing was uploaded';
+        : `These ${counted(kept)} were already uploaded`;
+
+  const failed: Required<Note>[] = [];
+  for (const [reason, text] of WHY) {
+    const names = o.failed.filter((f) => f.reason === reason).map((f) => f.name);
+    if (names.length) failed.push({ text: text(names), names: sorted(names) });
+  }
 
   const notes: Note[] = [];
   if (before.length) notes.push({ text: `${counted(before)} ${wasWere(before)} already uploaded before.` });
@@ -51,19 +75,14 @@ export function doneWords(o: Outcome, cardNames: string[], site: string): DoneWo
     notes.push({
       text: `${counted(o.copies)} ${one(o.copies) ? 'is a copy of another file' : 'are copies of other files'} in this folder, so ${itThey(o.copies)} uploaded once.`,
     });
-  if (o.leftOut.length) notes.push({ text: `${counted(o.leftOut)} couldn’t be read, so ${itThey(o.leftOut)} left out.`, names: sorted(o.leftOut) });
-  if (o.notCleaned.length)
-    notes.push({
-      text: `${counted(o.notCleaned)} couldn’t be cleaned of ${one(o.notCleaned) ? 'its' : 'their'} camera data, so ${one(o.notCleaned) ? 'it wasn’t' : 'they weren’t'} uploaded.`,
-      names: sorted(o.notCleaned),
-    });
-  if (o.tooBig.length) notes.push({ text: `${counted(o.tooBig)} ${one(o.tooBig) ? 'is' : 'are'} too big to upload (over 256 MB).`, names: sorted(o.tooBig) });
 
   return {
     ok,
     heading,
     here: ok ? files(here) : undefined,
+    failed,
     notes,
+    retry: o.failed.some((f) => RETRY.has(f.reason)),
     tagID: o.cardHasPhotos ? o.deploymentID : elsewhere.length === 1 ? elsewhere[0].deploymentID : undefined,
   };
 }
