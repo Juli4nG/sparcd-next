@@ -13,9 +13,8 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
   const [areas, setAreas] = useState<Area[] | null>(null);
   const [labTagging, setLabTagging] = useState<boolean | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [open, setOpen] = useState<Open | null>(null);
-  const [shown, setShown] = useState<Shown | null>(null);
-  const close = () => setOpen(null);
+  // Apart from the people's, so a list of people that loads later never hides a settings file that didn't.
+  const [settingsFailed, setSettingsFailed] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -32,17 +31,35 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
     void load();
     readSettings(session, 'sites.csv').then(
       ({ text }) => setAreas(labAreas(text)),
-      (err) => setFailed(reason(err)),
+      (err) => setSettingsFailed(reason(err)),
     );
     readSettings(session, 'lab.json').then(
       ({ text }) => setLabTagging(text !== null && parseLab(text).labTagging === true),
-      (err) => setFailed(reason(err)),
+      (err) => setSettingsFailed(reason(err)),
     );
   }, [load, session]);
 
+  return <PeopleView session={session} signOut={signOut} people={people} areas={areas} labTagging={labTagging} failed={settingsFailed ?? failed} reload={load} />;
+}
+
+/** The page with what has loaded so far. Adding a person and changing access wait for the people, the lab's areas and lab.json. */
+export function PeopleView({ session, signOut, people, areas, labTagging, failed, reload }: {
+  session: Session;
+  signOut: () => void;
+  people: Person[] | null;
+  areas: Area[] | null;
+  labTagging: boolean | null;
+  failed: string | null;
+  reload: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState<Open | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
+  const close = () => setOpen(null);
+  const ready = people !== null && areas !== null && labTagging !== null;
+
   const change = async (code: string, fields: Parameters<typeof changePerson>[2]) => {
     await changePerson(session, code, fields);
-    await load();
+    await reload();
   };
 
   const ownPassword = shown?.code === session.code;
@@ -52,13 +69,13 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
       summary="Everyone who can sign in to upload and tag photos."
       action={
         people && (
-          <button onClick={() => setOpen({ what: 'add' })} className={mainButton}>
+          <button disabled={!ready} onClick={() => setOpen({ what: 'add' })} className={mainButton}>
             Add a person
           </button>
         )
       }
     >
-      {!people || !areas || labTagging === null ? (
+      {!ready ? (
         <Waiting failed={failed} />
       ) : (
         <>
@@ -71,13 +88,13 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
         </>
       )}
 
-      {open?.what === 'add' && (
+      {open?.what === 'add' && ready && (
         <AddPerson
-          people={people!}
-          areas={areas!}
+          people={people}
+          areas={areas}
           onAdd={async (code, name, access) => {
             setShown({ code, name, password: await addPerson(session, code, name, access) });
-            void load();
+            void reload();
           }}
           onClose={close}
         />
@@ -97,7 +114,7 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
           {open.person.code === session.code && <p>This is your own password. You'll be signed out, then sign in again with the new one.</p>}
         </ConfirmDialog>
       )}
-      {open?.what === 'access' && <AccessDialog person={open.person} areas={areas!} onSave={(access) => change(open.person.code, access)} onClose={close} />}
+      {open?.what === 'access' && ready && <AccessDialog person={open.person} areas={areas} onSave={(access) => change(open.person.code, access)} onClose={close} />}
       {open?.what === 'pause' && <PauseOrResume person={open.person} onChange={(status) => change(open.person.code, { status })} onClose={close} />}
       {shown && !open && <ShownOnce {...shown} own={ownPassword} onDone={ownPassword ? signOut : () => setShown(null)} />}
     </Page>
