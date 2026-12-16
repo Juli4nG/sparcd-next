@@ -262,8 +262,55 @@ test('gate HTTP requests and responses', async (t) => {
     assert.deepEqual(puts, []);
   });
 
-  await t.test('gives a whole request as long as the Uploader gives its biggest upload, leaving stalls to the 408', () => {
-    assert.equal(gate.server.requestTimeout, 60_000 + Math.ceil(268435456 / 8));
+  await t.test('a refusal made before the body is read hangs up instead of waiting for the body', async () => {
+    // 200 MB declared, four bytes sent, no login: draining it would let anyone hold the connection.
+    const head = [`PUT ${bucket}/big.bin HTTP/1.1`, 'host: gate.test', 'content-length: 200000000', '', ''].join('\r\n');
+    const socket = connect(port, '127.0.0.1', () => socket.write(`${head}0123`));
+    socket.on('error', () => {});
+    let text = '';
+    socket.on('data', (d) => { text += d; });
+    const closed = await Promise.race([once(socket, 'close').then(() => true), delay(2000).then(() => false)]);
+    socket.destroy();
+    assert.equal(closed, true);
+    assert.match(text, /^HTTP\/1.1 403 /);
+    assert.match(text, /\r\nConnection: close\r\n/i);
+  });
+
+  await t.test("a body must arrive in time, and only an upload of one's own photo gets as long as the Uploader gives it", async () => {
+    const quick = await createGate({ ...gateConfig, receiveMs: 300 });
+    try {
+      const to = await quick.listen(0);
+      /** Sends four bytes, then six more 600 ms later; the status line, or null when the gate hangs up first. */
+      const trickle = async (key, headers = {}) => {
+        const req = await signed(new URL(`http://gate.test${bucket}/${key}`), { method: 'PUT', body: '0123456789', headers });
+        const head = [`PUT ${bucket}/${key} HTTP/1.1`, 'host: gate.test', 'content-length: 10', ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
+        return new Promise((resolve) => {
+          const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
+          const rest = setTimeout(() => socket.write('456789'), 600);
+          let text = '';
+          socket.on('data', (d) => {
+            text += d;
+            if (!text.includes('\r\n')) return;
+            clearTimeout(rest);
+            socket.destroy();
+            resolve(text.slice(0, text.indexOf('\r\n')));
+          });
+          socket.on('error', () => {});
+          socket.on('close', () => {
+            clearTimeout(rest);
+            resolve(null);
+          });
+        });
+      };
+      puts.length = 0;
+      assert.equal(await trickle('notes.txt'), null);
+      // Without If-None-Match: * it is no photo upload, which the rules would refuse anyway.
+      assert.equal(await trickle('Media/slow.jpg'), null);
+      assert.equal(await trickle('Media/slow.jpg', { 'if-none-match': '*' }), 'HTTP/1.1 200 OK');
+      assert.deepEqual(puts.map(String), ['0123456789']);
+    } finally {
+      await quick.close();
+    }
   });
 
   await t.test('a body shorter than its declared length stalls into 408; bytes past it are not body', async () => {

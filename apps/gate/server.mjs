@@ -80,6 +80,7 @@ export function withDefaults(input) {
     maxBodyBytes: 268435456,
     maxBufferedBytes: 536870912,
     bodyIdleMs: 10000,
+    receiveMs: 300000,
     pollMs: 5000,
     staleMs: 30000,
     ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v !== '')),
@@ -161,25 +162,40 @@ export async function createGate(input) {
     });
   });
   server.on('clientError', (err, socket) => socket.destroy());
-  // Node's 300 s for a whole request would cut a slow upload at the same point on every try. This
-  // matches the Uploader's deadline for the biggest body (a minute plus 8 bytes a millisecond,
-  // primaryPutMs in apps/uploader/src/send/shards.ts); a body that stops arriving is the 408's.
-  server.requestTimeout = 60_000 + Math.ceil(config.maxBodyBytes / 8);
+  // Node's one deadline for every request would have to be as long as the biggest upload. Each
+  // request with a body gets its own instead, in handle.
+  server.requestTimeout = 0;
 
   async function handle(req, res) {
+    const unread = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
+    const deadline = unread ? receiveBy(req, res, config.receiveMs) : () => {};
+    // Draining the body after a refusal would let anyone hold the connection by trickling it.
+    const closeAfter = () => {
+      if (!unread) return;
+      res.setHeader('Connection', 'close');
+      res.on('finish', () => req.destroy());
+    };
+
     // origin-form only, judged on the raw bytes: an absolute-form or `//host`
     // target would change the Host the signature is checked against.
     if (!safeRequestTarget(req.url)) {
+      closeAfter();
       return respondXml(res, 400, 'InvalidURI', 'request target must be origin-form');
     }
     const host = String(req.headers.host ?? '').toLowerCase();
-    if (!allowedHosts.has(host)) return respondXml(res, 403, 'AccessDenied', 'unknown host');
+    if (!allowedHosts.has(host)) {
+      closeAfter();
+      return respondXml(res, 403, 'AccessDenied', 'unknown host');
+    }
     const url = new URL(req.url, `http://${host}`);
-    if (url.host !== host) return respondXml(res, 400, 'InvalidURI', 'request target must be origin-form');
+    if (url.host !== host) {
+      closeAfter();
+      return respondXml(res, 400, 'InvalidURI', 'request target must be origin-form');
+    }
 
     const isApi = url.pathname.startsWith('/-/');
     const refuse = (status, code, message) => {
-      req.resume();
+      closeAfter();
       return isApi ? respondJson(res, status, { error: message }) : respondXml(res, status, code, message);
     };
     if (new Set(url.searchParams.keys()).size !== url.searchParams.size) {
@@ -237,6 +253,12 @@ export async function createGate(input) {
     if (route?.admin && person.admin !== true) return refuse(403, 'AccessDenied', 'this login is not an admin');
     // An unsigned header is one someone else added to a captured request.
     const signedHeader = (name) => (verified.signedHeaders.has(name) ? headers.get(name) : null);
+    // An upload of one's own photo gets as long as the Uploader gives it (primaryPutMs in
+    // apps/uploader/src/send/shards.ts); a body that stops arriving is still the 408's.
+    if (req.method === 'PUT' && mayUpload(person) && bucketFromPath(url.pathname) === ownBucket(person.code)
+        && keyFromPath(url.pathname)?.startsWith('Media/') && signedHeader('if-none-match') === '*') {
+      deadline(60_000 + Math.ceil(Number(req.headers['content-length'] ?? maxBody) / 8));
+    }
 
     // A client that leaves stops the upstream request, which may still be
     // sending its body; the body's charge is released once that has settled.
@@ -252,8 +274,7 @@ export async function createGate(input) {
         account = budget.open(verified.accessKeyId, perKeyCap);
         const read = await readBody(req, maxBody, account, config.bodyIdleMs);
         const refuseBody = (status, code, message) => {
-          res.setHeader('Connection', 'close');
-          res.on('finish', () => req.destroy());
+          closeAfter();
           return isApi ? respondJson(res, status, { error: message }) : respondXml(res, status, code, message);
         };
         if (read.error === 'too-large') return refuseBody(413, 'EntityTooLarge', tooLarge);
@@ -520,6 +541,23 @@ function respond(res, status, contentType, content, headers = {}) {
     ...headers,
   });
   res.end(content);
+}
+
+/**
+ * Destroys a request whose body hasn't all arrived `ms` after it began, as Node's requestTimeout
+ * would. The function it returns moves the deadline to another time after the start.
+ */
+function receiveBy(req, res, ms) {
+  const start = Date.now();
+  let timer;
+  const set = (limit) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => req.complete || req.destroy(), Math.max(0, start + limit - Date.now()));
+  };
+  set(ms);
+  req.once('end', () => clearTimeout(timer));
+  res.once('close', () => clearTimeout(timer));
+  return set;
 }
 
 // Buffered whole and hashed as it arrives, because the hash must match before
