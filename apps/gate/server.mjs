@@ -309,30 +309,27 @@ export async function createGate(input) {
     }
 
     const op = classify({ method: req.method, bucket, key, query: url.searchParams, headers });
-    let verdict = decide(person, {
+    const request = {
       op, bucket, key,
-      settingsBucket: config.settingsBucket,
+      presigned: verified.presigned,
+      query: url.searchParams,
+      // Unsigned ones never go upstream, and a browser adds some itself,
+      // such as Cache-Control on a no-store fetch.
+      forwards: [...headers.keys()].filter((name) => verified.signedHeaders.has(name)
+        && (FORWARD_HEADERS.has(name) || forwardableAmz(name))),
+      bytes: body?.reduce((n, part) => n + part.length, 0) ?? 0,
+      body,
+      contentType: signedHeader('content-type'),
+      ifMatch: signedHeader('if-match'),
       ifNoneMatch: signedHeader('if-none-match'),
-    });
+    };
+    let verdict = decide(person, { ...request, settingsBucket: config.settingsBucket });
     // A share link is the share's files in the owner's own bucket; a helper's tags back are dropbox.mjs's.
     if (verdict.allow && op === 'PutObject' && bucket === ownBucket(person.code)
         && (key === 'shares.json' || key.startsWith('shared/')) && !(await labTagging.mayShare(person))) {
       return denied('in this lab only admins make share links');
     }
     if (verdict.reason === NOT_YOURS) {
-      const request = {
-        op, bucket, key,
-        presigned: verified.presigned,
-        query: url.searchParams,
-        // Unsigned ones never go upstream, and a browser adds some itself,
-        // such as Cache-Control on a no-store fetch.
-        forwards: [...headers.keys()].filter((name) => verified.signedHeaders.has(name)
-          && (FORWARD_HEADERS.has(name) || forwardableAmz(name))),
-        bytes: body?.reduce((n, part) => n + part.length, 0) ?? 0,
-        contentType: signedHeader('content-type'),
-        ifMatch: signedHeader('if-match'),
-        ifNoneMatch: signedHeader('if-none-match'),
-      };
       verdict = await labTagging.decideLab(person, request);
       if (verdict.reason === NOT_YOURS) verdict = await decideDrop(person, request);
     }
@@ -437,7 +434,7 @@ export async function createGate(input) {
             after: decodeListingToken(url.searchParams.get('continuation-token')) ?? startAfter,
           })
           : await listNamed({ upstream, bucket, prefix, delimiter, maxKeys, startAfter, signal, names: [...VIEWER_SETTINGS] });
-      // The stored list's size and tag are the whole list's, which a login that only views doesn't read.
+      // The stored list's size and tag are the whole list's, which a login that can't upload doesn't read.
       if (!mayUpload(person)) page.keys = page.keys.map((entry) => (entry.key === SITES ? { key: SITES } : entry));
       const xml = buildListing({ bucket, prefix, delimiter, maxKeys, ...page });
       res.writeHead(200, {

@@ -672,7 +672,8 @@ describe('the rules', () => {
     const ask = (person, op, key) => decide(person, { op, bucket: 'sparcd-next-settings', key, settingsBucket: 'sparcd-next-settings', ifNoneMatch: null });
     for (const op of ['GetObject', 'HeadObject']) {
       for (const key of ['lab.json', 'species.json']) assert.deepEqual(ask(partner, op, key), { allow: true }, `${op} ${key}`);
-      assert.deepEqual(ask(partner, op, 'sites.csv'), { allow: true, rebuilt: 'sites.csv', areas: ['Area 1'] }, op);
+      assert.deepEqual(ask(partner, op, 'sites.csv'), { allow: true, rebuilt: 'sites.csv', areas: ['Area 1'], sites: [] }, op);
+      assert.deepEqual(ask({ ...partner, sites: ['north-wash'] }, op, 'sites.csv'), { allow: true, rebuilt: 'sites.csv', areas: ['Area 1'], sites: ['north-wash'] }, op);
       for (const key of ['notes/a.txt', 'lab.json.bak', 'Lab.json', 'sites.csv/x']) {
         assert.equal(ask(partner, op, key).allow, false, `${op} ${key}`);
         assert.equal(ask(ana, op, key).allow, true, `${op} ${key}`);

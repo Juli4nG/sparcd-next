@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from '@sparcd/bucket';
+import { labSites } from '../src/access';
+import type { Access, Person } from '../src/gate';
+import { AccessDialog, PeopleView } from '../src/People';
+import { Sites } from '../src/Sites';
+
+const SITES =
+  'locationID,locationName,latitude,longitude,deploymentGroups\n' +
+  'north-wash,North Wash,31.5,-110.5,area:Area 1\n' +
+  'east-tank,East Tank,31.3,-110.3,area:Area 1\n' +
+  'south-mesa,South Mesa,31.2,-110.2,area:Area 2\n' +
+  'plain-flat,Plain Flat,31.4,-110.4,\n';
+const groups = labSites(SITES);
+
+const person = (access: Partial<Person>): Person => ({
+  code: 'pia', name: 'Pia', status: 'active', admin: false, createdAt: '', canUpload: true, areas: [], sites: [], areaAccess: 'tag', dataFrom: null, dataTo: null, ...access,
+});
+
+afterEach(cleanup);
+
+const box = (name: RegExp | string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+const kind = (name: string) => screen.getByRole('radio', { name: new RegExp(`^${name}`) }) as HTMLInputElement;
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+describe('the Access dialog', () => {
+  const open = (p: Person) => {
+    const onSave = vi.fn(async (_: Access) => {});
+    render(<AccessDialog person={p} groups={groups} onSave={onSave} onClose={() => {}} />);
+    return onSave;
+  };
+
+  it('shows the kind, and an area with some sites given as mixed and open', () => {
+    open(person({ canUpload: false, sites: ['north-wash'] }));
+    expect(kind('Tagger').checked).toBe(true);
+    expect(screen.getByText('Tags these sites')).toBeTruthy();
+    expect(box('Area 1').indeterminate).toBe(true);
+    expect(box(/^North Wash/).checked).toBe(true);
+    expect(box(/^East Tank/).checked).toBe(false);
+    expect(screen.getByRole('button', { name: /^1 of 2 sites in Area 1/ }).getAttribute('aria-expanded')).toBe('true');
+    // An area with nothing given stays shut.
+    expect(screen.getByRole('button', { name: /^1 site in Area 2/ }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('checkbox', { name: /^South Mesa/ })).toBeNull();
+    fireEvent.click(kind('Partner'));
+    expect(screen.getByText('Sees these sites')).toBeTruthy();
+    expect(screen.getByText(/^Read-only\./)).toBeTruthy();
+  });
+
+  it('gives a whole area, sites one by one, and sites with no area, then saves the kind’s record', async () => {
+    const onSave = open(person({ canUpload: false, areaAccess: 'view', sites: ['north-wash'] }));
+    fireEvent.click(kind('Tagger'));
+    fireEvent.click(box('Area 1'));
+    expect([box('Area 1').checked, box('Area 1').indeterminate]).toEqual([true, false]);
+    expect(screen.getByRole('button', { name: /^Whole area, 2 sites in Area 1/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /in No area$/ }));
+    fireEvent.click(box(/^Plain Flat/));
+    // No area has no box of its own.
+    expect(screen.queryByRole('checkbox', { name: 'No area' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('from'), { target: { value: '2026-11-02' } });
+    save();
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toEqual({ canUpload: false, areaAccess: 'tag', areas: ['Area 1'], sites: ['plain-flat'], dataFrom: '2026-11-02', dataTo: null });
+  });
+
+  it('ticking every site of an area gives them one by one, shown apart from the whole area', async () => {
+    const onSave = open(person({ sites: ['north-wash'] }));
+    fireEvent.click(box(/^East Tank/));
+    expect([box('Area 1').checked, box('Area 1').indeterminate]).toEqual([false, true]);
+    expect(screen.getByRole('button', { name: /^2 of 2 sites in Area 1/ })).toBeTruthy();
+    save();
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ areas: [], sites: ['north-wash', 'east-tank'] });
+  });
+
+  it('unticking one site of a whole area leaves the others', async () => {
+    const onSave = open(person({ areas: ['Area 1'] }));
+    fireEvent.click(screen.getByRole('button', { name: /in Area 1$/ }));
+    fireEvent.click(box(/^East Tank/));
+    expect(box('Area 1').indeterminate).toBe(true);
+    save();
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ canUpload: true, areaAccess: 'tag', areas: [], sites: ['north-wash'] });
+  });
+
+  it('refuses dates that run backwards', async () => {
+    const onSave = open(person({}));
+    fireEvent.change(screen.getByLabelText('from'), { target: { value: '2026-11-10' } });
+    fireEvent.change(screen.getByLabelText('to'), { target: { value: '2026-11-02' } });
+    save();
+    expect(await screen.findByText('The first date is after the last one.')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('shows what the site list no longer has, to clear before saving', async () => {
+    const onSave = open(person({ areas: ['Area 9'], sites: ['old-spring'] }));
+    const gone = screen.getByRole('list', { name: 'Not in the site list' });
+    expect(within(gone).getAllByText('Not in the site list')).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('to'), { target: { value: '2026-11-02' } });
+    save();
+    expect(await screen.findByText("Area 9, old-spring aren't in the site list any more. Clear them to save.")).toBeTruthy();
+    fireEvent.click(box(/^Area 9/));
+    fireEvent.click(box(/^old-spring/));
+    save();
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ areas: [], sites: [], dataTo: '2026-11-02' });
+  });
+
+  it('keeps a volunteer from before Taggers as a volunteer, and saving makes them tag', async () => {
+    const onSave = open(person({ areas: ['Area 2'], areaAccess: 'view' }));
+    expect(kind('Volunteer').checked).toBe(true);
+    fireEvent.click(box('Area 1'));
+    save();
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ canUpload: true, areaAccess: 'tag', areas: ['Area 2', 'Area 1'] });
+  });
+});
+
+describe('Add a person', () => {
+  it('shows the sites for every kind, and adds a Tagger with what was picked', async () => {
+    const sent: unknown[] = [];
+    const gate = vi.fn(async (_path: string, options?: { body?: Uint8Array }) => {
+      sent.push(JSON.parse(Buffer.from(options!.body!).toString()));
+      return Response.json({ password: 'maple-river-stone-cloud' });
+    });
+    render(
+      <PeopleView session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} people={[]} groups={groups} labTagging={false} failed={null} reload={async () => {}} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add a person' }));
+    for (const [k, label] of [['Volunteer', 'Also sees and tags these sites'], ['Tagger', 'Tags these sites'], ['Partner', 'Sees these sites']]) {
+      fireEvent.click(kind(k));
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    fireEvent.click(kind('Tagger'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Tia' } });
+    fireEvent.change(screen.getByLabelText('Login name'), { target: { value: 'tia' } });
+    fireEvent.click(screen.getByRole('button', { name: /in Area 2$/ }));
+    fireEvent.click(box(/^South Mesa/));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByTestId('password')).toBeTruthy();
+    expect(sent).toEqual([{ code: 'tia', name: 'Tia', canUpload: false, areaAccess: 'tag', areas: [], sites: ['south-mesa'], dataFrom: null, dataTo: null }]);
+  });
+});
+
+describe('a site’s area', () => {
+  /** A gate holding sites.csv, and what each save put. */
+  function sitesGate() {
+    let text = SITES;
+    const put: string[] = [];
+    const gate = async (_path: string, options?: { method?: string; body?: Uint8Array }) => {
+      if (options?.method === 'PUT') {
+        text = Buffer.from(options.body!).toString();
+        put.push(text);
+        return Response.json({});
+      }
+      return new Response(text, { headers: { etag: `"${put.length}"` } });
+    };
+    return { session: { code: 'eve', gate } as unknown as Session, put };
+  }
+
+  const addSite = async (name: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a site' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+    fireEvent.change(screen.getByLabelText('Latitude'), { target: { value: '31.1' } });
+    fireEvent.change(screen.getByLabelText('Longitude'), { target: { value: '-110.1' } });
+  };
+  const area = () => screen.getByLabelText('Range or area') as HTMLSelectElement;
+
+  it('is picked from the lab’s areas, or none', async () => {
+    const { session, put } = sitesGate();
+    render(<Sites session={session} />);
+    await addSite('Cave Creek');
+    expect([...area().options].map((o) => o.text)).toEqual(['No area', 'Area 1', 'Area 2', 'New area…']);
+    expect(area().value).toBe('');
+    fireEvent.change(area(), { target: { value: 'Area 2' } });
+    save();
+    await waitFor(() => expect(put).toHaveLength(1));
+    expect(put[0]).toContain('cave-creek,Cave Creek,31.1,-110.1,area:Area 2\n');
+  });
+
+  it('may be a new one, which is the area already on the list when it differs only in case or spaces', async () => {
+    const { session, put } = sitesGate();
+    render(<Sites session={session} />);
+    await addSite('Cave Creek');
+    fireEvent.change(area(), { target: { value: '|' } });
+    save();
+    expect(await screen.findByText('Give the new area a name.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('New area'), { target: { value: ' area1 ' } });
+    expect(screen.getByText('Saved as Area 1, the area already on the list.')).toBeTruthy();
+    save();
+    await waitFor(() => expect(put).toHaveLength(1));
+    expect(put[0]).toContain('cave-creek,Cave Creek,31.1,-110.1,area:Area 1\n');
+  });
+
+  it('keeps a new name as typed, trimmed', async () => {
+    const { session, put } = sitesGate();
+    render(<Sites session={session} />);
+    await addSite('Cave Creek');
+    fireEvent.change(area(), { target: { value: '|' } });
+    fireEvent.change(screen.getByLabelText('New area'), { target: { value: ' West Range ' } });
+    save();
+    await waitFor(() => expect(put).toHaveLength(1));
+    expect(put[0]).toContain('cave-creek,Cave Creek,31.1,-110.1,area:West Range\n');
+  });
+
+  it('starts as the site’s own when editing', async () => {
+    const { session } = sitesGate();
+    render(<Sites session={session} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit South Mesa' }));
+    expect(area().value).toBe('Area 2');
+  });
+});

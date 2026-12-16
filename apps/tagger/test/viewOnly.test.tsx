@@ -15,9 +15,9 @@ const ROUTES: Route[] = [
   { view: 'share', url: 'https://server.example.org/sparcd-next-ana/shared/x/datapackage.json', filters },
 ];
 
-const page = (canUpload: boolean, route: Route) =>
+const page = (canUpload: boolean, route: Route, more: Partial<Session> = {}) =>
   renderToStaticMarkup(
-    <Page session={{ code: 'pat', canUpload } as Session} route={route} place="" back="#" leave={(go) => go()} onFilters={() => {}} />,
+    <Page session={{ code: 'pat', canUpload, tagger: false, granted: false, ...more } as Session} route={route} place="" back="#" leave={(go) => go()} onFilters={() => {}} />,
   );
 
 it('a login that only views data gets no tagging on any route, its own uploads included', () => {
@@ -34,4 +34,16 @@ it('a login that uploads opens the tagging routes', () => {
     expect(html, route.view).not.toContain('view-only');
     expect(html, route.view).toContain('Loading the photos');
   }
+});
+
+it('a Tagger given sites opens the tagging routes, but not a shared link, whose tags would save to its own package', () => {
+  for (const route of ROUTES.filter((r) => r.view !== 'home')) {
+    const html = page(false, route, { tagger: true, granted: true });
+    expect(html, route.view).not.toContain('view-only');
+    expect(html, route.view).toContain(route.view === 'share' ? 'This login tags the lab&#x27;s uploads, not ones shared by link.' : 'Loading the photos');
+  }
+});
+
+it('a Tagger given nothing is told so on every route', () => {
+  for (const route of ROUTES) expect(page(false, route, { tagger: true, granted: false }), route.view).toContain('This login has no sites to tag yet.');
 });

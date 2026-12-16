@@ -55,7 +55,8 @@ const COLUMNS = {
 
 /**
  * The filters live in the hash, so they hold through the queue and back. Until the hash names a list, Home shows the one
- * this person last picked, else My uploads for someone who has uploaded and Everyone's for someone who hasn't.
+ * this person last picked, else My uploads for someone who has uploaded and Everyone's for someone who hasn't. A Tagger,
+ * who uploads nothing, has only Everyone's.
  */
 export function Home({ session, filters, onFilters }: { session: Session; filters: Filters; onFilters: (f: Filters) => void }) {
   const { own, notes, lab, failed, labFailed } = useUploads(session);
@@ -65,7 +66,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   const opened = useRef<List | null>(null);
   opened.current ??= own && (own.cards.length ? 'mine' : 'everyone');
   const me = session.code;
-  const list = filters.list || picked || opened.current;
+  const list = session.tagger ? 'everyone' : filters.list || picked || opened.current;
   const f: Filters = { ...filters, list: list ?? '' };
   const choose = (next: List) => {
     rememberList(me, next);
@@ -124,7 +125,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
           )}
         </div>
 
-        {list && (
+        {list && !session.tagger && (
           <Lists
             list={list}
             counts={{ mine: mine?.filter((c) => matches(c, f)).length, everyone: everyone?.filter((c) => matches(c, f)).length }}
@@ -191,7 +192,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
           list === 'mine' ? (
             <NoUploads onEveryone={() => choose('everyone')} />
           ) : (
-            !shared.length && <p className="text-body text-inkSoft">Nothing to tag yet. Upload some photos first.</p>
+            !shared.length && <p className="text-body text-inkSoft">{session.tagger ? 'Nothing to tag at your sites yet.' : 'Nothing to tag yet. Upload some photos first.'}</p>
           )
         ) : !shown.length ? (
           <p className={`text-body ${tab === 'left' && !waiting.length ? 'text-ok' : 'text-inkSoft'}`}>

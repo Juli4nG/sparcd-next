@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { csvParser, csvRows } from '../csv.mjs';
@@ -27,6 +28,7 @@ const MEDIA = MEDIA_HEADER
   + row(D, { path: `Media/${A}/IMG_1.JPG` })
   + row(E) + row(E, { open: 'false' });
 const ON = '{"title":"t","labTagging":true}';
+const TAGS_HEADER = 'observationID,deploymentID,mediaID,observationType\n';
 
 const PEOPLE = {
   ana: { code: 'ana', status: 'active' },
@@ -34,6 +36,8 @@ const PEOPLE = {
   fay: { code: 'fay', status: 'paused' },
   eve: { code: 'eve', status: 'active', admin: true },
 };
+
+const tagOf = (found) => `"${createHash('md5').update(typeof found === 'function' ? 'fn' : found).digest('hex')}"`;
 
 /** lab tagging over stored objects (`bucket/key` → text, bytes or a function), with a clock to move. */
 function setup(objects = {}, more = {}) {
@@ -50,7 +54,7 @@ function setup(objects = {}, more = {}) {
     },
     async listAll(bucket, prefix) {
       return Object.keys(store).filter((path) => path.startsWith(`${bucket}/${prefix}`))
-        .map((path) => ({ key: path.slice(bucket.length + 1), lastModified: '2026-12-01T00:00:00.000Z', etag: '"stored"', size: 9 }));
+        .map((path) => ({ key: path.slice(bucket.length + 1), lastModified: '2026-12-01T00:00:00.000Z', etag: tagOf(store[path]), size: 9 }));
     },
   };
   const people = {
@@ -71,8 +75,8 @@ function setup(objects = {}, more = {}) {
     return verdict;
   };
   const allowed = async (...args) => (await ask(...args)).allow;
-  const put = (who, key, extra) => ask(who, 'PutObject', key, {
-    bytes: 10, contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*', ...extra,
+  const put = (who, key, { text = TAGS_HEADER, ...extra } = {}) => ask(who, 'PutObject', key, {
+    bytes: text.length, body: [Buffer.from(text)], contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*', ...extra,
   });
   return { store, reads, clock, lab, ask, allowed, put, mediaReads: () => reads.filter((r) => r.endsWith('media.csv')).length };
 }
@@ -124,12 +128,12 @@ describe('lab tagging reads', () => {
   });
 
   test('a listing of tags/ is the gate’s, in one page, with no time, tag or size on anyone’s file but the caller’s', async () => {
-    const { ask, allowed, lab } = setup({ [`sparcd-next-ana/tags/${DEP}/ben.csv`]: 'x', [`sparcd-next-ana/tags/${DEP}/cal.csv`]: 'y' });
+    const { ask, allowed, lab } = setup({ [`sparcd-next-ana/tags/${DEP}/ben.csv`]: 'x', [`sparcd-next-ana/tags/${DEP}/cal.csv`]: `${TAGS_HEADER}c,${DEP},${A},animal\n` });
     const query = 'list-type=2&prefix=tags/';
     const verdict = await ask('ben', 'ListObjectsV2', '', { query });
-    assert.deepEqual(verdict, { allow: true, rebuilt: 'tags/', uploads: undefined, code: 'ben' });
+    assert.deepEqual([verdict.allow, verdict.rebuilt, verdict.uploads, verdict.code], [true, 'tags/', undefined, 'ben']);
     const { body } = await lab.answer(verdict, 'sparcd-next-ana', 'tags/');
-    assert.match(body, new RegExp(`<Key>tags/${DEP}/ben\\.csv</Key><LastModified>2026-12-01T00:00:00\\.000Z</LastModified><ETag>"stored"</ETag><Size>9</Size>`));
+    assert.match(body, new RegExp(`<Key>tags/${DEP}/ben\\.csv</Key><LastModified>2026-12-01T00:00:00\\.000Z</LastModified><ETag>${tagOf('x')}</ETag><Size>9</Size>`));
     assert.match(body, new RegExp(`<Key>tags/${DEP}/cal\\.csv</Key><StorageClass>`));
     assert.equal(await allowed('ben', 'ListObjectsV2', '', { query: `${query}&delimiter=/` }), false);
     // An admin's goes upstream, as stored.
@@ -320,6 +324,25 @@ describe('lab tagging writes', () => {
     assert.equal((await put('ben', `tags/${other}/ben.csv`)).allow, true);
   });
 
+  test('a save adds, changes or takes away rows only on photos offered to the one saving', async () => {
+    // E is hidden by its second row: kept as it was, its row may stay.
+    const mine = `${TAGS_HEADER}b1,${DEP},${A},animal\nb9,${DEP},${E},animal\n`;
+    const { put } = setup({ [`sparcd-next-ana/${key}`]: mine });
+    const save = (text) => put('ben', key, { text, ifNoneMatch: null, ifMatch: tagOf(mine), forwards: ['content-type', 'if-match'] });
+    assert.equal((await save(`${TAGS_HEADER}b1,${DEP},${A},blank\nb9,${DEP},${E},animal\n`)).allow, true);
+    // The same rows under columns in another order change nothing.
+    assert.equal((await save(`mediaID,observationType,deploymentID,observationID\n${E},animal,${DEP},b9\n${A},animal,${DEP},b1\n`)).allow, true);
+    for (const id of [B, C, D, E, 'f'.repeat(64)]) {
+      assert.match((await save(`${mine}b2,${DEP},${id},animal\n`)).reason, /a photo you may not tag/, id);
+    }
+    assert.match((await save(`${TAGS_HEADER}b1,${DEP},${A},animal\n`)).reason, /a photo you may not tag/);
+    assert.match((await save(`${TAGS_HEADER}b1,${DEP},${A},animal\nb9,${DEP},${E},blank\n`)).reason, /a photo you may not tag/);
+    assert.match((await save(`${mine}b3,${PRIVATE_DEP},${A},animal\n`)).reason, /a photo you may not tag/);
+    for (const text of ['nonsense', `observationID,mediaID\nb1,${A}\n`, `${TAGS_HEADER}b1,${DEP}\n`]) {
+      assert.match((await save(text)).reason, /deploymentID and mediaID/, text);
+    }
+  });
+
   test('a declared length over the limit is refused early for both key shapes, in other buckets only', () => {
     const big = { method: 'PUT', length: LAB_TAGS_MAX_BYTES + 1 };
     const early = (extra) => dropTooLarge(PEOPLE.ben, { ...big, bucket: 'sparcd-next-ana', key, ...extra });
@@ -419,14 +442,17 @@ describe('share links', () => {
     assert.equal(await lab.mayShare(PEOPLE.ben), true);
   });
 
-  test('are never made by a login that can only view, nor are tags, unless it is an admin’s', async () => {
+  test('are never made by a partner or a Tagger, unless an admin’s, and only a Tagger of the two tags', async () => {
     const { lab } = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true,"shareLinks":"admins"}' });
     for (const admin of [false, true]) {
-      const partner = { code: 'pat', status: 'active', admin, canUpload: false, areas: ['East'], areaAccess: 'tag' };
-      assert.equal(await lab.mayShare(partner), admin, String(admin));
-      assert.equal(await lab.mayTag(partner), admin, String(admin));
-      const own = { op: 'PutObject', bucket: 'sparcd-next-pat', key: 'media.csv', settingsBucket: 'sparcd-next-settings' };
-      assert.equal(decide(partner, own).allow, admin, String(admin));
+      for (const areaAccess of ['view', 'tag']) {
+        const login = { code: 'pat', status: 'active', admin, canUpload: false, areas: ['East'], areaAccess };
+        const which = `${admin} ${areaAccess}`;
+        assert.equal(await lab.mayShare(login), admin, which);
+        assert.equal(await lab.mayTag(login), admin || areaAccess === 'tag', which);
+        const own = { op: 'PutObject', bucket: 'sparcd-next-pat', key: 'media.csv', settingsBucket: 'sparcd-next-settings' };
+        assert.equal(decide(login, own).allow, admin, which);
+      }
     }
   });
 });
