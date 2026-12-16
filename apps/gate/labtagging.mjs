@@ -38,9 +38,9 @@ const DEPLOYMENT_COLUMNS = ('deploymentID,locationID,locationName,latitude,longi
   + 'cameraHeading,detectionDistance,timestampIssues,baitUse,featureType,habitat,deploymentGroups,deploymentTags,'
   + 'deploymentComments').split(',');
 
-// `usable` false: lab.json can't be read or checked, so nobody but an admin gets
-// in or makes share links. No lab.json at all is every default.
-const OFF = { usable: false, tagging: false, decimals: undefined, sites: new Map(), shareLinks: 'admins' };
+// lab.json can't be read or checked, so nobody but an admin gets in or makes
+// share links. No lab.json at all is every default.
+const OFF = { tagging: false, decimals: undefined, sites: null, shareLinks: 'admins' };
 
 /** What another person's bucket could allow this request, or null. */
 function wanted({ op, key, query }) {
@@ -113,14 +113,21 @@ function csvFile(name, body) {
 export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now, tableBytes = TABLE_BYTES }) {
   let lab = null;
 
-  /** `{ usable, tagging, decimals, sites, shareLinks }`, with `sites` each exact site's area by locationID. */
+  /**
+   * `{ tagging, decimals, sites, shareLinks }`, with `sites` each exact site's
+   * area by locationID, or null while area access is shut: the list or
+   * lab.json can't be read or checked.
+   */
   function settings() {
     if (!lab || now() - lab.at >= TTL_MS) {
       const entry = { at: now() };
-      entry.read = readLab(upstream, settingsBucket).catch((err) => {
-        // Off for the requests waiting on this read; the next one reads again.
+      // Off for the requests waiting on this read; the next one reads again.
+      const unread = (what) => (err) => {
         if (lab === entry) lab = null;
-        log('lab.json could not be read', err);
+        log(`${what} could not be read`, err);
+      };
+      entry.read = readLab(upstream, settingsBucket, unread('the site list')).catch((err) => {
+        unread('lab.json')(err);
         return OFF;
       });
       lab = entry;
@@ -218,7 +225,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
   return {
     /** The lab's areas: every `area:` group in its exact site list. */
     async areas() {
-      return new Set([...(await settings()).sites.values()].filter((area) => area !== null));
+      const { sites } = await settings();
+      return new Set([...(sites?.values() ?? [])].filter((area) => area !== null));
     },
 
     /**
@@ -231,7 +239,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (!mayUpload(person)) return false;
       if (person.admin === true) return true;
       const lab = await settings();
-      return lab.tagging || (lab.usable && (person.areas ?? []).length > 0 && person.areaAccess === 'tag');
+      return lab.tagging || (lab.sites !== null && (person.areas ?? []).length > 0 && person.areaAccess === 'tag');
     },
 
     /** Whether this person may make share links: `shares.json` and `shared/` in their own bucket. */
@@ -260,7 +268,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       const active = others.filter((p) => p.status === 'active');
       const areas = areasOf(person, lab);
       if (!areas) return active;
-      if (!areas.length || !lab.usable) return [];
+      if (!areas.length || !lab.sites) return [];
       const seen = await Promise.all(active.map((p) => table(ownBucket(p.code), DEPLOYMENTS)
         .then((stored) => uploadsIn(stored, areas, lab.sites)?.size > 0, (err) => { log(`deployments of ${p.code} could not be read`, err); return false; })));
       return active.filter((_, i) => seen[i]);
@@ -286,7 +294,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (!want) return deny(NOT_YOURS);
       const lab = await settings();
       const areas = areasOf(person, lab);
-      if (areas && !(areas.length && lab.usable)) return deny(NOT_YOURS);
+      if (areas && !(areas.length && lab.sites)) return deny(NOT_YOURS);
       if (want.kind === 'write') {
         if (areas && person.areaAccess !== 'tag') return deny('you may see these uploads, not tag them');
         if (want.code !== person.code) return deny('lab tagging takes only your own tags');
@@ -338,7 +346,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (rebuilt === SITES) {
         const [bytes, lab] = await Promise.all([readObject(upstream, settingsBucket, SITES, SETTINGS_MAX_BYTES), settings()]);
         if (bytes === undefined) return undefined;
-        if (!bytes || !lab.usable) return null;
+        if (!bytes || !lab.sites) return null;
         const [header, ...rows] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
         const at = { locationID: header.indexOf('locationID'), deploymentGroups: header.indexOf('deploymentGroups') };
         const wanted = new Set(areas);
@@ -367,11 +375,10 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       }
       const stored = rebuilt === DEPLOYMENTS && deployments !== undefined ? deployments : await table(bucket, rebuilt);
       if (!stored) return stored;
-      const { tagging, decimals, usable } = await settings();
+      const { tagging, decimals, sites } = await settings();
       if (rebuilt === DEPLOYMENTS) {
         // Turned off, or unreadable, since the verdict.
-        if (!uploads && !tagging) return null;
-        if (!usable || (uploads && stored.ambiguous)) return null;
+        if (uploads ? !sites || stored.ambiguous : !tagging) return null;
         const rows = stored.rows.filter((row) => seen(row.deploymentID))
           .map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
         return csvFile(DEPLOYMENTS, toCsv([DEPLOYMENT_COLUMNS, ...rows.map((row) => DEPLOYMENT_COLUMNS.map((c) => row[c] ?? ''))]));
@@ -394,26 +401,36 @@ async function readObject(upstream, bucket, key, max) {
   return readCapped(res, max);
 }
 
-async function readLab(upstream, settingsBucket) {
-  const [bytes, exact] = await Promise.all([
+/** A site list that can't be read leaves lab.json's settings as they are, and `unread` hears why. */
+async function readLab(upstream, settingsBucket, unread) {
+  const [bytes, sites] = await Promise.all([
     readObject(upstream, settingsBucket, 'lab.json', SETTINGS_MAX_BYTES),
-    readObject(upstream, settingsBucket, 'access/sites.csv', SETTINGS_MAX_BYTES),
+    readSites(upstream, settingsBucket).catch((err) => {
+      unread(err);
+      return null;
+    }),
   ]);
-  // A lab whose list predates access/sites.csv has it only as people read it, with the same areas.
-  const sites = exact === undefined ? await readObject(upstream, settingsBucket, SITES, SETTINGS_MAX_BYTES) : exact;
   try {
     const { labTagging, sitePositionDecimals, shareLinks = 'everyone' } = bytes === undefined ? {} : checkLab(bytes ?? Buffer.alloc(0));
-    return { usable: true, tagging: labTagging === true, decimals: sitePositionDecimals, sites: siteAreas(sites), shareLinks };
+    return { tagging: labTagging === true, decimals: sitePositionDecimals, sites, shareLinks };
   } catch {
     return OFF;
   }
 }
 
-/** Each site's area by locationID, from a list settings.mjs checked when it was stored. */
-function siteAreas(bytes) {
-  if (bytes === undefined) return new Map();
-  if (bytes === null) throw new Error('the site list is too large');
-  const [header = [], ...body] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+/** Each exact site's area by locationID, null for a list over the cap or that doesn't parse. */
+async function readSites(upstream, settingsBucket) {
+  const exact = await readObject(upstream, settingsBucket, 'access/sites.csv', SETTINGS_MAX_BYTES);
+  // A lab whose list predates access/sites.csv has it only as people read it, with the same areas.
+  const bytes = exact === undefined ? await readObject(upstream, settingsBucket, SITES, SETTINGS_MAX_BYTES) : exact;
+  if (!bytes) return bytes === undefined ? new Map() : null;
+  let header;
+  let body;
+  try {
+    [header = [], ...body] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
   const id = header.indexOf('locationID');
   const groups = header.indexOf('deploymentGroups');
   return new Map(body.map((cells) => [(cells[id] ?? '').trim(), areaGroup(groups < 0 ? '' : cells[groups])]));

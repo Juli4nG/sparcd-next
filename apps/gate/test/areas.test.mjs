@@ -66,6 +66,7 @@ function setup(objects = {}) {
     url: (bucket, key) => `${bucket}/${key}`,
     async send(path) {
       const got = store.get(path);
+      if (typeof got?.text === 'function') return got.text();
       return got ? new Response(got.text, { headers: { etag: got.etag } }) : new Response('', { status: 404 });
     },
     async listAll(bucket, prefix) {
@@ -314,6 +315,45 @@ describe('everyone else', () => {
     assert.equal((await ask('eve', 'PutObject', `tags/${ONE}/eve.csv`, {
       bytes: 10, contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*',
     })).allow, true);
+  });
+});
+
+describe('a site list that can’t be read or checked shuts area access, and only that', () => {
+  const BROKEN = {
+    'a failed read': () => new Response('', { status: 500 }),
+    'one over 1 MiB': SITES.padEnd(1024 * 1024 + 1),
+    'one that does not parse': `${SITES}"north-wash`,
+  };
+  const SETTINGS = { bucket: 'sparcd-next-settings' };
+  for (const [kind, broken] of Object.entries(BROKEN)) {
+    for (const legacy of [false, true]) {
+      test(`${kind} of ${legacy ? 'a sites.csv that predates access/sites.csv' : 'access/sites.csv'}`, async () => {
+        const at = (objects) => {
+          const lab = setup(legacy ? { ...objects, 'sparcd-next-settings/sites.csv': broken }
+            : { ...objects, 'sparcd-next-settings/access/sites.csv': broken, 'sparcd-next-settings/sites.csv': SITES });
+          if (legacy) lab.store.delete('sparcd-next-settings/access/sites.csv');
+          return lab;
+        };
+        const off = at();
+        for (const who of ['ben', 'pat']) assert.equal((await off.ask(who, 'GetObject', 'media.csv')).reason, NOT_YOURS, who);
+        assert.deepEqual((await off.call('ben', 'lab')).json, { tagging: false, people: [] });
+        const sites = await off.ask('pat', 'GetObject', 'sites.csv', SETTINGS);
+        assert.equal(await off.lab.answer(sites, 'sparcd-next-settings', '').catch(() => null), null);
+        // lab.json still says who makes share links, and turns lab tagging on for everyone who uploads.
+        assert.equal((await off.call('vic', 'whoami')).json.canShare, true);
+        const on = at({ 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
+        assert.deepEqual(ids(await on.rows('vic', 'deployments.csv')), [ONE, TWO, OWN_SITE, PLAIN]);
+        assert.equal((await on.call('ben', 'lab')).json.tagging, true);
+        assert.equal((await on.ask('pat', 'GetObject', 'media.csv')).reason, NOT_YOURS);
+      });
+    }
+  }
+
+  test('one that could not be read is read again by the next request', async () => {
+    const { ask, write } = setup({ 'sparcd-next-settings/access/sites.csv': () => new Response('', { status: 503 }) });
+    assert.equal((await ask('ben', 'GetObject', 'media.csv')).reason, NOT_YOURS);
+    write('sparcd-next-settings/access/sites.csv', SITES);
+    assert.equal((await ask('ben', 'GetObject', 'media.csv')).allow, true);
   });
 });
 

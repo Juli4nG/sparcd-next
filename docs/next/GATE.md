@@ -231,7 +231,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   bucket. A `lab.json` that can't be read, or that `settings put` would
   refuse, counts as lab tagging off and share links for admins only; a
   `media.csv` over 64 MiB or that doesn't parse refuses every photo of that
-  bucket.
+  bucket. A failed read of `lab.json` or the site list is tried again by the
+  next request.
 - **Strict CSV.** The owner's `deployments.csv`, `media.csv` and
   `observations.csv` and every tags file the gate reads under Lab tagging and
   Area access count as not parsing when any row has another number of fields
@@ -275,7 +276,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     owners read least recently are dropped first and read again when asked.
   - With no allowed upload in that bucket, or no areas, a request gets the
     same refusal as any other there. A `lab.json` that can't be read or
-    checked shuts area access, as it does lab tagging. A `media.csv` or
+    checked shuts area access, as it does lab tagging. So does an exact site
+    list that can't be read, is over 1 MiB or doesn't parse, and that shuts
+    nothing else: `lab.json`'s settings still apply. A `media.csv` or
     `observations.csv` over 64 MiB, one that doesn't parse, or one without the
     columns this reads (`deploymentID`, and for `media.csv` those lab tagging
     reads) is refused.
@@ -297,7 +300,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     answered by the gate: the header and only the sites whose area is in the
     person's `areas`, a site's area found as an upload's is (Area access),
     with the gate's own ETag (as under Area access). No areas is the header
-    alone. A `lab.json` that can't be read or checked refuses it. Everyone
+    alone. A `lab.json` or site list that can't be read or checked refuses
+    it. Everyone
     else reads `sites.csv` as stored, since a volunteer picks an upload's site
     from it.
   - Of the rest of the settings bucket it reads only `lab.json` and
