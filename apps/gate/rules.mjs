@@ -71,6 +71,12 @@ export function bucketOwner(bucket) {
 /** Whether this person writes at all: `canUpload: false` makes a login that only reads, unless it is an admin's. */
 export const mayUpload = (person) => person.admin === true || person.canUpload !== false;
 
+// What the Explorer reads. A login that only views gets these and nothing else of the settings bucket.
+const VIEWER_SETTINGS = new Set(['lab.json', 'species.json', SITES]);
+
+/** Whether this person may read `key` in the settings bucket, alone or in a listing. */
+export const settingsReadable = (person, key) => !key.startsWith(ACCESS_PREFIX) && (mayUpload(person) || VIEWER_SETTINGS.has(key));
+
 /**
  * @param person   { code, status, admin?, canUpload?, areas? }
  * @param request  { op, bucket, key, settingsBucket, ifNoneMatch }
@@ -92,6 +98,7 @@ export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch })
   if (bucket === settingsBucket) {
     if (!SETTINGS_OPS.has(op)) return deny('the settings bucket is read-only');
     if (key.startsWith(ACCESS_PREFIX)) return deny('access/ belongs to the gate');
+    if (op !== 'ListObjectsV2' && !settingsReadable(person, key)) return deny('this login reads only lab.json, species.json and sites.csv here');
     // Volunteers pick their upload's site from the whole list; a login that only views has none to pick.
     if (key === SITES && !mayUpload(person)) return { allow: true, rebuilt: SITES, areas: person.areas ?? [] };
     return { allow: true };

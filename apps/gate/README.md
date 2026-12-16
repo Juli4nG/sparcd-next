@@ -26,7 +26,7 @@ layout is [`docs/next/FORMAT.md`](../../docs/next/FORMAT.md).
 | `admin.mjs` | the `/-/` endpoints, the admin ones included |
 | `settings.mjs` | checking and storing the lab's settings files |
 | `csv.mjs` | CSV rows in and out |
-| `listing.mjs` | settings-bucket listings with `access/` stepped over |
+| `listing.mjs` | settings-bucket listings of only what the caller may read, with `access/` stepped over |
 | `people.mjs` | people records and the registry that changes them, passwords |
 | `upstream.mjs` | the one upstream client |
 | `cli.mjs` | lab admin commands |

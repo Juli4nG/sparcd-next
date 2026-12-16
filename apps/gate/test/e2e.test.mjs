@@ -146,6 +146,9 @@ test('settings: readable, read-only, access/ hidden', async () => {
   assert.equal(root.text.includes('access'), false);
   const folders = await call('GET', '/sparcd-next-settings?list-type=2&delimiter=/');
   assert.equal(folders.text.includes('access'), false);
+  // Grouped upstream, this would come back as the folder "acce".
+  const grouped = await call('GET', '/sparcd-next-settings?list-type=2&delimiter=e');
+  assert.deepEqual([grouped.status, grouped.text.includes('acc')], [200, false]);
 });
 
 test('Media/ is write-once and header-signed reads use no-store', async () => {
@@ -508,6 +511,13 @@ test('with lab tagging off, a person with an area reads and tags only that area,
   assert.equal((await call('GET', '/sparcd-next-settings/sites.csv', { who: 'dee' })).text, SITES);
   assert.match((await call('GET', '/sparcd-next-settings?list-type=2', { who: 'ben' })).text, /<Key>sites\.csv<\/Key><StorageClass>/);
   assert.match((await call('GET', '/sparcd-next-settings?list-type=2', { who: 'dee' })).text, /<Key>sites\.csv<\/Key><LastModified>/);
+  // Of the rest of the settings bucket it reads lab.json and species.json, and nothing else, listed or not.
+  await root.put('sparcd-next-settings', 'notes/readme.txt', 'lab notes', { contentType: 'text/plain' });
+  assert.equal((await call('GET', '/sparcd-next-settings/lab.json', { who: 'ben' })).status, 200);
+  assert.equal((await call('HEAD', '/sparcd-next-settings/notes/readme.txt', { who: 'ben' })).status, 403);
+  assert.equal((await call('GET', '/sparcd-next-settings/notes/readme.txt', { who: 'dee' })).status, 200);
+  assert.equal((await call('GET', '/sparcd-next-settings?list-type=2&delimiter=/', { who: 'ben' })).text.includes('notes'), false);
+  assert.match((await call('GET', '/sparcd-next-settings?list-type=2&delimiter=/', { who: 'dee' })).text, /<Prefix>notes\/<\/Prefix>/);
   // Share links are open to everyone again, and still not to a login that can't upload.
   assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canShare, false);
   assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, true);

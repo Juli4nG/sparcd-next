@@ -17,12 +17,12 @@ import {
   safeKeySegments, safeRequestTarget,
 } from './namespace.mjs';
 import {
-  classify, decide, mayUpload, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
+  classify, decide, mayUpload, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed, settingsReadable,
   BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES, SITES,
 } from './rules.mjs';
 import { dropTooLarge, makeDropbox, TOO_LARGE } from './dropbox.mjs';
 import { makeLabTagging } from './labtagging.mjs';
-import { buildListing, decodeListingToken, listAroundAccess } from './listing.mjs';
+import { buildListing, decodeListingToken, listSettings } from './listing.mjs';
 import { makePeople, makeRegistry, loadMasterKey, wrapSecret } from './people.mjs';
 import { makeSettings } from './settings.mjs';
 import { apiRoute, makeApi } from './admin.mjs';
@@ -428,9 +428,10 @@ export async function createGate(input) {
       const delimiter = url.searchParams.get('delimiter') ?? '';
       const requested = Number(url.searchParams.get('max-keys') ?? 1000);
       const maxKeys = Math.min(Math.max(Number.isFinite(requested) ? requested : 1000, 1), 1000);
-      const page = await listAroundAccess({
+      const page = await listSettings({
         upstream, bucket, prefix, delimiter, maxKeys, signal,
         after: decodeListingToken(url.searchParams.get('continuation-token')),
+        readable: (key) => settingsReadable(person, key),
       });
       // The stored list's size and tag are the whole list's, which a login that only views doesn't read.
       if (!mayUpload(person)) page.keys = page.keys.map((entry) => (entry.key === SITES ? { key: SITES } : entry));

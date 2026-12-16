@@ -144,7 +144,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 | bucket | allowed |
 | --- | --- |
 | the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below) |
-| `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/`; `sites.csv` filtered for a login with `canUpload: false` (below) |
+| `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/`; for a login with `canUpload: false`, only `lab.json`, `species.json` and a filtered `sites.csv` (below) |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
 | another active person's `sparcd-next-<code>`, with `labTagging` on, for a person who can upload | the reads and the one write under **Lab tagging** (below) |
 | another active person's `sparcd-next-<code>`, for a person with `areas` | the same, filtered to the uploads in those areas, under **Area access** (below). A login that can't upload gets only this, whatever `labTagging` says |
@@ -299,8 +299,14 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     alone. A `lab.json` that can't be read or checked refuses it. Everyone
     else reads `sites.csv` as stored, since a volunteer picks an upload's site
     from it.
+  - Of the rest of the settings bucket it reads only `lab.json` and
+    `species.json`, by GetObject or HeadObject; any other key is refused.
   - In its listings of the settings bucket, `sites.csv` has no
     `LastModified`, `ETag` or `Size`, which are the whole list's.
+- **Settings listings** show only the keys the caller may read. The gate
+  lists the bucket without a delimiter, drops every other key, then groups
+  what's left by the caller's delimiter itself, so no folder of keys they
+  can't read shows, `access/` included.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.

@@ -1,6 +1,7 @@
-// Listings of the settings bucket, built here with `access/` stepped over.
-// The gate paginates the upstream itself: handing back a filtered page with
-// the upstream's continuation token would let a caller count what was removed.
+// Listings of the settings bucket, built here of only what the caller may
+// read, with `access/` stepped over. The gate paginates the upstream itself:
+// handing back a filtered page with the upstream's continuation token would
+// let a caller count what was removed.
 
 import { ACCESS_PREFIX } from './rules.mjs';
 import { escapeXml } from './sigv4.mjs';
@@ -52,59 +53,55 @@ export function buildListing({
 }
 
 /**
- * One page of a settings listing. When the walk reaches `access/`, the cursor
- * jumps past the whole tree in one move rather than paging through it.
+ * One page of a settings listing, of the keys `readable` lets through. Folders
+ * are grouped here from those keys alone, never upstream, so a folder holding
+ * nothing the caller may read, `access/` included, never shows. When the walk
+ * reaches `access/`, the cursor jumps past the whole tree in one move rather
+ * than paging through it.
  */
-export async function listAroundAccess({
-  upstream, bucket, prefix, delimiter, maxKeys, after, signal,
+export async function listSettings({
+  upstream, bucket, prefix, delimiter, maxKeys, after, readable, signal,
 }) {
-  const hidden = (name) => name.startsWith(ACCESS_PREFIX);
+  const folderOf = (key) => {
+    const at = delimiter ? key.indexOf(delimiter, prefix.length) : -1;
+    return at < 0 ? null : key.slice(0, at + delimiter.length);
+  };
   const keys = [];
   const commonPrefixes = [];
+  // The folder the last page ended in, which it listed already.
+  let folder = after && readable(after) ? folderOf(after) : null;
   let cursor = after ?? undefined;
+  // The last key taken, so the next page starts after it.
+  let resumeAt = after;
   let truncated = false;
-  // Where the caller got to. A folder is resumed past rather than into.
-  let resumeAt = null;
-  const entries = () => keys.length + commonPrefixes.length;
 
   for (let page = 0; page < 20; page += 1) {
-    const got = await upstream.listPage(bucket, {
-      prefix, delimiter, startAfter: cursor, maxKeys: 1000, signal,
-    });
-
-    // Folders and keys are two halves of one page and both count against
-    // max-keys. The upstream sorts UTF-8 bytes, which JS string comparison
-    // does not, so the merge compares bytes.
-    const items = [
-      ...got.commonPrefixes.map((name) => ({ name })),
-      ...got.keys.map((entry) => ({ name: entry.key, entry })),
-    ].sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
-
+    const got = await upstream.listPage(bucket, { prefix, startAfter: cursor, maxKeys: 1000, signal });
     let jumped = false;
-    for (const { name, entry } of items) {
-      if (hidden(name)) {
+    for (const entry of got.keys) {
+      if (entry.key.startsWith(ACCESS_PREFIX)) {
         cursor = afterTree(ACCESS_PREFIX);
-        if (entry) { jumped = true; break; }
-        continue;
+        jumped = true;
+        break;
       }
-      if (entries() >= maxKeys) { truncated = true; break; }
-      if (entry) {
-        keys.push(entry);
-        cursor = name;
-        resumeAt = name;
-      } else {
-        commonPrefixes.push(name);
-        resumeAt = afterTree(name);
-        cursor = resumeAt;
+      cursor = entry.key;
+      if (!readable(entry.key)) continue;
+      const within = folderOf(entry.key);
+      if (within === null || within !== folder) {
+        if (keys.length + commonPrefixes.length >= maxKeys) { truncated = true; break; }
+        if (within === null) keys.push(entry);
+        else commonPrefixes.push(within);
+        folder = within;
       }
+      resumeAt = entry.key;
     }
     if (truncated) break;
-    if (!jumped && (!got.nextToken || items.length === 0)) break;
+    if (!jumped && (!got.nextToken || got.keys.length === 0)) break;
     if (page === 19) {
       truncated = true;
-      resumeAt = resumeAt ?? cursor ?? after ?? '';
+      resumeAt = cursor;
     }
   }
 
-  return { keys, commonPrefixes, truncated, nextToken: truncated && resumeAt ? resumeAt : null };
+  return { keys, commonPrefixes, truncated, nextToken: truncated ? resumeAt : null };
 }
