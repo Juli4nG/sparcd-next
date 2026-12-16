@@ -13,6 +13,9 @@ const ring = 'focus-visible:outline focus-visible:outline-[3px] focus-visible:-o
 // An iPhone can't put a page element full screen, only the video itself, in its own player, and only once it has loaded.
 type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitSupportsFullscreen?: boolean };
 
+/** Whether a video's duration is a length there is somewhere to seek in. */
+const isLength = (d: number) => d > 0 && Number.isFinite(d);
+
 /** What a page may do to the player from its own keys. */
 export type VideoHandle = { toggle: () => void };
 
@@ -123,11 +126,13 @@ export function VideoPlayer({ src, poster, label, filter, onError, handle }: {
       } catch {}
   };
   const canFull = document.fullscreenEnabled || !!video.current?.webkitSupportsFullscreen;
-  const known = duration > 0 && Number.isFinite(duration);
-  // A seek bar that turns off under the keyboard would leave focus on nothing a key can use.
-  useEffect(() => {
-    if (!known && document.activeElement === bar.current) playButton.current?.focus();
-  }, [known]);
+  const known = isLength(duration);
+  const onDuration = (to: number) => {
+    // A seek bar that turns off under the keyboard would leave focus on nothing a key can use. Chromium drops its focus
+    // as soon as it leaves the Tab order, so focus moves before it does.
+    if (!isLength(to) && document.activeElement === bar.current) playButton.current?.focus();
+    setDuration(to);
+  };
 
   const seekAt = (e: PointerEvent<HTMLDivElement>) => seek(fractionAt(e.clientX, e.currentTarget.getBoundingClientRect()) * video.current!.duration);
   const onBarDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -184,7 +189,7 @@ export function VideoPlayer({ src, poster, label, filter, onError, handle }: {
         onPlay={() => !pending.current && setPaused(false)}
         onPause={() => !pending.current && setPaused(true)}
         onTimeUpdate={(e) => !pending.current && setTime(e.currentTarget.currentTime)}
-        onDurationChange={(e) => setDuration(e.currentTarget.duration)}
+        onDurationChange={(e) => onDuration(e.currentTarget.duration)}
         onProgress={(e) => setLoadedTo(bufferedEnd(e.currentTarget.buffered, e.currentTarget.currentTime))}
         onLoadedMetadata={(e) => {
           const v = e.currentTarget;

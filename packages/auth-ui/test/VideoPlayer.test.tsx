@@ -221,8 +221,19 @@ it('hands focus to Play when the seek bar turns off under it, and then leaves it
   render(<VideoPlayer src="a.mp4" label="Video" />);
   loaded();
   act(() => bar().focus());
-  Object.defineProperty(proto, 'duration', { configurable: true, get: () => NaN });
-  loaded();
+  // As in Chromium, an element taken out of the Tab order loses focus at once.
+  const removeAttribute = Element.prototype.removeAttribute;
+  const blurring = vi.spyOn(Element.prototype, 'removeAttribute').mockImplementation(function (this: Element, name: string) {
+    if (name === 'tabindex' && document.activeElement === this) (this as HTMLElement).blur();
+    removeAttribute.call(this, name);
+  });
+  try {
+    Object.defineProperty(proto, 'duration', { configurable: true, get: () => NaN });
+    loaded();
+  } finally {
+    blurring.mockRestore();
+  }
+  expect(bar().hasAttribute('tabindex')).toBe(false);
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Play' }));
   const page: string[] = [];
   const onKey = (e: KeyboardEvent) => page.push(e.key);
