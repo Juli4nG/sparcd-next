@@ -22,7 +22,7 @@ import {
 import { afterTree, decodeListingToken, encodeListingToken, listAroundAccess } from '../listing.mjs';
 import { loadMasterKey, wrapSecret, unwrapSecret, newPassword } from '../people.mjs';
 import { WORDS } from '../words.mjs';
-import { normalizeIfMatch, bucketKeyHeaders, makeUpstream } from '../upstream.mjs';
+import { normalizeIfMatch, withoutEncoding, entityTag, bucketKeyHeaders, makeUpstream } from '../upstream.mjs';
 import { createGate } from '../server.mjs';
 import { openAdmin } from '../cli.mjs';
 
@@ -755,6 +755,11 @@ describe('passwords', () => {
 test('If-Match loses its quotes on the way to RGW, and * survives', () => {
   assert.equal(normalizeIfMatch('"abc"'), 'abc');
   assert.equal(normalizeIfMatch('*'), '*');
+  // Caddy's compression adds -gzip/-zstd to the tag a client reads and echoes back.
+  assert.equal(normalizeIfMatch('"abc-gzip"'), 'abc');
+  assert.equal(normalizeIfMatch('"abc-3"'), 'abc-3');
+  assert.equal(withoutEncoding('"abc-zstd"'), '"abc"');
+  assert.equal(entityTag('"abc-br"'), 'abc');
 });
 
 describe('settings put', () => {

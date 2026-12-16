@@ -26,7 +26,7 @@ import { buildListing, decodeListingToken, listAroundAccess } from './listing.mj
 import { makePeople, makeRegistry, loadMasterKey, wrapSecret } from './people.mjs';
 import { makeSettings } from './settings.mjs';
 import { apiRoute, makeApi } from './admin.mjs';
-import { makeUpstream, normalizeIfMatch, loadDataKey, discardBody, entityTag } from './upstream.mjs';
+import { makeUpstream, normalizeIfMatch, withoutEncoding, loadDataKey, discardBody, entityTag } from './upstream.mjs';
 
 // Ordinary headers that may travel upstream, and only when the caller signed
 // them. `range` on a GET is the one exception, in proxyFetch.
@@ -374,7 +374,7 @@ export async function createGate(input) {
       // and a presigned URL signs nothing but `host`.
       if (!verified.signedHeaders.has(name) && !(name === 'range' && req.method === 'GET')) continue;
       if (!(FORWARD_HEADERS.has(name) || forwardableAmz(name))) continue;
-      out.set(name, name === 'if-match' ? normalizeIfMatch(value) : value);
+      out.set(name, name === 'if-match' ? normalizeIfMatch(value) : name === 'if-none-match' ? withoutEncoding(value) : value);
     }
     if (body) out.set('x-amz-content-sha256', verified.payloadHash);
     const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal })
