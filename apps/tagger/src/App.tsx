@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-ui';
+import { Dialog, EXPLORE_URL, Message, SettingChoice, Shell, focusRing } from '@sparcd/auth-ui';
 import { loadConfig, type About, type Session, type Species } from '@sparcd/bucket';
 import { loadCard, loadSettings, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
@@ -9,7 +9,7 @@ import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
-import { hashOf, routeOf, routeTo, type Filters } from './queue';
+import { hashOf, routeOf, routeTo, type Filters, type Route } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { loadKeys, type LoadedKeys } from './tag/keys';
 import { SimpleTag, type QueueStep } from './tag/Simple';
@@ -62,17 +62,7 @@ export function App() {
         settings={<PanelSideSetting />}
         signInNote={route.view === 'share' ? 'Sign in to open the upload shared with you.' : undefined}
       >
-        {(session) =>
-          route.view === 'card' || route.view === 'lab' ? (
-            <CardPage key={place} session={session} cardId={route.card} owner={route.view === 'lab' ? route.owner : undefined} back={back} />
-          ) : route.view === 'share' ? (
-            <SharePage key={place} session={session} url={route.url} back={back} />
-          ) : route.view === 'queue' ? (
-            <QueuePage key={hashOf(route)} session={session} filters={route.filters} back={back} leave={leave} />
-          ) : (
-            <Home session={session} filters={route.filters} onFilters={onFilters} />
-          )
-        }
+        {(session) => <Page session={session} route={route} place={place} back={back} leave={leave} onFilters={onFilters} />}
       </Shell>
       {leaving && (
         <Leaving
@@ -85,6 +75,37 @@ export function App() {
         />
       )}
     </>
+  );
+}
+
+/** What `route` shows a signed-in person. A login that only views data (GATE.md, `canUpload`) tags nothing, its own earlier uploads included. */
+export function Page({ session, route, place, back, leave, onFilters }: {
+  session: Session;
+  route: Route;
+  place: string;
+  back: string;
+  leave: (go: () => void) => void;
+  onFilters: (filters: Filters) => void;
+}) {
+  if (!session.canUpload) return <ViewOnly />;
+  if (route.view === 'card' || route.view === 'lab')
+    return <CardPage key={place} session={session} cardId={route.card} owner={route.view === 'lab' ? route.owner : undefined} back={back} />;
+  if (route.view === 'share') return <SharePage key={place} session={session} url={route.url} back={back} />;
+  if (route.view === 'queue') return <QueuePage key={hashOf(route)} session={session} filters={route.filters} back={back} leave={leave} />;
+  return <Home session={session} filters={route.filters} onFilters={onFilters} />;
+}
+
+/** No tagging, and one way to the data. */
+function ViewOnly() {
+  return (
+    <main className="max-w-[1040px] mx-auto px-4 py-6 sm:px-6 sm:py-8">
+      <p className="text-body text-ink" data-testid="view-only">
+        This login is for viewing the lab's data, not tagging.{' '}
+        <a href={EXPLORE_URL} className={`text-accent underline underline-offset-4 ${focusRing}`}>
+          Open the Explorer
+        </a>
+      </p>
+    </main>
   );
 }
 

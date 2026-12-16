@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { EXPLORE_URL, PawTrail, bigPrimary, focusRing } from '@sparcd/auth-ui';
+import { PawTrail, bigPrimary, focusRing } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { sharedLine } from './cardLine';
 import type { CardSummary } from './data/card';
@@ -92,9 +92,6 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
   const left = sum(waiting, 'untagged');
   const uploads = (n: number) => (list === 'mine' ? `your ${plural(n, 'upload')}` : `${plural(n, 'upload')} from the lab`);
 
-  // A login that only views data, with no upload of its own and nothing of the lab's to tag.
-  const viewOnly = !session.canUpload && !!own && !own.cards.length && !shared.length && !!lab && !lab.cards.length;
-
   const summary = !cards
     ? ''
     : !cards.length
@@ -127,7 +124,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
           )}
         </div>
 
-        {list && !viewOnly && (
+        {list && (
           <Lists
             list={list}
             counts={{ mine: mine?.filter((c) => matches(c, f)).length, everyone: everyone?.filter((c) => matches(c, f)).length }}
@@ -181,14 +178,7 @@ export function Home({ session, filters, onFilters }: { session: Session; filter
           </div>
         )}
 
-        {viewOnly ? (
-          <p className="text-body text-ink" data-testid="view-only">
-            This login has nothing to tag.{' '}
-            <a href={EXPLORE_URL} className={`text-accent underline underline-offset-4 ${focusRing}`}>
-              See the lab's data in the Explorer
-            </a>
-          </p>
-        ) : failed && !own ? (
+        {failed && !own ? (
           <p role="alert" className="text-body text-warn">
             We couldn't load your photos. Check your internet connection, then reload the page.
           </p>
