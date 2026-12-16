@@ -26,7 +26,7 @@ export function decodeListingToken(token) {
 }
 
 export function buildListing({
-  bucket, prefix = '', delimiter = '', keys, commonPrefixes,
+  bucket, prefix = '', delimiter = '', maxKeys = 1000, keys, commonPrefixes,
   truncated = false, nextToken = null,
 }) {
   // An entry without a time, tag or size is one whose stored values would tell
@@ -43,7 +43,7 @@ export function buildListing({
     + '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
     + `<Name>${escapeXml(bucket)}</Name><Prefix>${escapeXml(prefix)}</Prefix>`
     + `<Delimiter>${escapeXml(delimiter)}</Delimiter>`
-    + `<KeyCount>${keys.length + commonPrefixes.length}</KeyCount><MaxKeys>1000</MaxKeys>`
+    + `<KeyCount>${keys.length + commonPrefixes.length}</KeyCount><MaxKeys>${maxKeys}</MaxKeys>`
     + `<IsTruncated>${truncated ? 'true' : 'false'}</IsTruncated>`
     + (truncated && nextToken
       ? `<NextContinuationToken>${escapeXml(encodeListingToken(nextToken))}</NextContinuationToken>`

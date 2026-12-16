@@ -519,12 +519,20 @@ test('with lab tagging off, a person with an area reads and tags only that area,
   assert.equal((await call('GET', '/sparcd-next-settings?list-type=2&delimiter=/', { who: 'ben' })).text.includes('notes'), false);
   assert.match((await call('GET', '/sparcd-next-settings?list-type=2&delimiter=/', { who: 'dee' })).text, /<Prefix>notes\/<\/Prefix>/);
   // Its listings are one page each, with no continuation token, which could stand for a key it can't read.
-  const listed = async (query) => {
-    const { text } = await call('GET', `/sparcd-next-settings?list-type=2${query}`, { who: 'ben' });
-    return [text.match(/(?<=<Key>)[^<]*/g), /<IsTruncated>true/.test(text), text.includes('ContinuationToken')];
+  const listed = async (query, who = 'ben') => {
+    const { text } = await call('GET', `/sparcd-next-settings?list-type=2${query}`, { who });
+    return [[...text.matchAll(/<(?:Key|Prefix)>([^<]+)</g)].map((m) => m[1]), /<IsTruncated>true/.test(text),
+      text.includes('ContinuationToken'), Number(/<MaxKeys>(\d+)/.exec(text)[1])];
   };
-  assert.deepEqual(await listed('&max-keys=1'), [['lab.json'], true, false]);
-  assert.deepEqual(await listed('&start-after=lab.json'), [['sites.csv'], false, false]);
+  assert.deepEqual(await listed('&max-keys=1'), [['lab.json'], true, false, 1]);
+  assert.deepEqual(await listed('&start-after=lab.json'), [['sites.csv'], false, false, 1000]);
+  assert.deepEqual(await listed('&max-keys=0'), [[], false, false, 0]);
+  // Everyone else's: start-after holds for keys and folders alike, and MaxKeys is the limit the page used.
+  assert.deepEqual(await listed('&delimiter=/&start-after=lab.json', 'dee'), [['sites.csv', 'notes/'], false, false, 1000]);
+  assert.deepEqual(await listed('&delimiter=/&start-after=notes/', 'dee'), [['sites.csv'], false, false, 1000]);
+  assert.deepEqual(await listed('&max-keys=1', 'dee'), [['lab.json'], true, true, 1]);
+  assert.deepEqual(await listed('&max-keys=0', 'dee'), [[], false, false, 0]);
+  assert.deepEqual(await listed('&max-keys=5000', 'dee'), [['lab.json', 'notes/readme.txt', 'sites.csv'], false, false, 1000]);
   // Share links are open to everyone again, and still not to a login that can't upload.
   assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canShare, false);
   assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, true);

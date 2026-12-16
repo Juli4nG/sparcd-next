@@ -426,21 +426,20 @@ export async function createGate(input) {
     settingsListings += 1;
     try {
       const delimiter = url.searchParams.get('delimiter') ?? '';
-      const requested = Number(url.searchParams.get('max-keys') ?? 1000);
-      const maxKeys = Math.min(Math.max(Number.isFinite(requested) ? requested : 1000, 1), 1000);
-      const page = mayUpload(person)
-        ? await listSettings({
-          upstream, bucket, prefix, delimiter, maxKeys, signal,
-          after: decodeListingToken(url.searchParams.get('continuation-token')),
-        })
-        : await listNamed({
-          upstream, bucket, prefix, delimiter, maxKeys, signal,
-          names: [...VIEWER_SETTINGS],
-          startAfter: url.searchParams.get('start-after') ?? '',
-        });
+      const startAfter = url.searchParams.get('start-after') ?? '';
+      const requested = url.searchParams.get('max-keys') ?? '';
+      const maxKeys = /^\d+$/.test(requested) ? Math.min(Number(requested), 1000) : 1000;
+      // As S3 answers max-keys=0: no entries, and not truncated.
+      const page = maxKeys === 0 ? { keys: [], commonPrefixes: [] }
+        : mayUpload(person)
+          ? await listSettings({
+            upstream, bucket, prefix, delimiter, maxKeys, signal,
+            after: decodeListingToken(url.searchParams.get('continuation-token')) ?? startAfter,
+          })
+          : await listNamed({ upstream, bucket, prefix, delimiter, maxKeys, startAfter, signal, names: [...VIEWER_SETTINGS] });
       // The stored list's size and tag are the whole list's, which a login that only views doesn't read.
       if (!mayUpload(person)) page.keys = page.keys.map((entry) => (entry.key === SITES ? { key: SITES } : entry));
-      const xml = buildListing({ bucket, prefix, delimiter, ...page });
+      const xml = buildListing({ bucket, prefix, delimiter, maxKeys, ...page });
       res.writeHead(200, {
         'content-type': 'application/xml',
         'content-length': Buffer.byteLength(xml),

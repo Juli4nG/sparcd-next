@@ -314,7 +314,10 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 - **Settings listings** show only the keys the caller may read. For everyone
   else the gate lists the bucket without a delimiter, steps over `access/`,
   then groups what's left by the caller's delimiter itself, so `access/`
-  never shows.
+  never shows. A key or folder at or before `start-after` isn't listed, and
+  a continuation token takes its place when both are given. A `max-keys`
+  over 1000, or not a whole number, counts as 1000, and `MaxKeys` says what
+  was used; 0 lists nothing and isn't truncated.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.

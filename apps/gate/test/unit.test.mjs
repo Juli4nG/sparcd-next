@@ -750,6 +750,12 @@ describe('settings listings show only what the caller may read', () => {
     assert.deepEqual(names(await list({ delimiter: '/', after: 'notes/a.txt' })), ['sites.csv', 'species.json']);
   });
 
+  test('start-after holds for keys and folders alike: a folder at or before it is not listed', async () => {
+    assert.deepEqual(names(await list({ delimiter: '/', after: 'm' })), ['sites.csv', 'species.json', 'notes/']);
+    assert.deepEqual(names(await list({ delimiter: '/', after: 'notes/' })), ['sites.csv', 'species.json']);
+    assert.deepEqual(names(await list({ delimiter: 'e', after: 'site' })), ['spe']);
+  });
+
   describe('for a login that reads only lab.json, species.json and sites.csv', () => {
     const named = (options = {}, calls = []) => listNamed({
       upstream: upstream(1000, calls), bucket: 's', names: [...VIEWER_SETTINGS], prefix: '', delimiter: '', maxKeys: 1000, ...options,
