@@ -558,13 +558,14 @@ package.
   `human` observation counts whoever made it, the owner or any helper, and
   whoever's tags win below; the helper who made it still has the photo.
   The gate enforces a helper's: a photo with a `human` row in their tags file
-  isn't offered to anyone else.
+  for its own upload isn't offered to anyone else.
 - A helper's tags on an upload are one file in the owner's bucket,
   `tags/<deploymentID>/<helper code>.csv`: the `observations.csv` header and
   that helper's current rows for the upload, with the owner's deploymentIDs.
   This file is the only copy, so a failed write is a failed save and is
   retried. A save may add, change or take away rows only on photos offered
-  to that helper; rows it leaves as they were may be on any. Each save reads the file and its ETag, replaces the rows of the
+  to that helper, against the version it read; rows it leaves as they were
+  may be on any. An upload with no photo offered to them takes no file. Each save reads the file and its ETag, replaces the rows of the
   photos edited in that save, and writes the whole file with `If-Match` (or
   `If-None-Match: *` when there was none). On a 412 it reads the file again and
   reapplies the same photos, a few times at most, then fails.

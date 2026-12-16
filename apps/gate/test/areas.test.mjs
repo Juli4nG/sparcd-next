@@ -421,7 +421,7 @@ describe('filtered answers', () => {
     const objects = { 'sparcd-next-ana/deployments.csv': `${DEPLOYMENTS}${THREE},south-mesa,South Mesa,31.2,-110.2,,\n` };
     for (const [newer, allowed] of [[MEDIA + media(9, THREE) + media(2, ONE), false], [MEDIA + media(9, THREE), true]]) {
       const { put, write, clock } = setup(objects);
-      assert.match((await put('ben', `tags/${THREE}/ben.csv`)).reason, /no public photo/);
+      assert.match((await put('ben', `tags/${THREE}/ben.csv`)).reason, /no photo of that upload is offered/);
       // Written past the gate, so only the one more look finds photo 9.
       clock.t += 3000;
       write('sparcd-next-ana/media.csv', newer);
@@ -791,7 +791,7 @@ describe('a grant’s dates', () => {
   test('let a tagger tag only an upload with a photo taken in them', async () => {
     const { put } = dated();
     assert.equal((await put('dee', `tags/${TWO}/dee.csv`, opts)).allow, true);
-    assert.match((await put('dee', `tags/${EDGE}/dee.csv`, opts)).reason, /no public photo/);
+    assert.match((await put('dee', `tags/${EDGE}/dee.csv`, opts)).reason, /no photo of that upload is offered/);
     assert.match((await put('dee', `tags/${LATER}/dee.csv`, opts)).reason, /not one you were given/);
   });
 
@@ -863,7 +863,11 @@ describe('a helper’s Human tag', () => {
     // Vic's file has rows only on that photo, so to Ben it isn't there.
     assert.equal(await read('ben', `tags/${TWO}/vic.csv`), undefined);
     assert.doesNotMatch((await read('ben', '', { query: 'list-type=2&prefix=tags/' })).body, /vic\.csv/);
-    assert.match((await put('ben', `tags/${TWO}/ben.csv`, { text: `${OBS_HEADER}b2,${TWO},${hex(2)},animal\n` })).reason, /a photo you may not tag/);
+    // Its one public photo withdrawn, the upload has none left for Ben to tag, a file of no rows included.
+    for (const text of [OBS_HEADER, `${OBS_HEADER}b2,${TWO},${hex(2)},animal\n`]) {
+      assert.match((await put('ben', `tags/${TWO}/ben.csv`, { text })).reason, /no photo of that upload is offered/);
+    }
+    assert.equal((await put('ben', `tags/${OWN_SITE}/ben.csv`)).allow, true);
     const on = setup({ ...ON, [`sparcd-next-ana/tags/${TWO}/vic.csv`]: HUMAN });
     assert.equal(await on.allowed('vic', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
     assert.equal(await on.allowed('cal', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
@@ -885,6 +889,55 @@ describe('a helper’s Human tag', () => {
     assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
     clock.t += 30_000;
     assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+  });
+
+  test('counts only on a photo of that file’s own upload, in a row naming it', async () => {
+    const stray = `${OBS_HEADER}v4,${TWO},${hex(4)},human\nv2,${ONE},${hex(2)},human\n`;
+    const { allowed } = setup({ ...ON, [`sparcd-next-ana/tags/${TWO}/vic.csv`]: stray });
+    for (const id of [2, 4]) assert.equal(await allowed('cal', 'GetObject', `Media/${hex(id)}/thumb.jpg`), true, String(id));
+  });
+
+  test('is read from the version listed: another version twice hides that upload until the next read', async () => {
+    const path = `sparcd-next-ana/tags/${TWO}/vic.csv`;
+    const looks = [];
+    const { allowed, write, lab } = setup({
+      [path]: () => {
+        looks.push(path);
+        return new Response(`${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`, { headers: { etag: '"newer"' } });
+      },
+    });
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.equal(looks.length, 2);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true);
+    write(path, `${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`);
+    lab.forget('sparcd-next-ana', `tags/${TWO}/vic.csv`);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+  });
+
+  test('is read from the version listed: a second look that finds it counts', async () => {
+    let looks = 0;
+    const { allowed } = setup({
+      [`sparcd-next-ana/tags/${TWO}/vic.csv`]: () => {
+        looks += 1;
+        return looks === 1 ? new Response(OBS_HEADER, { headers: { etag: '"newer"' } }) : new Response(HUMAN, { headers: { etag: '"1"' } });
+      },
+    });
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.equal(looks, 2);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true);
+  });
+
+  test('in a file storage refuses, hides only that upload, and is read again next time', async () => {
+    for (const status of [403, 503]) {
+      const path = `sparcd-next-ana/tags/${TWO}/vic.csv`;
+      const { allowed, rows, write, clock } = setup({ [path]: () => new Response('', { status }) });
+      assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false, String(status));
+      assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true, String(status));
+      assert.deepEqual((await rows('ben', 'media.csv')).map((r) => r.mediaID), [hex(4)], String(status));
+      write(path, `${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`);
+      clock.t += 30_000;
+      assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true, String(status));
+    }
   });
 
   test('in a file that can’t be read, withdraws that file’s whole upload', async () => {

@@ -333,6 +333,7 @@ export async function createGate(input) {
       verdict = await labTagging.decideLab(person, request);
       if (verdict.reason === NOT_YOURS) verdict = await decideDrop(person, request);
     }
+    if (verdict.status === 412) return respondXml(res, 412, 'PreconditionFailed', verdict.reason);
     if (!verdict.allow) return denied(verdict.reason);
 
     if (op === 'ListObjectsV2' && bucket === config.settingsBucket) {
