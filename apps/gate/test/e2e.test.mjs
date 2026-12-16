@@ -518,6 +518,13 @@ test('with lab tagging off, a person with an area reads and tags only that area,
   assert.equal((await call('GET', '/sparcd-next-settings/notes/readme.txt', { who: 'dee' })).status, 200);
   assert.equal((await call('GET', '/sparcd-next-settings?list-type=2&delimiter=/', { who: 'ben' })).text.includes('notes'), false);
   assert.match((await call('GET', '/sparcd-next-settings?list-type=2&delimiter=/', { who: 'dee' })).text, /<Prefix>notes\/<\/Prefix>/);
+  // Its listings are one page each, with no continuation token, which could stand for a key it can't read.
+  const listed = async (query) => {
+    const { text } = await call('GET', `/sparcd-next-settings?list-type=2${query}`, { who: 'ben' });
+    return [text.match(/(?<=<Key>)[^<]*/g), /<IsTruncated>true/.test(text), text.includes('ContinuationToken')];
+  };
+  assert.deepEqual(await listed('&max-keys=1'), [['lab.json'], true, false]);
+  assert.deepEqual(await listed('&start-after=lab.json'), [['sites.csv'], false, false]);
   // Share links are open to everyone again, and still not to a login that can't upload.
   assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canShare, false);
   assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, true);

@@ -302,12 +302,15 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     from it.
   - Of the rest of the settings bucket it reads only `lab.json` and
     `species.json`, by GetObject or HeadObject; any other key is refused.
-  - In its listings of the settings bucket, `sites.csv` has no
-    `LastModified`, `ETag` or `Size`, which are the whole list's.
-- **Settings listings** show only the keys the caller may read. The gate
-  lists the bucket without a delimiter, drops every other key, then groups
-  what's left by the caller's delimiter itself, so no folder of keys they
-  can't read shows, `access/` included.
+  - Its listings of the settings bucket look up `lab.json`, `species.json`
+    and `sites.csv` by name rather than list the bucket: one page of those
+    that exist, honouring `start-after` and `max-keys`, with no continuation
+    token. `sites.csv` has no `LastModified`, `ETag` or `Size`, which are
+    the whole list's.
+- **Settings listings** show only the keys the caller may read. For everyone
+  else the gate lists the bucket without a delimiter, steps over `access/`,
+  then groups what's left by the caller's delimiter itself, so `access/`
+  never shows.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.

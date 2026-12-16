@@ -1,7 +1,7 @@
 // Listings of the settings bucket, built here of only what the caller may
-// read, with `access/` stepped over. The gate paginates the upstream itself:
-// handing back a filtered page with the upstream's continuation token would
-// let a caller count what was removed.
+// read. The gate paginates the upstream itself: handing back a filtered page
+// with the upstream's continuation token would let a caller count what was
+// removed.
 
 import { ACCESS_PREFIX } from './rules.mjs';
 import { escapeXml } from './sigv4.mjs';
@@ -52,24 +52,25 @@ export function buildListing({
     + '</ListBucketResult>';
 }
 
+/** The folder `key` is listed as under `delimiter`, or null for a key listed as itself. */
+function folderOf(key, prefix, delimiter) {
+  const at = delimiter ? key.indexOf(delimiter, prefix.length) : -1;
+  return at < 0 ? null : key.slice(0, at + delimiter.length);
+}
+
 /**
- * One page of a settings listing, of the keys `readable` lets through. Folders
- * are grouped here from those keys alone, never upstream, so a folder holding
- * nothing the caller may read, `access/` included, never shows. When the walk
- * reaches `access/`, the cursor jumps past the whole tree in one move rather
- * than paging through it.
+ * One page of a settings listing for a login that reads every key outside
+ * `access/`. Folders are grouped here, never upstream, so `access/` never
+ * shows. When the walk reaches `access/`, the cursor jumps past the whole tree
+ * in one move rather than paging through it.
  */
 export async function listSettings({
-  upstream, bucket, prefix, delimiter, maxKeys, after, readable, signal,
+  upstream, bucket, prefix, delimiter, maxKeys, after, signal,
 }) {
-  const folderOf = (key) => {
-    const at = delimiter ? key.indexOf(delimiter, prefix.length) : -1;
-    return at < 0 ? null : key.slice(0, at + delimiter.length);
-  };
   const keys = [];
   const commonPrefixes = [];
-  // The folder the last page ended in, which it listed already.
-  let folder = after && readable(after) ? folderOf(after) : null;
+  // The folder `after` is in, which sorts before it and so was listed already.
+  let folder = after ? folderOf(after, prefix, delimiter) : null;
   let cursor = after ?? undefined;
   // The last key taken, so the next page starts after it.
   let resumeAt = after;
@@ -85,8 +86,7 @@ export async function listSettings({
         break;
       }
       cursor = entry.key;
-      if (!readable(entry.key)) continue;
-      const within = folderOf(entry.key);
+      const within = folderOf(entry.key, prefix, delimiter);
       if (within === null || within !== folder) {
         if (keys.length + commonPrefixes.length >= maxKeys) { truncated = true; break; }
         if (within === null) keys.push(entry);
@@ -104,4 +104,32 @@ export async function listSettings({
   }
 
   return { keys, commonPrefixes, truncated, nextToken: truncated ? resumeAt : null };
+}
+
+/**
+ * A settings listing of `names` alone, for a login that reads only those. Each
+ * is looked up rather than the bucket walked, so no key it can't read ever
+ * bounds a page. One page, with no continuation token.
+ */
+export async function listNamed({
+  upstream, bucket, names, prefix, delimiter, maxKeys, startAfter = '', signal,
+}) {
+  const found = await Promise.all(names.filter((name) => name.startsWith(prefix)).map(async (name) => {
+    const { keys } = await upstream.listPage(bucket, { prefix: name, maxKeys: 1, signal });
+    return keys.find((entry) => entry.key === name);
+  }));
+  // What each lists as, with its entry, or null for a folder.
+  const shown = new Map();
+  for (const entry of found) {
+    if (!entry) continue;
+    const folder = folderOf(entry.key, prefix, delimiter);
+    if ((folder ?? entry.key) > startAfter) shown.set(folder ?? entry.key, folder === null ? entry : null);
+  }
+  const page = [...shown.keys()].sort().slice(0, maxKeys);
+  return {
+    keys: page.map((name) => shown.get(name)).filter(Boolean),
+    commonPrefixes: page.filter((name) => shown.get(name) === null),
+    truncated: page.length < shown.size,
+    nextToken: null,
+  };
 }

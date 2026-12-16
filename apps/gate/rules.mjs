@@ -72,7 +72,7 @@ export function bucketOwner(bucket) {
 export const mayUpload = (person) => person.admin === true || person.canUpload !== false;
 
 // What the Explorer reads. A login that only views gets these and nothing else of the settings bucket.
-const VIEWER_SETTINGS = new Set(['lab.json', 'species.json', SITES]);
+export const VIEWER_SETTINGS = new Set(['lab.json', 'species.json', SITES]);
 
 /** Whether this person may read `key` in the settings bucket, alone or in a listing. */
 export const settingsReadable = (person, key) => !key.startsWith(ACCESS_PREFIX) && (mayUpload(person) || VIEWER_SETTINGS.has(key));

@@ -17,9 +17,9 @@ import {
   namesOtherBucket,
 } from '../namespace.mjs';
 import {
-  classify, decide, presignLimit, cacheControl, settingsPrefixAllowed, settingsReadable,
+  classify, decide, presignLimit, cacheControl, settingsPrefixAllowed, VIEWER_SETTINGS,
 } from '../rules.mjs';
-import { afterTree, decodeListingToken, encodeListingToken, listSettings } from '../listing.mjs';
+import { afterTree, decodeListingToken, encodeListingToken, listNamed, listSettings } from '../listing.mjs';
 import { loadMasterKey, wrapSecret, unwrapSecret, newPassword } from '../people.mjs';
 import { WORDS } from '../words.mjs';
 import { normalizeIfMatch, withoutEncoding, entityTag, bucketKeyHeaders, makeUpstream } from '../upstream.mjs';
@@ -715,45 +715,73 @@ describe('the rules', () => {
 
 describe('settings listings show only what the caller may read', () => {
   const page = (keys, nextToken = null) => ({ keys: keys.map((key) => ({ key, size: 1, etag: '"e"' })), commonPrefixes: [], nextToken });
-  const volunteer = { code: 'ana', status: 'active' };
-  const partner = { ...volunteer, canUpload: false };
   const STORED = ['access/people/ana.json', 'access/sites.csv', 'lab.json', 'notes/a.txt', 'notes/b.txt', 'sites.csv', 'species.json'];
   /** A bucket of `STORED`, in pages of `size`, that never groups by a delimiter. */
   const upstream = (size = 1000, calls = []) => ({
-    async listPage(bucket, { prefix, delimiter, startAfter }) {
-      calls.push({ delimiter, startAfter });
+    async listPage(bucket, { prefix, delimiter, startAfter, maxKeys }) {
+      calls.push({ prefix, delimiter, startAfter, maxKeys });
       const after = STORED.filter((key) => key.startsWith(prefix) && (startAfter === undefined || key > startAfter));
       return page(after.slice(0, size), after.length > size ? 'more' : null);
     },
   });
-  const list = (person, options = {}) => listSettings({
-    upstream: upstream(), bucket: 's', prefix: '', delimiter: '', maxKeys: 1000, readable: (key) => settingsReadable(person, key), ...options,
-  });
+  const list = (options = {}) => listSettings({ upstream: upstream(), bucket: 's', prefix: '', delimiter: '', maxKeys: 1000, ...options });
   const names = ({ keys, commonPrefixes }) => [...keys.map((k) => k.key), ...commonPrefixes];
 
   test('access/ never comes back, and the walk jumps the tree in one move', async () => {
     const calls = [];
-    const got = await list(volunteer, { upstream: upstream(2, calls) });
+    const got = await list({ upstream: upstream(2, calls) });
     assert.deepEqual(names(got), ['lab.json', 'notes/a.txt', 'notes/b.txt', 'sites.csv', 'species.json']);
     assert.deepEqual(calls.map((c) => c.startAfter), [undefined, afterTree('access/'), 'notes/a.txt', 'sites.csv']);
     assert.equal(calls.every((c) => c.delimiter === undefined), true);
   });
 
-  test('folders are grouped from the readable keys alone, whatever the delimiter', async () => {
-    assert.deepEqual(names(await list(volunteer, { delimiter: '/' })), ['lab.json', 'sites.csv', 'species.json', 'notes/']);
+  test('folders are grouped from the keys outside access/ alone, whatever the delimiter', async () => {
+    assert.deepEqual(names(await list({ delimiter: '/' })), ['lab.json', 'sites.csv', 'species.json', 'notes/']);
     // Grouped upstream, "acce" would show that access/ is there.
-    assert.deepEqual(names(await list(volunteer, { delimiter: 'e' })), ['lab.json', 'note', 'site', 'spe']);
-    assert.deepEqual(names(await list(partner, { delimiter: '/' })), ['lab.json', 'sites.csv', 'species.json']);
-    assert.deepEqual(names(await list(partner, { delimiter: 'e' })), ['lab.json', 'site', 'spe']);
+    assert.deepEqual(names(await list({ delimiter: 'e' })), ['lab.json', 'note', 'site', 'spe']);
   });
 
   test('a page ends at max-keys and the next starts after it, a folder listed once', async () => {
-    const first = await list(volunteer, { delimiter: '/', maxKeys: 2 });
+    const first = await list({ delimiter: '/', maxKeys: 2 });
     assert.deepEqual([names(first), first.truncated, first.nextToken], [['lab.json', 'notes/'], true, 'notes/b.txt']);
-    const next = await list(volunteer, { delimiter: '/', maxKeys: 2, after: first.nextToken });
+    const next = await list({ delimiter: '/', maxKeys: 2, after: first.nextToken });
     assert.deepEqual([names(next), next.truncated], [['sites.csv', 'species.json'], false]);
     // A page that ended inside a folder doesn't list it again.
-    assert.deepEqual(names(await list(volunteer, { delimiter: '/', after: 'notes/a.txt' })), ['sites.csv', 'species.json']);
+    assert.deepEqual(names(await list({ delimiter: '/', after: 'notes/a.txt' })), ['sites.csv', 'species.json']);
+  });
+
+  describe('for a login that reads only lab.json, species.json and sites.csv', () => {
+    const named = (options = {}, calls = []) => listNamed({
+      upstream: upstream(1000, calls), bucket: 's', names: [...VIEWER_SETTINGS], prefix: '', delimiter: '', maxKeys: 1000, ...options,
+    });
+
+    test('each is looked up by name, with its time, tag and size, and the bucket is never walked', async () => {
+      const calls = [];
+      const got = await named({}, calls);
+      assert.deepEqual([names(got), got.truncated, got.nextToken], [['lab.json', 'sites.csv', 'species.json'], false, null]);
+      assert.deepEqual(got.keys[0], { key: 'lab.json', size: 1, etag: '"e"' });
+      assert.deepEqual(calls.map((c) => [c.prefix, c.maxKeys, c.startAfter]).sort(),
+        [['lab.json', 1, undefined], ['sites.csv', 1, undefined], ['species.json', 1, undefined]]);
+      // Only the names under the prefix are looked up, and a name is listed only when it is a key.
+      const under = [];
+      assert.deepEqual(names(await named({ prefix: 'sp' }, under)), ['species.json']);
+      assert.deepEqual(under.map((c) => c.prefix), ['species.json']);
+      assert.deepEqual(names(await named({ names: ['lab', 'notes/'] })), []);
+    });
+
+    test('one page, from start-after, at most max-keys long, with no continuation token', async () => {
+      const first = await named({ maxKeys: 1 });
+      assert.deepEqual([names(first), first.truncated, first.nextToken], [['lab.json'], true, null]);
+      const next = await named({ startAfter: 'lab.json', maxKeys: 1 });
+      assert.deepEqual([names(next), next.truncated, next.nextToken], [['sites.csv'], true, null]);
+      assert.deepEqual([names(await named({ startAfter: 'sites.csv' })), names(await named({ startAfter: 'species.json' }))], [['species.json'], []]);
+    });
+
+    test('grouped by the delimiter as any listing is, start-after included', async () => {
+      assert.deepEqual(names(await named({ delimiter: '/' })), ['lab.json', 'sites.csv', 'species.json']);
+      assert.deepEqual(names(await named({ delimiter: 'e' })), ['lab.json', 'site', 'spe']);
+      assert.deepEqual(names(await named({ delimiter: 'e', startAfter: 'site' })), ['spe']);
+    });
   });
 
   test('the continuation token is ours and round-trips', () => {
