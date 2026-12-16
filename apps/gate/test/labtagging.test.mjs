@@ -549,8 +549,14 @@ test('CSV in pieces reads as it does whole', () => {
 test('strict CSV refuses a row of another width and a quote anywhere but around a whole field, in pieces too', () => {
   const good = 'a,b\r\n"x,""1""",\n\n"",""\n';
   assert.deepEqual(csvRows(good, { strict: true }), [['a', 'b'], ['x,"1"', ''], ['', '']]);
+  // A line of just "" is a row of one empty field, at the end of the text too, never a blank line.
+  for (const text of ['a\n""\nb\n', 'a\n""\r\nb', 'a\nb\n""']) {
+    assert.deepEqual(csvRows(text, { strict: true }).map(([cell]) => cell).sort(), ['', 'a', 'b'], JSON.stringify(text));
+    assert.equal(csvRows(text).length, 2, JSON.stringify(text));
+  }
   for (const [text, why] of [['a,b\n1\n', /number of fields/], ['a,b\n1,2,3\n', /number of fields/], ['a,b\n1,x"y"\n', /quote inside/],
-    ['a,b\n"1"x,2\n', /after a closing quote/], ['a,b\n1,"2" \n', /after a closing quote/]]) {
+    ['a,b\n"1"x,2\n', /after a closing quote/], ['a,b\n1,"2" \n', /after a closing quote/], ['a,b\n1,2\n""\n', /number of fields/],
+    ['a,b\n1,2\n""', /number of fields/]]) {
     assert.doesNotThrow(() => csvRows(text), text);
     assert.throws(() => csvRows(text, { strict: true }), why, text);
     for (let size = 1; size < 5; size += 1) {

@@ -16,6 +16,8 @@ export function csvParser(onRow, { strict = false } = {}) {
   let row = [];
   let field = '';
   let quoted = false;
+  // Strict reading counts a line of just `""` as a row of one empty field, not a blank line.
+  let wasQuoted = false;
   let width = null;
   // What the last character of a piece leaves open for the first of the next.
   let afterQuote = false;
@@ -23,10 +25,12 @@ export function csvParser(onRow, { strict = false } = {}) {
   const endField = () => {
     row.push(field);
     field = '';
+    wasQuoted = false;
     if (row.length > MAX_CELLS) throw new Error('a row with too many columns');
   };
+  const blank = () => field === '' && row.length === 0 && !(strict && wasQuoted);
   const endRow = () => {
-    if (field === '' && row.length === 0) return;
+    if (blank()) return;
     endField();
     if (strict && row.length !== (width ??= row.length)) throw new Error('a row with another number of fields than the header');
     onRow(row);
@@ -62,6 +66,7 @@ export function csvParser(onRow, { strict = false } = {}) {
           if (c === '"') {
             if (strict && field !== '') throw new Error('a quote inside a field');
             quoted = true;
+            wasQuoted = true;
           }
           else if (c === ',') endField();
           else if (c === '\n') endRow();
@@ -75,7 +80,7 @@ export function csvParser(onRow, { strict = false } = {}) {
     },
     end() {
       if (quoted && !afterQuote) throw new Error('an unclosed quote');
-      if (field !== '' || row.length) endRow();
+      if (!blank()) endRow();
     },
   };
 }

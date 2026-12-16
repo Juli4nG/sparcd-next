@@ -236,8 +236,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `observations.csv` and every tags file the gate reads under Lab tagging and
   Area access count as not parsing when any row has another number of fields
   than the header, or a quote anywhere but around a whole field (`a"b`,
-  `"a"b`), since such a row could be counted in an upload it isn't in.
-  Files the apps write never have either.
+  `"a"b`), since such a row could be counted in an upload it isn't in. A line
+  of just `""` is a row of one empty field, not a blank line. Files the apps
+  write never have either.
 - **Area access.** While `labTagging` is off, a person whose record has
   `areas` may read another active person's uploads in those areas, and with
   `areaAccess` `tag` tag them. A login that can't upload reads this way with
