@@ -26,7 +26,7 @@ import { buildListing, decodeListingToken, listAroundAccess } from './listing.mj
 import { makePeople, makeRegistry, loadMasterKey, wrapSecret } from './people.mjs';
 import { makeSettings } from './settings.mjs';
 import { apiRoute, makeApi } from './admin.mjs';
-import { makeUpstream, normalizeIfMatch, loadDataKey, discardBody } from './upstream.mjs';
+import { makeUpstream, normalizeIfMatch, loadDataKey, discardBody, entityTag } from './upstream.mjs';
 
 // Ordinary headers that may travel upstream, and only when the caller signed
 // them. `range` on a GET is the one exception, in proxyFetch.
@@ -337,10 +337,16 @@ export async function createGate(input) {
     }
 
     if (verdict.rebuilt) {
-      const csv = await labTagging.deployments(bucket, signal);
-      if (csv === undefined) return respondXml(res, 404, 'NoSuchKey', 'Not Found');
-      if (csv === null) return denied('deployments.csv in that bucket is unusable');
-      return respond(res, 200, 'text/csv; charset=utf-8', csv, { 'content-security-policy': OBJECT_CSP });
+      const got = await labTagging.answer(verdict, bucket, url.searchParams.get('prefix') ?? '');
+      if (got === undefined) return respondXml(res, 404, 'NoSuchKey', 'Not Found');
+      if (got === null) return denied(`${verdict.rebuilt} in that bucket is unusable`);
+      if (!got.etag) return respond(res, 200, got.contentType, got.body);
+      const tagged = { etag: got.etag, 'content-security-policy': OBJECT_CSP };
+      if (entityTag(headers.get('if-none-match')) === entityTag(got.etag)) {
+        res.writeHead(304, { ...tagged, 'cache-control': 'no-store' });
+        return res.end();
+      }
+      return respond(res, 200, got.contentType, got.body, tagged);
     }
 
     // Only the query changes on the way upstream; the path goes as signed, and
@@ -367,8 +373,8 @@ export async function createGate(input) {
     if (body) out.set('x-amz-content-sha256', verified.payloadHash);
     const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal })
       .finally(() => {
-        // So others see new photos, and lose ones just tagged Human, at once.
-        if (op === 'PutObject' && key === 'media.csv') labTagging.forgetMedia(bucket);
+        // So others see new photos and rows, and lose ones just tagged Human, at once.
+        if (op === 'PutObject') labTagging.forget(bucket, key);
       });
 
     try {

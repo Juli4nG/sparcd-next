@@ -104,7 +104,14 @@ export function refusal(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
-const record = ({ code, name, status, admin, createdAt }) => ({ code, name, status, admin: admin === true, createdAt });
+const record = ({ code, name, status, admin, canUpload, areas, areaAccess, createdAt }) => ({
+  code, name, status, admin: admin === true, ...access({ canUpload, areas, areaAccess }), createdAt,
+});
+
+/** What a person record says about their access, with the defaults filled in. */
+export const access = ({ canUpload, areas, areaAccess }) => ({
+  canUpload: canUpload !== false, areas: areas ?? [], areaAccess: areaAccess ?? 'view',
+});
 
 /**
  * Creating and changing people, for the CLI and the gate's admin endpoints.
@@ -124,7 +131,7 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
     return code;
   };
 
-  function checkFields({ name, status, admin }) {
+  function checkFields({ name, status, admin, canUpload, areas, areaAccess }) {
     const out = {};
     if (name !== undefined) {
       if (typeof name !== 'string' || !name.trim()) throw refusal(400, 'a name is required');
@@ -137,6 +144,18 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
     if (admin !== undefined) {
       if (typeof admin !== 'boolean') throw refusal(400, 'admin is true or false');
       out.admin = admin;
+    }
+    if (canUpload !== undefined) {
+      if (typeof canUpload !== 'boolean') throw refusal(400, 'canUpload is true or false');
+      out.canUpload = canUpload;
+    }
+    if (areas !== undefined) {
+      if (!Array.isArray(areas) || !areas.every((a) => typeof a === 'string' && a.trim())) throw refusal(400, 'areas is a list of area names');
+      out.areas = [...new Set(areas.map((a) => a.trim()))];
+    }
+    if (areaAccess !== undefined) {
+      if (areaAccess !== 'view' && areaAccess !== 'tag') throw refusal(400, 'areaAccess is view or tag');
+      out.areaAccess = areaAccess;
     }
     return out;
   }
@@ -155,9 +174,10 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
 
   return {
     /** A bucket that is there already may hold someone's photos, so only `adoptBucket` takes it over. */
-    async add(code, name, { adoptBucket = false } = {}) {
+    /** more is any of canUpload, areas and areaAccess. */
+    async add(code, name, { adoptBucket = false, more = {} } = {}) {
       checkCode(code);
-      const fields = checkFields({ name: name ?? '' });
+      const fields = checkFields({ ...more, name: name ?? '' });
       const bucket = guarded(ownBucket(code));
       const taken = () => refusal(409, `${code} already exists; set a new password instead`);
       if ((await upstream.getJson(guarded(settingsBucket), personKey(code))).status !== 404) throw taken();
@@ -188,7 +208,7 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
       return password;
     },
 
-    /** `fields` is any of name, status and admin. */
+    /** `fields` is any of name, status, admin, canUpload, areas and areaAccess. */
     edit: async (code, fields, allow) => update(code, checkFields(fields), allow),
 
     async list() {

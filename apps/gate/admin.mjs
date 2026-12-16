@@ -3,7 +3,7 @@
 // code as the CLI.
 
 import { ownBucket } from './rules.mjs';
-import { refusal } from './people.mjs';
+import { access, refusal } from './people.mjs';
 import { entityTag } from './upstream.mjs';
 
 const PEOPLE_BODY = 64 * 1024;
@@ -19,6 +19,7 @@ const ROUTES = [
   ['PUT', /^\/-\/admin\/settings\/(lab\.json|species\.json|sites\.csv)$/, { name: 'putSettings', admin: true, maxBody: SETTINGS_BODY }],
 ];
 const CHANGES_PEOPLE = new Set(['add', 'edit', 'password']);
+const ACCESS_FIELDS = ['canUpload', 'areas', 'areaAccess'];
 
 /** `{ name, target, admin, maxBody }` for a signed endpoint, or null. */
 export function apiRoute(method, pathname) {
@@ -58,6 +59,14 @@ function settingsGuard(ifMatch, ifNoneMatch) {
  * `headers`. `ifMatch` and `ifNoneMatch` are the headers' values only when signed.
  */
 export function makeApi({ settingsBucket, people, registry, settings, labTagging, log }) {
+  /** Refuses an area that isn't in the lab's exact site list. */
+  async function checkAreas({ areas }) {
+    if (!Array.isArray(areas)) return;
+    const known = await labTagging.areas();
+    const unknown = areas.find((area) => typeof area === 'string' && area.trim() && !known.has(area.trim()));
+    if (unknown !== undefined) throw refusal(400, `"${unknown}" is not an area in the lab's site list`);
+  }
+
   async function answer(route, person, { body, ifMatch, ifNoneMatch }) {
     // Another admin's record is the CLI's to change.
     const allow = ({ admin }) => {
@@ -73,12 +82,13 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
             bucket: ownBucket(person.code),
             settingsBucket,
             admin: person.admin === true,
+            ...access(person),
           },
         };
       case 'lab': {
-        const { tagging } = await labTagging.settings();
-        const readable = people.all()
-          .filter((p) => p.code !== person.code && (person.admin === true || (tagging && p.status === 'active')))
+        const { areas, areaAccess } = access(person);
+        const tagging = (await labTagging.settings()).tagging || person.admin === true || (areas.length > 0 && areaAccess === 'tag');
+        const readable = (await labTagging.readable(person))
           .map(({ code, name }) => ({ code, name, bucket: ownBucket(code) }))
           .sort((a, b) => a.name.localeCompare(b.name) || (a.code < b.code ? -1 : 1));
         return { status: 200, json: { tagging, people: readable } };
@@ -86,11 +96,13 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
       case 'list':
         return { status: 200, json: await registry.list() };
       case 'add': {
-        const { code, name } = fieldsOf(body, ['code', 'name']);
-        return { status: 200, json: { password: await registry.add(code, name) } };
+        const { code, name, ...more } = fieldsOf(body, ['code', 'name', ...ACCESS_FIELDS]);
+        await checkAreas(more);
+        return { status: 200, json: { password: await registry.add(code, name, { more }) } };
       }
       case 'edit': {
-        const fields = fieldsOf(body, ['name', 'status']);
+        const fields = fieldsOf(body, ['name', 'status', ...ACCESS_FIELDS]);
+        await checkAreas(fields);
         if (route.target === person.code && fields.status === 'paused') throw refusal(400, 'you cannot pause yourself');
         return { status: 200, json: await registry.edit(route.target, fields, allow) };
       }

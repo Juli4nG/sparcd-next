@@ -104,7 +104,7 @@ describe('lab tagging reads', () => {
 
   test('deployments.csv is rebuilt: no HEAD, no signed link', async () => {
     const { ask, allowed } = setup();
-    assert.deepEqual(await ask('ben', 'GetObject', 'deployments.csv'), { allow: true, rebuilt: true });
+    assert.deepEqual(await ask('ben', 'GetObject', 'deployments.csv'), { allow: true, rebuilt: 'deployments.csv', uploads: undefined });
     assert.equal(await allowed('ben', 'GetObject', 'deployments.csv', { presigned: true }), false);
     assert.equal(await allowed('ben', 'HeadObject', 'deployments.csv'), false);
   });
@@ -160,7 +160,7 @@ describe('lab tagging reads', () => {
     clock.t += 1000;
     assert.equal(await photo(), false);
     store['sparcd-next-ana/media.csv'] = MEDIA;
-    lab.forgetMedia('sparcd-next-ana');
+    lab.forget('sparcd-next-ana', 'media.csv');
     assert.equal(await photo(), true);
     store['sparcd-next-settings/lab.json'] = '{"labTagging":false}';
     assert.equal(await photo(), true);
@@ -323,7 +323,7 @@ describe('lab tagging writes', () => {
 });
 
 describe('an admin', () => {
-  test("reads every known person's bucket as stored, whatever lab tagging says, and writes nowhere new", async () => {
+  test("reads every known person's bucket as stored, and tags an active person's uploads, whatever lab tagging says", async () => {
     const { ask, allowed, put } = setup({ 'sparcd-next-settings/lab.json': '{}' });
     for (const bucket of ['sparcd-next-ana', 'sparcd-next-fay']) {
       for (const key of ['shares.json', 'datapackage.json', 'deployments.csv', `Media/${B}/IMG_1.JPG`, 'shared/x/media.csv']) {
@@ -331,10 +331,12 @@ describe('an admin', () => {
       }
       for (const op of ['ListObjectsV2', 'HeadBucket']) assert.equal(await allowed('eve', op, '', { bucket }), true, op);
       for (const op of ['GetBucketLocation', 'DeleteObject', 'CopyObject', null]) assert.equal(await allowed('eve', op, '', { bucket }), false, op);
-      for (const key of ['media.csv', `Media/${A}/x.jpg`, `tags/${DEP}/ana.csv`, `tags/${DEP}/eve.csv`]) {
+      for (const key of ['media.csv', `Media/${A}/x.jpg`, `tags/${DEP}/ana.csv`]) {
         assert.equal((await put('eve', key, { bucket })).allow, false, key);
       }
     }
+    assert.equal((await put('eve', `tags/${DEP}/eve.csv`)).allow, true);
+    assert.match((await put('eve', `tags/${DEP}/eve.csv`, { bucket: 'sparcd-next-fay' })).reason, /no active person/);
     assert.equal(await allowed('eve', 'GetObject', 'media.csv', { bucket: 'sparcd-next-zed' }), false);
     assert.equal(await allowed('eve', 'GetObject', 'access/people/ana.json', { bucket: 'sparcd-next-settings' }), false);
   });
@@ -389,14 +391,17 @@ describe('the rebuilt deployments.csv', () => {
 
   test('it is read with a cap, and refused once lab tagging is off', async () => {
     const { lab, store } = setup({ 'sparcd-next-ana/deployments.csv': FILE, 'sparcd-next-settings/lab.json': '{"labTagging":true,"sitePositionDecimals":0}' });
-    assert.match(await lab.deployments('sparcd-next-ana'), /^a_2026-11-17,a,,32,-111,80000,/m);
-    assert.equal(await lab.deployments('sparcd-next-ben'), undefined);
+    const deployments = async (bucket) => (await lab.answer({ rebuilt: 'deployments.csv' }, bucket, ''))?.body ?? null;
+    assert.match(await deployments('sparcd-next-ana'), /^a_2026-11-17,a,,32,-111,80000,/m);
+    assert.equal(await lab.answer({ rebuilt: 'deployments.csv' }, 'sparcd-next-ben', ''), undefined);
     store['sparcd-next-ana/deployments.csv'] = FILE.padEnd(8 * 1024 * 1024 + 1, '\n');
-    assert.equal(await lab.deployments('sparcd-next-ana'), null);
+    lab.forget('sparcd-next-ana', 'deployments.csv');
+    assert.equal(await deployments('sparcd-next-ana'), null);
     store['sparcd-next-ana/deployments.csv'] = FILE;
+    lab.forget('sparcd-next-ana', 'deployments.csv');
     store['sparcd-next-settings/lab.json'] = '{}';
     lab.forgetLab();
-    assert.equal(await lab.deployments('sparcd-next-ana'), null);
+    assert.equal(await deployments('sparcd-next-ana'), null);
   });
 });
 

@@ -1,11 +1,16 @@
 // Reads of another person's bucket, and the one write there besides a share's
-// tags file: lab tagging, while lab.json turns it on, and an admin's read of
-// any person's bucket. Everything else in another person's bucket stays
-// refused, or is left to dropbox.mjs.
+// tags file. Three kinds of caller get in: an admin, who reads everything as
+// stored and tags anyone's uploads; everyone, while lab.json turns lab tagging
+// on; and a person with areas, who sees the owner's uploads in those areas and
+// nothing else (GATE.md, Area access). Everything else in another person's
+// bucket stays refused, or is left to dropbox.mjs.
+
+import { createHash } from 'node:crypto';
 
 import { LAB_TAGS_KEY, LAB_TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
-import { csvParser, csvRows, toCsv } from './csv.mjs';
-import { NOT_YOURS, bucketOwner, deny } from './rules.mjs';
+import { csvLine, csvParser, csvRows, toCsv } from './csv.mjs';
+import { buildListing } from './listing.mjs';
+import { NOT_YOURS, bucketOwner, deny, ownBucket } from './rules.mjs';
 import { checkLab, isPosition, roundedPosition } from './settings.mjs';
 import { discardBody, entityTag, readCapped } from './upstream.mjs';
 
@@ -15,7 +20,7 @@ const TABLES = new Set(['media.csv', 'observations.csv']);
 const MEDIA_KEY = /^Media\/([0-9a-f]{64})\/([^/]+)$/;
 const DERIVED = new Set(['thumb.jpg', 'view.jpg']);
 const TAGS_PREFIX = 'tags/';
-const LAB_MAX_BYTES = 1024 * 1024;
+const SETTINGS_MAX_BYTES = 1024 * 1024;
 const DEPLOYMENTS_MAX_BYTES = 8 * 1024 * 1024;
 export const MEDIA_MAX_BYTES = 64 * 1024 * 1024;
 const TTL_MS = 30_000;
@@ -27,20 +32,23 @@ const DEPLOYMENT_COLUMNS = ('deploymentID,locationID,locationName,latitude,longi
   + 'cameraHeading,detectionDistance,timestampIssues,baitUse,featureType,habitat,deploymentGroups,deploymentTags,'
   + 'deploymentComments').split(',');
 
-const OFF = { tagging: false };
+// `usable` false: lab.json can't be read or checked, so nobody but an admin gets in.
+const OFF = { usable: false, tagging: false, decimals: undefined, sites: new Map() };
 
-/** What lab tagging could allow this request, or null. */
+/** What another person's bucket could allow this request, or null. */
 function wanted({ op, key, query }) {
   if (op === 'GetObject' && key === DEPLOYMENTS) return { kind: 'deployments' };
   if (op === 'GetObject' || op === 'HeadObject') {
-    if (TABLES.has(key) || LAB_TAGS_KEY.test(key)) return { kind: 'read' };
+    if (TABLES.has(key)) return { kind: 'table' };
+    const tags = LAB_TAGS_KEY.exec(key);
+    if (tags) return { kind: 'tags', deploymentID: tags[1] };
     const photo = MEDIA_KEY.exec(key);
     return photo ? { kind: 'photo', mediaID: photo[1], name: photo[2] } : null;
   }
   if (op === 'ListObjectsV2') {
     const prefix = query.get('prefix') ?? '';
     if (!prefix.startsWith(TAGS_PREFIX) || prefix.split('/').some((s) => s === '.' || s === '..')) return null;
-    return { kind: 'read' };
+    return { kind: 'list', delimiter: query.get('delimiter') ?? '' };
   }
   if (op === 'PutObject') {
     const m = LAB_TAGS_KEY.exec(key);
@@ -56,10 +64,31 @@ function refuseUnguarded({ ifMatch, ifNoneMatch }) {
   return replaces || creates ? null : 'a lab tags file needs If-Match with its tag, or If-None-Match: *';
 }
 
+const areaGroup = (groups = '') => groups.split('|').map((g) => g.trim()).find((g) => g.startsWith('area:'))?.slice(5).trim() || null;
+
+/**
+ * The area an upload counts in: its site's in the lab's exact site list as it
+ * is now, else, for a site a volunteer added, the `area:` group it was made with.
+ */
+export function areaOf({ locationID, deploymentGroups }, sites) {
+  return sites.has(locationID) ? sites.get(locationID) : areaGroup(deploymentGroups);
+}
+
+/** The person's areas, or null for one who sees every upload others may see. */
+function areasOf(person, lab) {
+  if (person.admin === true || lab.tagging) return null;
+  return person.areas ?? [];
+}
+
+/** What a caller who sees only some uploads gets back: changes when the stored file, or what they may see, does. */
+function tagOf(...parts) {
+  return `"${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32)}"`;
+}
+
 export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now }) {
   let lab = null;
 
-  /** What lab.json says: `{ tagging, decimals }`. Unreadable, unparsable or out of range counts as off. */
+  /** `{ usable, tagging, decimals, sites }`, with `sites` each exact site's area by locationID. */
   function settings() {
     if (!lab || now() - lab.at >= TTL_MS) {
       const entry = { at: now() };
@@ -115,86 +144,189 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     return newer !== null && test(newer);
   }
 
+  // The owner's tables as read, by `bucket/name`, for 30 s or until the gate
+  // carries a write of one: deployments.csv for everyone others may read, and
+  // media.csv and observations.csv for callers who see only some uploads. A read
+  // serves every request waiting on it, so no one request's signal stops it.
+  const tables = new Map();
+  function table(bucket, name) {
+    const path = `${bucket}/${name}`;
+    let entry = tables.get(path);
+    if (!entry || now() - entry.at >= TTL_MS) {
+      for (const [at, old] of tables) if (now() - old.at >= TTL_MS) tables.delete(at);
+      entry = { at: now(), read: (name === DEPLOYMENTS ? readDeployments : readRows)(upstream, bucket, name) };
+      entry.read.catch(() => { if (tables.get(path) === entry) tables.delete(path); });
+      tables.set(path, entry);
+    }
+    return entry.read;
+  }
+
+  /** The owner's uploads in `areas`, by deploymentID. Null for a deployments.csv that is unusable. */
+  async function uploadsIn(bucket, areas, sites) {
+    const stored = await table(bucket, DEPLOYMENTS);
+    if (stored === null) return null;
+    const wanted = new Set(areas);
+    return new Set((stored?.rows ?? []).filter((row) => wanted.has(areaOf(row, sites))).map((row) => row.deploymentID));
+  }
+
   return {
     settings,
-    /** The gate just saw lab.json written. */
+    /** The lab's areas: every `area:` group in its exact site list. */
+    async areas() {
+      return new Set([...(await settings()).sites.values()].filter((area) => area !== null));
+    },
+    /** The gate just saw lab.json or the site list written. */
     forgetLab() { lab = null; },
-    /** The gate just saw this bucket's media.csv written. */
-    forgetMedia(bucket) { media.delete(bucket); },
+    /** The gate just saw this bucket's `key` written. */
+    forget(bucket, key) {
+      if (key === 'media.csv') media.delete(bucket);
+      tables.delete(`${bucket}/${key}`);
+    },
+
+    /**
+     * The other people whose uploads `person` may read: everyone for an admin,
+     * every active person while lab tagging is on, and otherwise the active
+     * people with an upload in one of their areas.
+     */
+    async readable(person) {
+      const lab = await settings();
+      const others = people.all().filter((p) => p.code !== person.code);
+      if (person.admin === true) return others;
+      const active = others.filter((p) => p.status === 'active');
+      if (lab.tagging) return active;
+      const areas = areasOf(person, lab);
+      if (!areas.length || !lab.usable) return [];
+      const seen = await Promise.all(active.map((p) => uploadsIn(ownBucket(p.code), areas, lab.sites)
+        .then((ids) => ids?.size > 0, (err) => { log(`deployments of ${p.code} could not be read`, err); return false; })));
+      return active.filter((_, i) => seen[i]);
+    },
 
     /**
      * Judges a request `decide` refused as another person's bucket. A refusal
-     * with NOT_YOURS is nothing of lab tagging's, and dropbox.mjs may still
-     * allow it. `rebuilt` stands for `deployments` below instead of the object.
+     * with NOT_YOURS is nothing of this module's, and dropbox.mjs may still
+     * allow it. `rebuilt` names a file the gate answers itself (`answer`),
+     * and `uploads` the deploymentIDs a caller with areas may see.
      */
     async decideLab(person, request) {
       const { op, bucket } = request;
       const owner = bucketOwner(bucket);
       if (!owner || owner === person.code || bucket === settingsBucket) return deny(NOT_YOURS);
-      if (person.admin === true && ADMIN_OPS.has(op)) {
+      const admin = person.admin === true;
+      if (admin && ADMIN_OPS.has(op)) {
         return people.get(owner) ? { allow: true } : deny('no person has that bucket');
       }
       const want = wanted(request);
-      if (!want || !(await settings()).tagging) return deny(NOT_YOURS);
+      if (!want) return deny(NOT_YOURS);
+      const lab = await settings();
+      const areas = areasOf(person, lab);
+      if (areas && !(areas.length && lab.usable)) return deny(NOT_YOURS);
       if (want.kind === 'write') {
+        if (areas && person.areaAccess !== 'tag') return deny('you may see these uploads, not tag them');
         if (want.code !== person.code) return deny('lab tagging takes only your own tags');
         const refusal = refuseTagsFile(request, ['if-match', 'if-none-match'], LAB_TAGS_MAX_BYTES) ?? refuseUnguarded(request);
         if (refusal) return deny(refusal);
       }
       if (want.kind === 'deployments' && request.presigned) return deny('deployments.csv takes no signed link');
+      if (want.kind === 'list' && areas && want.delimiter) return deny('a listing of tags/ takes no delimiter');
       if (people.get(owner)?.status !== 'active') return deny('no active person has that bucket');
+      const uploads = areas ? await uploadsIn(bucket, areas, lab.sites) : undefined;
+      if (uploads === null) return deny('deployments.csv in that bucket is unusable');
+      if (uploads && !uploads.size) return deny(NOT_YOURS);
+      const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
       if (want.kind === 'photo') {
         const id = packed(want.mediaID);
         const ok = await inMedia(bucket, ({ photos }) => photos.has(id)
-          && (DERIVED.has(want.name) || photos.get(id).name === want.name));
+          && (DERIVED.has(want.name) || photos.get(id).name === want.name) && seen(photos.get(id).deploymentID));
         if (!ok) return deny('that photo is not public');
       }
-      if (want.kind === 'write' && !await inMedia(bucket, (table) => table.deployments.has(want.deploymentID))) {
-        return deny('no public photo is in that upload');
+      if (want.kind === 'tags' && !seen(want.deploymentID)) return deny('that upload is not in your areas');
+      if (want.kind === 'write') {
+        if (!seen(want.deploymentID)) return deny('that upload is not in your areas');
+        if (!await inMedia(bucket, (t) => t.deployments.has(want.deploymentID))) return deny('no public photo is in that upload');
       }
-      return { allow: true, rebuilt: want.kind === 'deployments' };
+      if (want.kind === 'deployments') return { allow: true, rebuilt: DEPLOYMENTS, uploads };
+      if (uploads && (want.kind === 'table' || want.kind === 'list')) {
+        return { allow: true, rebuilt: want.kind === 'list' ? TAGS_PREFIX : request.key, uploads };
+      }
+      return { allow: true };
     },
 
     /**
-     * The owner's deployments.csv as other lab members read it: no copies made
-     * from a share, and every position as coarse as lab.json asks. Null for a
-     * file that is unusable, undefined when there is none.
+     * The file a verdict with `rebuilt` stands for: `{ body, contentType, etag }`,
+     * null for a stored file that is unusable, undefined when there is none.
+     * deployments.csv comes as others read it: no copies made from a share, and
+     * every position as coarse as lab.json asks.
      */
-    async deployments(bucket, signal) {
-      const res = await upstream.send(upstream.url(bucket, DEPLOYMENTS), { signal });
-      if (!res.ok) {
-        await discardBody(res);
-        if (res.status === 404) return undefined;
-        throw new Error(`GET ${bucket}/${DEPLOYMENTS} → ${res.status}`);
+    async answer({ rebuilt, uploads }, bucket, prefix) {
+      const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
+      const access = uploads ? [...uploads].sort() : null;
+      if (rebuilt === TAGS_PREFIX) {
+        const keys = (await upstream.listAll(bucket, prefix)).filter(({ key }) => {
+          const m = LAB_TAGS_KEY.exec(key);
+          return m && seen(m[1]);
+        });
+        return { body: buildListing({ bucket, prefix, keys, commonPrefixes: [] }), contentType: 'application/xml' };
       }
-      const bytes = await readCapped(res, DEPLOYMENTS_MAX_BYTES);
-      const { tagging, decimals } = await settings();
-      if (!bytes || !tagging) return null;
-      return rebuildDeployments(bytes, decimals);
+      const stored = await table(bucket, rebuilt);
+      if (!stored) return stored;
+      const { tagging, decimals, usable } = await settings();
+      if (rebuilt === DEPLOYMENTS) {
+        // Turned off, or unreadable, since the verdict.
+        if (!uploads && !tagging) return null;
+        if (!usable) return null;
+        const rows = stored.rows.filter((row) => seen(row.deploymentID))
+          .map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
+        return {
+          body: toCsv([DEPLOYMENT_COLUMNS, ...rows.map((row) => DEPLOYMENT_COLUMNS.map((c) => row[c] ?? ''))]),
+          contentType: 'text/csv; charset=utf-8',
+          etag: tagOf(DEPLOYMENTS, stored.etag, decimals ?? null, access),
+        };
+      }
+      const body = [stored.header];
+      for (let i = 0; i < stored.lines.length; i += 1) if (seen(stored.deployments[i])) body.push(stored.lines[i]);
+      return { body: body.join(''), contentType: 'text/csv; charset=utf-8', etag: tagOf(rebuilt, stored.etag, access) };
     },
   };
 }
 
-async function readLab(upstream, settingsBucket) {
-  const res = await upstream.send(upstream.url(settingsBucket, 'lab.json'));
+/** The body of a settings file, or undefined when there is none. */
+async function readSetting(upstream, settingsBucket, key) {
+  const res = await upstream.send(upstream.url(settingsBucket, key));
   if (!res.ok) {
     await discardBody(res);
-    if (res.status === 404) return OFF;
-    throw new Error(`GET ${settingsBucket}/lab.json → ${res.status}`);
+    if (res.status === 404) return undefined;
+    throw new Error(`GET ${settingsBucket}/${key} → ${res.status}`);
   }
-  const bytes = await readCapped(res, LAB_MAX_BYTES);
+  return readCapped(res, SETTINGS_MAX_BYTES);
+}
+
+async function readLab(upstream, settingsBucket) {
+  const [bytes, sites] = await Promise.all([
+    readSetting(upstream, settingsBucket, 'lab.json'),
+    readSetting(upstream, settingsBucket, 'access/sites.csv'),
+  ]);
   try {
-    const { labTagging, sitePositionDecimals } = checkLab(bytes ?? Buffer.alloc(0));
-    return { tagging: labTagging === true, decimals: sitePositionDecimals };
+    const { labTagging, sitePositionDecimals } = bytes === undefined ? {} : checkLab(bytes ?? Buffer.alloc(0));
+    return { usable: true, tagging: labTagging === true, decimals: sitePositionDecimals, sites: siteAreas(sites) };
   } catch {
     return OFF;
   }
 }
 
+/** Each site's area by locationID, from the exact list settings.mjs checked when it was stored. */
+function siteAreas(bytes) {
+  if (bytes === undefined) return new Map();
+  if (bytes === null) throw new Error('the site list is too large');
+  const [header = [], ...body] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  const id = header.indexOf('locationID');
+  const groups = header.indexOf('deploymentGroups');
+  return new Map(body.map((cells) => [(cells[id] ?? '').trim(), areaGroup(groups < 0 ? '' : cells[groups])]));
+}
+
 const isShareCopy = (groups) => groups.split('|').some((group) => group.trim().startsWith('share:'));
 
-/** Null for a file that does not parse or lacks a column this depends on. */
-export function rebuildDeployments(bytes, decimals) {
+/** The rows others may read, before rounding, or null for a file that does not parse or lacks a column this depends on. */
+function deploymentRows(bytes) {
   let rows;
   try {
     rows = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -206,11 +338,28 @@ export function rebuildDeployments(bytes, decimals) {
   if (header.length > 200) return null;
   if (new Set(header).size !== header.length
       || ['deploymentID', 'latitude', 'longitude', 'deploymentGroups'].some((c) => !header.includes(c))) return null;
-  const kept = body
+  return body
     .map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ''])))
-    .filter((row) => !isShareCopy(row.deploymentGroups))
-    .map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
-  return toCsv([DEPLOYMENT_COLUMNS, ...kept.map((row) => DEPLOYMENT_COLUMNS.map((c) => row[c] ?? ''))]);
+    .filter((row) => !isShareCopy(row.deploymentGroups));
+}
+
+/** Null for a file that does not parse or lacks a column this depends on. */
+export function rebuildDeployments(bytes, decimals) {
+  const kept = deploymentRows(bytes)?.map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
+  return kept ? toCsv([DEPLOYMENT_COLUMNS, ...kept.map((row) => DEPLOYMENT_COLUMNS.map((c) => row[c] ?? ''))]) : null;
+}
+
+/** `{ etag, rows }` of the owner's deployments.csv, null when unusable, undefined when there is none. */
+async function readDeployments(upstream, bucket, name) {
+  const res = await upstream.send(upstream.url(bucket, name));
+  if (!res.ok) {
+    await discardBody(res);
+    if (res.status === 404) return undefined;
+    throw new Error(`GET ${bucket}/${name} → ${res.status}`);
+  }
+  const bytes = await readCapped(res, DEPLOYMENTS_MAX_BYTES);
+  const rows = bytes && deploymentRows(bytes);
+  return rows ? { etag: res.headers.get('etag'), rows } : null;
 }
 
 /** A row's position rounded, never claiming to be closer than it already did. What is no position is left out. */
@@ -225,6 +374,90 @@ function coarser(row, decimals) {
 // 32 one-byte characters. A slice of the file would keep the whole file in memory.
 const packed = (mediaID) => Buffer.from(mediaID, 'hex').toString('latin1');
 const flat = (text) => Buffer.from(text).toString();
+
+/** Streams a capped CSV body into `onRow`. False for a file over the cap or one that does not parse. */
+async function parseBody(res, onRow) {
+  const parser = csvParser(onRow);
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  try {
+    for await (const chunk of res.body) {
+      size += chunk.length;
+      if (size > MEDIA_MAX_BYTES) return false;
+      parser.push(decoder.decode(chunk, { stream: true }));
+    }
+    parser.push(decoder.decode());
+    parser.end();
+  } catch {
+    return false;
+  } finally {
+    await discardBody(res);
+  }
+  return true;
+}
+
+const isPublic = (row, at, mediaID) => row[at.filePublic] === 'true' && MEDIA_KEY.exec(row[at.filePath] ?? '')?.[1] === mediaID;
+
+/**
+ * media.csv or observations.csv as the owner stored it, row by row, for
+ * callers who see only some uploads: `{ etag, header, lines, deployments }`,
+ * with each line's deploymentID at the same place. media.csv keeps only the
+ * rows that authorize a photo (readMedia). Null for a file over the cap or one
+ * that does not parse, undefined when there is none.
+ */
+async function readRows(upstream, bucket, name) {
+  const res = await upstream.send(upstream.url(bucket, name));
+  if (!res.ok) {
+    await discardBody(res);
+    if (res.status === 404) return undefined;
+    throw new Error(`GET ${bucket}/${name} → ${res.status}`);
+  }
+  const isMedia = name === 'media.csv';
+  const needed = isMedia ? ['mediaID', 'deploymentID', 'filePath', 'filePublic'] : ['deploymentID'];
+  let header = null;
+  let at = null;
+  const lines = [];
+  const deployments = [];
+  const photos = [];
+  const hidden = new Set();
+  // One string per deployment, however many rows it has.
+  const ids = new Map();
+  const parsed = await parseBody(res, (row) => {
+    if (!at) {
+      at = Object.fromEntries(needed.map((c) => [c, row.indexOf(c)]));
+      if (Object.values(at).includes(-1) || new Set(row).size !== row.length) throw new Error(`not a ${name} header`);
+      header = csvLine(row);
+      return;
+    }
+    if (isMedia) {
+      const mediaID = row[at.mediaID] ?? '';
+      if (!/^[0-9a-f]{64}$/.test(mediaID)) return;
+      if (!isPublic(row, at, mediaID)) {
+        hidden.add(packed(mediaID));
+        return;
+      }
+      photos.push(packed(mediaID));
+    }
+    const deploymentID = row[at.deploymentID] ?? '';
+    if (!ids.has(deploymentID)) {
+      const copy = flat(deploymentID);
+      ids.set(copy, copy);
+    }
+    lines.push(csvLine(row));
+    deployments.push(ids.get(deploymentID));
+  });
+  if (!parsed || !header) return null;
+  if (hidden.size) {
+    const keep = photos.map((id) => !hidden.has(id));
+    return {
+      etag: res.headers.get('etag'),
+      header,
+      lines: lines.filter((_, i) => keep[i]),
+      deployments: deployments.filter((_, i) => keep[i]),
+    };
+  }
+  return { etag: res.headers.get('etag'), header, lines, deployments };
+}
 
 /**
  * The photos others may see: `{ photos: mediaID → { name, deploymentID },
@@ -245,7 +478,7 @@ async function readMedia(upstream, bucket) {
   // One string per deployment, however many photos it has.
   const ids = new Map();
   let at = null;
-  const parser = csvParser((row) => {
+  const parsed = await parseBody(res, (row) => {
     if (!at) {
       at = Object.fromEntries(['mediaID', 'deploymentID', 'filePath', 'filePublic'].map((c) => [c, row.indexOf(c)]));
       if (Object.values(at).includes(-1) || new Set(row).size !== row.length) throw new Error('not a media.csv header');
@@ -254,8 +487,7 @@ async function readMedia(upstream, bucket) {
     const mediaID = row[at.mediaID] ?? '';
     if (!/^[0-9a-f]{64}$/.test(mediaID)) return;
     const id = packed(mediaID);
-    const stored = MEDIA_KEY.exec(row[at.filePath] ?? '');
-    if (row[at.filePublic] !== 'true' || stored?.[1] !== mediaID) {
+    if (!isPublic(row, at, mediaID)) {
       hidden.add(id);
       return;
     }
@@ -264,25 +496,9 @@ async function readMedia(upstream, bucket) {
       const copy = flat(deploymentID);
       ids.set(copy, copy);
     }
-    photos.set(id, { name: flat(stored[2]), deploymentID: ids.get(deploymentID) });
+    photos.set(id, { name: flat(MEDIA_KEY.exec(row[at.filePath])[2]), deploymentID: ids.get(deploymentID) });
   });
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let size = 0;
-  for await (const chunk of res.body) {
-    size += chunk.length;
-    if (size > MEDIA_MAX_BYTES) return null;
-    try {
-      parser.push(decoder.decode(chunk, { stream: true }));
-    } catch {
-      return null;
-    }
-  }
-  try {
-    parser.push(decoder.decode());
-    parser.end();
-  } catch {
-    return null;
-  }
+  if (!parsed) return null;
   for (const id of hidden) photos.delete(id);
   return { photos, deployments: new Set([...photos.values()].map((photo) => photo.deploymentID)) };
 }

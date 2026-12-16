@@ -66,13 +66,14 @@ export function bucketOwner(bucket) {
 }
 
 /**
- * @param person   { code, status }
+ * @param person   { code, status, canUpload? }
  * @param request  { op, bucket, key, settingsBucket, ifNoneMatch }
  *                 `ifNoneMatch` is the header's value only when it was signed.
  */
 export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch }) {
   if (!op) return deny('unknown operation');
   if (person.status !== 'active') return deny(`person is ${person.status}`);
+  if (op === 'PutObject' && person.canUpload === false) return deny('this login is for viewing data');
 
   if (bucket === ownBucket(person.code)) {
     if (!OWN_OPS.has(op)) return deny(`${op} is not served`);

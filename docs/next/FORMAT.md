@@ -65,7 +65,9 @@ access/         gate only: people, their wrapped passwords and the exact site li
 - `volunteerSites` is optional and defaults to `true`. `false` hides "Add a
   new site" in the Uploader.
 - `labTagging` is optional and defaults to `false`. `true` lets everyone in the
-  lab see and tag everyone's uploads (Lab tagging, below).
+  lab see and tag everyone's uploads (Lab tagging, below). With it off, admins
+  still see and tag everything, and a person given areas sees, and may tag,
+  the uploads in those areas (Area access, below).
 - `oldSparcdStorage` is optional: the https URL of an old SPARC'd storage
   server, such as `https://old.example.org`. When it's set, the Explorer offers
   to add that server's data, read in the browser with the person's old SPARC'd
@@ -84,7 +86,8 @@ juniper-draw,Juniper Draw,31.84213,-110.61942,area:East Range
 - `latitude` and `longitude` are decimal degrees, from -90 to 90 and -180 to
   180. The CLI refuses a list with any other position.
 - `deploymentGroups` uses the Camtrap form: `key:value` pairs joined by ` | `.
-  It may be empty.
+  It may be empty. Its `area:` entry is the site's area, which Admin offers
+  when it gives a person areas (Area access, below).
 
 The CLI keeps the list exactly as given at `access/sites.csv` and publishes
 `sites.csv` from it (see GATE.md). Without `sitePositionDecimals` the two are
@@ -563,3 +566,24 @@ rebuilds the rest from the owner's media row and the code in the file's name,
 which is the `classifiedBy`. `eventID` is empty. A file it can't use is
 skipped. The owner's Tagger offers them to adopt, which writes ordinary owner
 rows. The Explorer and the Admin app count them without adopting.
+
+## Area access
+
+Most people see only their own uploads. An admin sees and tags everyone's,
+and two kinds of person see some of the others' by area:
+
+- A volunteer who helps tag certain areas: `areas` with `areaAccess` `tag`.
+- A partner with an Explorer-only login: `canUpload` `false`, `areas`, and
+  `areaAccess` `view`.
+
+These are fields of the person's record (GATE.md, People and buckets), set in
+Admin. An upload's area is its site's `area:` group in the lab's exact site
+list; for a site a volunteer added, the `area:` group the upload was made
+with. The gate serves the owner's files filtered to the uploads in the
+person's areas, in the same layout lab tagging uses (GATE.md, Area access):
+`deployments.csv` rebuilt with rounded positions, the allowed uploads' rows of
+`media.csv` and `observations.csv`, their public photos and their
+`tags/<deploymentID>/` files. A helper who tags writes their own
+`tags/<deploymentID>/<helper code>.csv` exactly as under lab tagging, and is
+read back the same way. Nothing is copied, and the bucket layout is the same.
+While lab tagging is on, everyone sees everything it offers, areas or not.

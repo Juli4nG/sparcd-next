@@ -1,0 +1,373 @@
+// Area access: a person with `areas` sees other people's uploads in those
+// areas and nothing else, served as filtered views of the owner's files.
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { csvRows } from '../csv.mjs';
+import { DROP_CONTENT_TYPE, makeDropbox } from '../dropbox.mjs';
+import { areaOf, makeLabTagging } from '../labtagging.mjs';
+import { makeApi } from '../admin.mjs';
+import { makeRegistry } from '../people.mjs';
+import { NOT_YOURS, decide } from '../rules.mjs';
+
+const hex = (n) => n.toString(16).padStart(64, '0');
+const ONE = 'north-wash_2026-11-01';
+const TWO = 'south-mesa_2026-11-02';
+const OWN_SITE = 'ana-creek-bend_2026-11-03';
+const PLAIN = 'plain-flat_2026-11-04';
+const SHARE_COPY = `${'k'.repeat(26)}-1`;
+const SITES = 'locationID,locationName,latitude,longitude,deploymentGroups\n'
+  + 'north-wash,North Wash,31.51234,-110.51234,area:Area 1\n'
+  + 'south-mesa,South Mesa,31.21234,-110.21234,area:Area 2\n'
+  + 'plain-flat,Plain Flat,31.31234,-110.31234,\n';
+const DEPLOYMENTS = 'deploymentID,locationID,locationName,latitude,longitude,coordinateUncertainty,deploymentGroups\n'
+  + `${ONE},north-wash,North Wash,31.51234,-110.51234,,area:Area 1\n`
+  + `${TWO},south-mesa,South Mesa,31.21234,-110.21234,,area:Area 2\n`
+  // A site the owner added keeps the area it was made with; one on the lab's list takes the list's.
+  + `${OWN_SITE},ana-creek-bend,Creek Bend,31.11234,-110.11234,,area:Area 2\n`
+  + `${PLAIN},plain-flat,Plain Flat,31.31234,-110.31234,,area:Area 1\n`
+  + `${SHARE_COPY},,,31.2,-110.2,8000,area:Area 2 | share:kkkk\n`;
+const MEDIA_HEADER = 'mediaID,deploymentID,timestamp,filePath,filePublic\n';
+const media = (id, dep, open = 'true') => `${hex(id)},${dep},t,Media/${hex(id)}/IMG_${id}.JPG,${open}\n`;
+const MEDIA = MEDIA_HEADER + media(1, ONE) + media(2, TWO) + media(3, TWO, 'false') + media(4, OWN_SITE) + media(5, PLAIN)
+  + media(6, SHARE_COPY);
+const OBS_HEADER = 'observationID,deploymentID,mediaID,observationType\n';
+const OBSERVATIONS = OBS_HEADER + `o1,${ONE},${hex(1)},animal\no2,${TWO},${hex(2)},animal\no3,${TWO},${hex(3)},human\no4,${OWN_SITE},${hex(4)},blank\n`;
+
+const PEOPLE = {
+  ana: { code: 'ana', name: 'Ana', status: 'active' },
+  cal: { code: 'cal', name: 'Cal', status: 'active' },
+  fay: { code: 'fay', name: 'Fay', status: 'paused' },
+  ben: { code: 'ben', name: 'Ben', status: 'active', areas: ['Area 2'], areaAccess: 'tag' },
+  pat: { code: 'pat', name: 'Pat', status: 'active', canUpload: false, areas: ['Area 1'] },
+  vic: { code: 'vic', name: 'Vic', status: 'active' },
+  eve: { code: 'eve', name: 'Eve', status: 'active', admin: true },
+};
+
+/** An in-memory store (`bucket/key` → text) behind lab tagging, the drop box and the registry. */
+function setup(objects = {}) {
+  const store = new Map(Object.entries({
+    'sparcd-next-settings/lab.json': '{"title":"t","sitePositionDecimals":1}',
+    'sparcd-next-settings/access/sites.csv': SITES,
+    'sparcd-next-ana/deployments.csv': DEPLOYMENTS,
+    'sparcd-next-ana/media.csv': MEDIA,
+    'sparcd-next-ana/observations.csv': OBSERVATIONS,
+    [`sparcd-next-ana/tags/${ONE}/vic.csv`]: OBS_HEADER,
+    [`sparcd-next-ana/tags/${TWO}/vic.csv`]: OBS_HEADER,
+    'sparcd-next-cal/deployments.csv': DEPLOYMENTS.split('\n').slice(0, 2).join('\n'),
+    'sparcd-next-fay/deployments.csv': DEPLOYMENTS,
+    'sparcd-next-fay/media.csv': MEDIA,
+    ...objects,
+  }).map(([path, text]) => [path, { text, etag: '"1"' }]));
+  let version = 1;
+  const write = (path, text) => store.set(path, { text, etag: `"${(version += 1)}"` });
+  const upstream = {
+    url: (bucket, key) => `${bucket}/${key}`,
+    async send(path) {
+      const got = store.get(path);
+      return got ? new Response(got.text, { headers: { etag: got.etag } }) : new Response('', { status: 404 });
+    },
+    async listAll(bucket, prefix) {
+      return [...store].filter(([path]) => path.startsWith(`${bucket}/${prefix}`))
+        .map(([path, { etag }]) => ({ key: path.slice(bucket.length + 1), etag, size: 1 }));
+    },
+    async getJson(bucket, key) {
+      const got = store.get(`${bucket}/${key}`);
+      return got ? { status: 200, etag: got.etag, value: JSON.parse(got.text) } : { status: 404 };
+    },
+    async put(bucket, key, body, { ifMatch, ifNoneMatch } = {}) {
+      const got = store.get(`${bucket}/${key}`);
+      if ((ifNoneMatch === '*' && got) || (ifMatch && got?.etag !== ifMatch)) return false;
+      write(`${bucket}/${key}`, body.toString());
+      return store.get(`${bucket}/${key}`).etag;
+    },
+    bucketExists: async () => false,
+    createBucket: async () => true,
+  };
+  const people = { get: (code) => PEOPLE[code] ?? null, all: () => Object.values(PEOPLE), reread: async () => {} };
+  const options = { upstream, people, settingsBucket: 'sparcd-next-settings' };
+  const lab = makeLabTagging(options);
+  const decideDrop = makeDropbox(options);
+  const ask = async (who, op, key, { bucket = 'sparcd-next-ana', query = '', person = PEOPLE[who], ...extra } = {}) => {
+    const request = {
+      op, bucket, key, query: new URLSearchParams(query), presigned: false, ifMatch: null, ifNoneMatch: null,
+      forwards: [], bytes: 0, contentType: null, ...extra,
+    };
+    let verdict = decide(person, { ...request, settingsBucket: 'sparcd-next-settings' });
+    if (verdict.reason === NOT_YOURS) verdict = await lab.decideLab(person, request);
+    if (verdict.reason === NOT_YOURS) verdict = await decideDrop(person, request);
+    return verdict;
+  };
+  const allowed = async (...args) => (await ask(...args)).allow;
+  const put = (who, key, extra) => ask(who, 'PutObject', key, {
+    bytes: 10, contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*', ...extra,
+  });
+  /** What the gate answers this person for a read it allows, as rows by column. */
+  const read = async (who, key, { bucket = 'sparcd-next-ana', person = PEOPLE[who], query = '' } = {}) => {
+    const op = key === '' ? 'ListObjectsV2' : 'GetObject';
+    const verdict = await ask(who, op, key, { bucket, person, query });
+    assert.equal(verdict.allow, true, `${who} ${key}: ${verdict.reason}`);
+    assert.ok(verdict.rebuilt, `${who} ${key} is filtered`);
+    return lab.answer(verdict, bucket, new URLSearchParams(query).get('prefix') ?? '');
+  };
+  const rows = async (...args) => {
+    const [header, ...body] = csvRows((await read(...args)).body);
+    return body.map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i]])));
+  };
+  const api = makeApi({
+    settingsBucket: 'sparcd-next-settings',
+    people,
+    registry: makeRegistry({ upstream, settingsBucket: 'sparcd-next-settings', inNamespace: () => true, wrap: async () => 'v1.x.y' }),
+    settings: null,
+    labTagging: lab,
+    log: () => {},
+  });
+  const call = (who, name, { target, body } = {}) =>
+    api({ name, target }, PEOPLE[who], { body: Buffer.from(body === undefined ? '' : JSON.stringify(body)), ifMatch: null, ifNoneMatch: null });
+  return { store, write, lab, ask, allowed, put, read, rows, call };
+}
+
+const ids = (list) => list.map((r) => r.deploymentID);
+
+test('an upload counts in its site’s area from the lab’s list, else the area it was made with', () => {
+  const sites = new Map([['north-wash', 'Area 1'], ['plain-flat', null]]);
+  assert.equal(areaOf({ locationID: 'north-wash', deploymentGroups: 'area:Area 2' }, sites), 'Area 1');
+  assert.equal(areaOf({ locationID: 'plain-flat', deploymentGroups: 'area:Area 1' }, sites), null);
+  assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: 'trail | area: Area 2 ' }, sites), 'Area 2');
+  assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: '' }, sites), null);
+});
+
+describe('a helper who tags Area 2', () => {
+  test('reads Area 2 rows only, positions rounded, sites named', async () => {
+    const { rows } = setup();
+    const deployments = await rows('ben', 'deployments.csv');
+    assert.deepEqual(ids(deployments), [TWO, OWN_SITE]);
+    assert.deepEqual([deployments[0].locationID, deployments[0].locationName, deployments[0].latitude, deployments[0].coordinateUncertainty],
+      ['south-mesa', 'South Mesa', '31.2', '8000']);
+    // The private photo is not offered, nor is the share copy.
+    assert.deepEqual((await rows('ben', 'media.csv')).map((r) => r.mediaID), [hex(2), hex(4)]);
+    assert.deepEqual((await rows('ben', 'observations.csv')).map((r) => r.observationID), ['o2', 'o3', 'o4']);
+  });
+
+  test('sees only Area 2 photos and tags files, listed or read', async () => {
+    const { allowed, read } = setup();
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/IMG_4.JPG`, { presigned: true }), true);
+    for (const id of [1, 3, 5, 6]) assert.equal(await allowed('ben', 'GetObject', `Media/${hex(id)}/thumb.jpg`), false, id);
+    assert.equal(await allowed('ben', 'GetObject', `tags/${TWO}/vic.csv`), true);
+    assert.equal(await allowed('ben', 'HeadObject', `tags/${ONE}/vic.csv`), false);
+    const listing = (await read('ben', '', { query: 'list-type=2&prefix=tags/' })).body;
+    assert.match(listing, new RegExp(`<Key>tags/${TWO}/vic.csv</Key>`));
+    assert.doesNotMatch(listing, new RegExp(ONE));
+    assert.equal(await allowed('ben', 'ListObjectsV2', '', { query: 'list-type=2&prefix=tags/&delimiter=/' }), false);
+    for (const key of ['shares.json', 'datapackage.json', `Media/${hex(2)}/x.jpg`]) assert.equal(await allowed('ben', 'GetObject', key), false, key);
+  });
+
+  test('tags Area 2 but not Area 1, and only their own file', async () => {
+    const { put } = setup();
+    assert.equal((await put('ben', `tags/${TWO}/ben.csv`)).allow, true);
+    assert.equal((await put('ben', `tags/${OWN_SITE}/ben.csv`)).allow, true);
+    assert.match((await put('ben', `tags/${ONE}/ben.csv`)).reason, /not in your areas/);
+    assert.match((await put('ben', `tags/${TWO}/vic.csv`)).reason, /only your own tags/);
+    assert.match((await put('ben', `tags/${TWO}/ben.csv`, { ifNoneMatch: null, forwards: ['content-type'] })).reason, /If-Match/);
+  });
+
+  test('a paused owner, or one with nothing in Area 2, stays closed', async () => {
+    const { allowed } = setup();
+    assert.equal(await allowed('ben', 'GetObject', 'media.csv', { bucket: 'sparcd-next-fay' }), false);
+    assert.equal((await setup().ask('ben', 'GetObject', 'media.csv', { bucket: 'sparcd-next-cal' })).reason, NOT_YOURS);
+  });
+});
+
+describe('a partner who views Area 1', () => {
+  test('reads Area 1 only', async () => {
+    const { rows, allowed } = setup();
+    assert.deepEqual(ids(await rows('pat', 'deployments.csv')), [ONE]);
+    assert.deepEqual(ids(await rows('pat', 'media.csv')), [ONE]);
+    assert.deepEqual(ids(await rows('pat', 'observations.csv')), [ONE]);
+    assert.equal(await allowed('pat', 'GetObject', `Media/${hex(1)}/view.jpg`), true);
+    assert.equal(await allowed('pat', 'GetObject', `Media/${hex(2)}/view.jpg`), false);
+  });
+
+  test('writes nothing anywhere, their own bucket included', async () => {
+    const { put } = setup({ 'sparcd-next-ana/shares.json': JSON.stringify({ shares: [{ id: 'a'.repeat(26), expiresAt: '2099-01-01T00:00:00Z' }] }) });
+    for (const [key, bucket] of [[`tags/${ONE}/pat.csv`, 'sparcd-next-ana'], [`shared/${'a'.repeat(26)}/tags/pat.csv`, 'sparcd-next-ana'],
+      ['media.csv', 'sparcd-next-pat'], [`Media/${hex(9)}/IMG_9.JPG`, 'sparcd-next-pat'], ['shares.json', 'sparcd-next-pat']]) {
+      assert.match((await put('pat', key, { bucket, forwards: ['content-type'], ifNoneMatch: '*' })).reason, /for viewing data/, key);
+    }
+  });
+
+  test('with "tag" they could tag Area 1, but still not upload', async () => {
+    const { put } = setup();
+    const person = { ...PEOPLE.pat, areaAccess: 'tag' };
+    assert.equal((await put('pat', `tags/${ONE}/pat.csv`, { person: { ...person, canUpload: true } })).allow, true);
+    assert.equal((await put('pat', `tags/${ONE}/pat.csv`, { person })).allow, false);
+  });
+});
+
+describe('everyone else', () => {
+  test('a volunteer with no areas gets only their own', async () => {
+    const { ask, allowed } = setup();
+    for (const key of ['deployments.csv', 'media.csv', 'observations.csv', `Media/${hex(1)}/thumb.jpg`, `tags/${ONE}/vic.csv`]) {
+      assert.equal((await ask('vic', 'GetObject', key)).reason, NOT_YOURS, key);
+    }
+    assert.equal((await ask('vic', 'PutObject', `tags/${ONE}/vic.csv`)).reason, NOT_YOURS);
+    assert.equal(await allowed('vic', 'GetObject', 'media.csv', { bucket: 'sparcd-next-vic' }), true);
+  });
+
+  test('an admin reads all as stored and tags with lab tagging off', async () => {
+    const { ask, put } = setup();
+    for (const key of ['deployments.csv', 'media.csv', 'observations.csv', 'shares.json', `Media/${hex(3)}/IMG_3.JPG`]) {
+      assert.deepEqual(await ask('eve', 'GetObject', key), { allow: true }, key);
+    }
+    assert.equal((await put('eve', `tags/${ONE}/eve.csv`)).allow, true);
+    assert.equal((await put('eve', `tags/${ONE}/ben.csv`)).allow, false);
+  });
+
+  test('with lab tagging on, a person with areas sees every upload as lab tagging serves it', async () => {
+    const { ask, rows } = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
+    assert.deepEqual(await ask('pat', 'GetObject', 'media.csv'), { allow: true });
+    assert.deepEqual(ids(await rows('pat', 'deployments.csv')), [ONE, TWO, OWN_SITE, PLAIN]);
+  });
+
+  test('an unusable lab.json shuts area access', async () => {
+    const { ask } = setup({ 'sparcd-next-settings/lab.json': '{"sitePositionDecimals":9}' });
+    assert.equal((await ask('ben', 'GetObject', 'media.csv')).reason, NOT_YOURS);
+    assert.equal((await ask('eve', 'PutObject', `tags/${ONE}/eve.csv`, {
+      bytes: 10, contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*',
+    })).allow, true);
+  });
+});
+
+describe('filtered answers', () => {
+  test('carry an ETag that changes with the stored file or the caller’s access, and nothing else', async () => {
+    const { read, write, lab } = setup();
+    const tag = async (who, key, person) => (await read(who, key, { person })).etag;
+    for (const key of ['deployments.csv', 'media.csv', 'observations.csv']) {
+      const first = await tag('ben', key);
+      assert.match(first, /^"[0-9a-f]{32}"$/);
+      assert.equal(await tag('ben', key), first);
+      assert.notEqual(await tag('pat', key), first);
+      assert.notEqual(await tag('ben', key, { ...PEOPLE.ben, areas: ['Area 1', 'Area 2'] }), first);
+      write(`sparcd-next-ana/${key}`, { 'deployments.csv': DEPLOYMENTS, 'media.csv': MEDIA, 'observations.csv': OBSERVATIONS }[key]);
+      lab.forget('sparcd-next-ana', key);
+      assert.notEqual(await tag('ben', key), first, key);
+    }
+  });
+
+  test('a stored file the gate saw written is read again at once', async () => {
+    const { rows, write, lab } = setup();
+    assert.equal((await rows('ben', 'observations.csv')).length, 3);
+    write('sparcd-next-ana/observations.csv', `${OBSERVATIONS}o5,${TWO},${hex(2)},animal\n`);
+    assert.equal((await rows('ben', 'observations.csv')).length, 3);
+    lab.forget('sparcd-next-ana', 'observations.csv');
+    assert.equal((await rows('ben', 'observations.csv')).length, 4);
+  });
+
+  test('a file that does not parse is unusable, a missing one is not there', async () => {
+    const { read, write, lab } = setup();
+    write('sparcd-next-ana/media.csv', `${MEDIA}"x`);
+    assert.equal(await read('ben', 'media.csv'), null);
+    lab.forget('sparcd-next-ana', 'media.csv');
+    write('sparcd-next-ana/observations.csv', 'no,deployment\n');
+    assert.equal(await read('ben', 'observations.csv'), null);
+  });
+});
+
+describe('the endpoints', () => {
+  test('whoami says what the login may do', async () => {
+    const { call } = setup();
+    assert.deepEqual((await call('pat', 'whoami')).json, {
+      name: 'Pat', code: 'pat', bucket: 'sparcd-next-pat', settingsBucket: 'sparcd-next-settings', admin: false,
+      canUpload: false, areas: ['Area 1'], areaAccess: 'view',
+    });
+    const vic = (await call('vic', 'whoami')).json;
+    assert.deepEqual([vic.canUpload, vic.areas, vic.areaAccess], [true, [], 'view']);
+  });
+
+  test('/-/lab lists whose uploads each may read, and whether they tag', async () => {
+    const { call } = setup();
+    const lab = async (who) => {
+      const { tagging, people } = (await call(who, 'lab')).json;
+      return [tagging, people.map((p) => p.code)];
+    };
+    assert.deepEqual(await lab('ben'), [true, ['ana']]);
+    assert.deepEqual(await lab('pat'), [false, ['ana', 'cal']]);
+    assert.deepEqual(await lab('vic'), [false, []]);
+    assert.deepEqual(await lab('eve'), [true, ['ana', 'ben', 'cal', 'fay', 'pat', 'vic']]);
+    const on = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
+    const everyone = (await on.call('vic', 'lab')).json;
+    assert.deepEqual([everyone.tagging, everyone.people.map((p) => p.code)], [true, ['ana', 'ben', 'cal', 'eve', 'pat']]);
+  });
+
+  test('an admin sets access on add and edit, with areas from the lab’s list only', async () => {
+    const { call, store } = setup();
+    assert.equal((await call('eve', 'add', { body: { code: 'pia', name: 'Pia', canUpload: false, areas: ['Area 1'], areaAccess: 'view' } })).status, 200);
+    const stored = JSON.parse(store.get('sparcd-next-settings/access/people/pia.json').text);
+    assert.deepEqual([stored.canUpload, stored.areas, stored.areaAccess], [false, ['Area 1'], 'view']);
+    const edited = await call('eve', 'edit', { target: 'pia', body: { areas: ['Area 2', ' Area 1 '], areaAccess: 'tag', canUpload: true } });
+    assert.deepEqual([edited.status, edited.json.areas, edited.json.areaAccess, edited.json.canUpload], [200, ['Area 2', 'Area 1'], 'tag', true]);
+    assert.equal((await call('eve', 'add', { body: { code: 'quin', name: 'Quin' } })).status, 200);
+    const listed = (await call('eve', 'list')).json;
+    assert.deepEqual(listed.find((p) => p.code === 'quin'), { ...listed.find((p) => p.code === 'quin'), canUpload: true, areas: [], areaAccess: 'view' });
+    assert.deepEqual(Object.keys(listed[0]), ['code', 'name', 'status', 'admin', 'canUpload', 'areas', 'areaAccess', 'createdAt']);
+    for (const [body, why] of [
+      [{ areas: ['Area 9'] }, /"Area 9" is not an area/],
+      [{ areas: 'Area 1' }, /areas is a list/],
+      [{ areas: [''] }, /areas is a list/],
+      [{ areas: [1] }, /areas is a list/],
+      [{ areaAccess: 'edit' }, /areaAccess is view or tag/],
+      [{ canUpload: 'no' }, /canUpload is true or false/],
+      [{ admin: true }, /unknown field: admin/],
+    ]) {
+      const got = await call('eve', 'edit', { target: 'pia', body });
+      assert.equal(got.status, 400, JSON.stringify(body));
+      assert.match(got.json.error, why);
+    }
+    assert.equal((await call('eve', 'add', { body: { code: 'rex', name: 'Rex', areas: ['Nowhere'] } })).status, 400);
+    assert.equal(store.has('sparcd-next-settings/access/people/rex.json'), false);
+  });
+});
+
+test('a filtered read of 50,000 photos and 25,000 observations', async (t) => {
+  const deployments = Array.from({ length: 100 }, (_, i) => `site-${i}_2026-11-01`);
+  const sites = `locationID,locationName,latitude,longitude,deploymentGroups\n${deployments
+    .map((_, i) => `site-${i},Site ${i},31.${i},-110.${i},area:Area ${i % 2 ? 2 : 1}`).join('\n')}\n`;
+  const deps = `deploymentID,locationID,locationName,latitude,longitude,coordinateUncertainty,deploymentGroups\n${deployments
+    .map((id, i) => `${id},site-${i},Site ${i},31.${i},-110.${i},,`).join('\n')}\n`;
+  const mediaHeader = 'mediaID,deploymentID,captureMethod,timestamp,filePath,filePublic,fileName,fileMediatype,exifData,favorite,mediaComments\n';
+  let mediaText = mediaHeader;
+  for (let i = 0; i < 50_000; i += 1) {
+    mediaText += `${hex(i)},${deployments[i % 100]},activityDetection,2026-11-01T10:00:00-07:00,Media/${hex(i)}/IMG_${i}.JPG,true,IMG_${i}.JPG,image/jpeg,,false,\n`;
+  }
+  let obsText = 'observationID,deploymentID,mediaID,eventID,eventStart,eventEnd,observationLevel,observationType,scientificName,count,classificationMethod,classifiedBy,classificationTimestamp\n';
+  for (let i = 0; i < 25_000; i += 1) {
+    obsText += `obs-${i},${deployments[i % 100]},${hex(i)},,2026-11-01T10:00:00-07:00,2026-11-01T10:00:00-07:00,media,animal,Lynx rufus,1,human,ana,2026-11-02T10:00:00-07:00\n`;
+  }
+  const { read, lab } = setup({
+    'sparcd-next-settings/access/sites.csv': sites, 'sparcd-next-ana/deployments.csv': deps,
+    'sparcd-next-ana/media.csv': mediaText, 'sparcd-next-ana/observations.csv': obsText,
+  });
+  globalThis.gc?.();
+  const before = process.memoryUsage();
+  let peak = 0;
+  const sample = setInterval(() => { peak = Math.max(peak, process.memoryUsage().heapUsed); }, 1);
+  const started = performance.now();
+  const got = await read('ben', 'media.csv');
+  const firstMs = performance.now() - started;
+  const obs = await read('ben', 'observations.csv');
+  const bothMs = performance.now() - started;
+  const again = performance.now();
+  await read('ben', 'media.csv');
+  const cachedMs = performance.now() - again;
+  clearInterval(sample);
+  peak = Math.max(peak, process.memoryUsage().heapUsed);
+  assert.equal(csvRows(got.body).length, 25_001);
+  assert.equal(csvRows(obs.body).length, 12_501);
+  const mb = (n) => (n / 2 ** 20).toFixed(1);
+  t.diagnostic(`media.csv ${mb(mediaText.length)} MiB: first filtered read ${firstMs.toFixed(0)} ms, with observations.csv ${bothMs.toFixed(0)} ms, cached ${cachedMs.toFixed(0)} ms`);
+  t.diagnostic(`heap ${mb(before.heapUsed)} MiB before, peak ${mb(peak)} MiB (+${mb(peak - before.heapUsed)})`);
+  assert.ok(firstMs < 5000, `${firstMs} ms`);
+  lab.forget('sparcd-next-ana', 'media.csv');
+});

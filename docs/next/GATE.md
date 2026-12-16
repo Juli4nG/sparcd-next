@@ -79,21 +79,27 @@ with the real SHA-256 of the body in `x-amz-content-sha256` (of the empty body
 for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
 
 - `GET /-/whoami` →
-  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false }`.
-  The apps use this as their sign-in check.
+  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false, "canUpload": true, "areas": [], "areaAccess": "view" }`.
+  The apps use this as their sign-in check. The last three are the person
+  record's, with their defaults (People and buckets).
 - `GET /-/lab` → `{ "tagging": true, "people": [{ "code", "name", "bucket" }] }`:
-  whose packages this person may read besides their own, by name. `tagging` is
-  lab.json's `labTagging`. With it on, `people` is every other active person.
-  An admin gets every other person, paused ones too, whatever `tagging` is.
-  Anyone else gets an empty list.
+  whose packages this person may read besides their own, by name.
+  - An admin gets every other person, paused ones too.
+  - With lab.json's `labTagging` on, anyone else gets every other active person.
+  - Otherwise a person with `areas` gets the active people with at least one
+    upload in those areas (Area access), and anyone else an empty list.
+
+  `tagging` says whether this person may tag what they read: `labTagging` is
+  on, or they are an admin, or their `areas` aren't empty and their
+  `areaAccess` is `tag`.
 
 Admin only; anyone else gets 403:
 
 | endpoint | does |
 | --- | --- |
-| `GET /-/admin/people` | `[{ code, name, status, admin, createdAt }]`, by code |
-| `POST /-/admin/people` `{ code, name }` | creates the bucket and the person as the CLI's `add` does, and returns `{ password }`, shown once. 409 if the code or its bucket exists |
-| `POST /-/admin/people/<code>` `{ name?, status? }` | changes those fields and returns the person. `status` is `active` or `paused`; an admin can't pause themselves (400) |
+| `GET /-/admin/people` | `[{ code, name, status, admin, canUpload, areas, areaAccess, createdAt }]`, by code, defaults filled in |
+| `POST /-/admin/people` `{ code, name, canUpload?, areas?, areaAccess? }` | creates the bucket and the person as the CLI's `add` does, and returns `{ password }`, shown once. 409 if the code or its bucket exists |
+| `POST /-/admin/people/<code>` `{ name?, status?, canUpload?, areas?, areaAccess? }` | changes those fields and returns the person. `status` is `active` or `paused`; an admin can't pause themselves (400) |
 | `POST /-/admin/people/<code>/password` | sets a new password and returns `{ password }`, shown once |
 | `GET /-/admin/settings/<file>` | `lab.json`, `species.json` or `sites.csv` as stored, with its `ETag`; 404 when there is none. `sites.csv` is the exact list, `access/sites.csv` |
 | `PUT /-/admin/settings/<file>` | checks and stores that file as the CLI's `settings put` does, and returns `{}` with the new `ETag`. 412 when someone else saved since; 400 with the reason when the file is refused |
@@ -107,6 +113,10 @@ Admin only; anyone else gets 403:
 - Changes to people take effect at once: the gate re-reads people after each.
 - A people body is at most 64 KiB and a settings file at most 1 MiB (413). A
   people body with an unknown field is a 400.
+- `canUpload` is `true` or `false`, `areaAccess` is `view` or `tag`, and
+  `areas` is a list of area names, each the `area:` group of a site in the
+  lab's exact site list (`access/sites.csv`) as it is now. Anything else is a
+  400. Names are trimmed and kept once each.
 - **Settings PUT guard:** exactly one, signed: `If-None-Match: *` to create the
   file, or `If-Match` with the tag from the GET to replace it. Neither, both,
   `If-Match: *` or a list of tags is a 400.
@@ -128,7 +138,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/` |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
 | another active person's `sparcd-next-<code>`, with `labTagging` on | the reads and the one write under **Lab tagging** (below) |
-| any known person's `sparcd-next-<code>`, for an admin | GetObject, HeadObject, ListObjectsV2, HeadBucket |
+| another active person's `sparcd-next-<code>`, for a person with `areas` | the same, filtered to the uploads in those areas, under **Area access** (below) |
+| any known person's `sparcd-next-<code>`, for an admin | GetObject, HeadObject, ListObjectsV2, HeadBucket, and in an active person's the write under **Lab tagging** |
 | anything else | nothing |
 
 - Clients upload each object with one PUT. Bucket listings require
@@ -167,7 +178,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
       photo with no such row, or with any other row as well, is refused. A row
       copied from a share has an `https:` `filePath` and never authorizes one.
   - GetObject of `deployments.csv`, header-signed only. The gate answers a
-    rebuilt file, 200 with no ETag: the FORMAT.md columns and no others,
+    rebuilt file, 200 with the gate's own ETag (as under Area access), or 304
+    for a matching `If-None-Match`: the FORMAT.md columns and no others,
     without rows whose `deploymentGroups` has a `share:` entry. When `lab.json`
     has `sitePositionDecimals`, every row's position is rounded to it,
     volunteers' own sites too, with `coordinateUncertainty` at least the
@@ -191,9 +203,42 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   per bucket. A `lab.json` that can't be read, or that `settings put` would
   refuse, counts as off; a `media.csv` over 64 MiB or that doesn't parse
   refuses every photo of that bucket.
+- **Area access.** While `labTagging` is off, a person whose record has
+  `areas` may read another active person's uploads in those areas, and with
+  `areaAccess` `tag` tag them. Nothing is copied: the gate answers filtered
+  views of the owner's files.
+  - **An upload's area** is the `area:` group of its `locationID` in the lab's
+    exact site list as it is now. For a site not on the list, one a volunteer
+    added, it's the `area:` group in that upload's own `deploymentGroups`. A
+    site on the list without one has no area. The uploads in the person's
+    areas are the **allowed** ones; copies from a share never are.
+  - GetObject of `deployments.csv`, header-signed only: rebuilt as for lab
+    tagging (positions rounded, no `share:` rows, `locationID` and
+    `locationName` kept), allowed rows only.
+  - GetObject and HeadObject of `media.csv` and `observations.csv`: the stored
+    header and the allowed uploads' rows, in stored order. A `media.csv` row is
+    kept only when it authorizes its photo as under lab tagging.
+  - ListObjectsV2 with a prefix inside `tags/` and no delimiter: the keys of
+    allowed uploads' tags files, in one page. GetObject and HeadObject of an
+    allowed upload's `tags/<deploymentID>/<code>.csv`, as stored.
+  - Photos: authorized as under lab tagging, and only in an allowed upload.
+  - PutObject of their own `tags/<deploymentID>/<code>.csv`: only with
+    `areaAccess` `tag`, for an allowed upload, under lab tagging's limits.
+  - A filtered file carries an ETag made from the stored file's and from the
+    allowed uploads, so it changes when either does, and a matching
+    `If-None-Match` gets a 304. The gate keeps each owner's tables for 30 s,
+    and forgets one at once when it carries a write of it.
+  - With no allowed upload in that bucket, or no areas, a request gets the
+    same refusal as any other there. A `lab.json` that can't be read or
+    checked shuts area access, as it does lab tagging. A `media.csv` or
+    `observations.csv` over 64 MiB, one that doesn't parse, or one without the
+    columns this reads (`deploymentID`, and for `media.csv` those lab tagging
+    reads) is refused.
 - **An admin** reads every person's bucket as stored, photos with people
-  included, and writes only what any person writes: their own bucket and tags
-  files.
+  included. They tag any active person's uploads as lab tagging does, whatever
+  `labTagging` says, and otherwise write only their own bucket.
+- **`canUpload: false`** refuses every PutObject, the person's own bucket
+  included: no uploads, no tags files and no shares. Such a login only reads.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.
@@ -269,8 +314,11 @@ customer keys (SSE-C, AES-256), which Jetstream2's Ceph RGW supports over TLS.
 
 - **People records:**
   - Stored in the settings bucket at `access/people/<code>.json`:
-    `{ schemaVersion: 1, code, name, status: "active"|"paused", admin?, wrappedSecret, createdAt, updatedAt }`.
+    `{ schemaVersion: 1, code, name, status: "active"|"paused", admin?, canUpload?, areas?, areaAccess?, wrappedSecret, createdAt, updatedAt }`.
   - `admin: true` makes the person an admin. A record without it isn't one.
+  - `canUpload` defaults to `true`; `false` makes a login that only reads.
+  - `areas` defaults to `[]`: the areas whose uploads this person also sees.
+  - `areaAccess` defaults to `view`; `tag` lets them tag those uploads too.
   - `wrappedSecret` is AES-256-GCM under `ACCESS_MASTER_KEY`.
   - Only the gate reads or writes `access/`.
 - **Sites:** `access/sites.csv` is the lab's site list exactly as given. The

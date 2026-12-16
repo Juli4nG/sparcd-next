@@ -80,4 +80,6 @@ export function csvRows(text) {
 
 const cell = (v) => (/[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
 
-export const toCsv = (rows) => rows.map((cells) => `${cells.map(cell).join(',')}\n`).join('');
+export const csvLine = (cells) => `${cells.map(cell).join(',')}\n`;
+
+export const toCsv = (rows) => rows.map(csvLine).join('');

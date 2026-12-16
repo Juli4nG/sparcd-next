@@ -98,6 +98,7 @@ test('health, whoami, and nothing else under /-/', async () => {
   const who = await call('GET', '/-/whoami');
   assert.deepEqual(JSON.parse(who.text), {
     name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', admin: false,
+    canUpload: true, areas: [], areaAccess: 'view',
   });
   assert.equal((await call('GET', '/-/whoami', { password: `${pw.ana}x` })).status, 403);
   assert.equal((await call('GET', '/-/whoami', { who: 'zed', password: 'a-b-c-d' })).status, 403);
@@ -229,11 +230,11 @@ test('an admin adds, lists, renames, pauses and resumes people, at once', async 
   const people = (await asAdmin('GET', '/-/admin/people')).value;
   assert.deepEqual(people.map((p) => p.code), ['ana', 'ben', 'cal', 'dee']);
   const { createdAt, ...dee } = people[3];
-  assert.deepEqual(dee, { code: 'dee', name: 'Dee', status: 'active', admin: false });
+  assert.deepEqual(dee, { code: 'dee', name: 'Dee', status: 'active', admin: false, canUpload: true, areas: [], areaAccess: 'view' });
   assert.ok(Date.parse(createdAt));
 
   const paused = await asAdmin('POST', '/-/admin/people/dee', { name: 'Dee D', status: 'paused' });
-  assert.deepEqual(paused.value, { code: 'dee', name: 'Dee D', status: 'paused', admin: false, createdAt });
+  assert.deepEqual(paused.value, { code: 'dee', name: 'Dee D', status: 'paused', admin: false, canUpload: true, areas: [], areaAccess: 'view', createdAt });
   assert.equal((await call('GET', '/-/whoami', { who: 'dee' })).status, 403);
   await asAdmin('POST', '/-/admin/people/dee', { status: 'active' });
   assert.equal((await call('GET', '/-/whoami', { who: 'dee' })).status, 200);
@@ -317,12 +318,12 @@ test('with lab tagging off, only an admin reads another bucket, as stored', asyn
       await call('PUT', `/sparcd-next-dee/Media/${id}/${name}`, { who: 'dee', body, headers: { 'content-type': 'image/jpeg', 'if-none-match': '*' } });
     }
   }
-  for (const [key, body] of [['media.csv', MEDIA], ['deployments.csv', DEPLOYMENTS], ['observations.csv', 'observationID\n'], ['shares.json', '{"shares":[]}']]) {
+  for (const [key, body] of [['media.csv', MEDIA], ['deployments.csv', DEPLOYMENTS], ['observations.csv', 'observationID,deploymentID\n'], ['shares.json', '{"shares":[]}']]) {
     assert.equal((await call('PUT', `/sparcd-next-dee/${key}`, { who: 'dee', body, headers: { 'content-type': CSV } })).status, 200);
   }
   assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: false, people: [] });
   const forAdmin = (await asAdmin('GET', '/-/lab')).value;
-  assert.equal(forAdmin.tagging, false);
+  assert.equal(forAdmin.tagging, true);
   // Paused ones too, by name, without the admin's own.
   assert.deepEqual(forAdmin.people.map((p) => p.name), ['Ana', 'Ben', 'Dee D', 'Eve', 'Fay']);
   assert.deepEqual(forAdmin.people[2], { code: 'dee', name: 'Dee D', bucket: 'sparcd-next-dee' });
@@ -359,7 +360,7 @@ test('with lab tagging on, a lab member reads what is theirs to tag, and nothing
   assert.equal((await get('media.csv', 'HEAD')).status, 200);
   const deployments = await get('deployments.csv');
   assert.equal(deployments.status, 200);
-  assert.equal(deployments.headers.get('etag'), null);
+  assert.match(deployments.headers.get('etag'), /^"[0-9a-f]{32}"$/);
   assert.equal(deployments.headers.get('cache-control'), 'no-store');
   assert.match(deployments.text, new RegExp(`^${DEP},juniper-draw,,31\\.8,-110\\.6,8000,`, 'm'));
   assert.equal(/31\.84213|share:/.test(deployments.text), false);
@@ -425,4 +426,45 @@ test('turned off, lab tagging ends at once', async () => {
   await json('PUT', '/-/admin/settings/lab.json', { who: 'cal', body: '{"title":"t"}', headers: { ...JSON_HEADERS, 'if-match': lab.headers.get('etag') } });
   assert.equal((await call('GET', '/sparcd-next-dee/observations.csv', { who: 'ben' })).status, 403);
   assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: false, people: [] });
+});
+
+test('with lab tagging off, a person with an area reads and tags only that area, with ETags and 304', async () => {
+  const sites = await call('GET', '/-/admin/settings/sites.csv', { who: 'cal' });
+  const SITES = 'locationID,locationName,latitude,longitude,deploymentGroups\njuniper-draw,Juniper Draw,31.84213,-110.61942,area:East\n';
+  assert.equal((await json('PUT', '/-/admin/settings/sites.csv', { who: 'cal', body: SITES, headers: { 'content-type': CSV, 'if-match': sites.headers.get('etag') } })).status, 200);
+  assert.equal((await asAdmin('POST', '/-/admin/people/ben', { areas: ['West'] })).status, 400);
+  const set = await asAdmin('POST', '/-/admin/people/ben', { areas: ['East'], areaAccess: 'tag' });
+  assert.deepEqual([set.status, set.value.areas, set.value.areaAccess, set.value.canUpload], [200, ['East'], 'tag', true]);
+  const who = (await json('GET', '/-/whoami', { who: 'ben' })).value;
+  assert.deepEqual([who.canUpload, who.areas, who.areaAccess], [true, ['East'], 'tag']);
+  assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: true, people: [{ code: 'dee', name: 'Dee D', bucket: 'sparcd-next-dee' }] });
+
+  for (const key of ['media.csv', 'deployments.csv', 'observations.csv']) {
+    const got = await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben' });
+    assert.equal(got.status, 200, key);
+    const etag = got.headers.get('etag');
+    assert.match(etag, /^"[0-9a-f]{32}"$/, key);
+    const again = await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': etag } });
+    assert.deepEqual([again.status, again.headers.get('etag'), again.text], [304, etag, ''], key);
+    assert.equal((await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': '"0123"' } })).status, 200, key);
+  }
+  const media = (await call('GET', '/sparcd-next-dee/media.csv', { who: 'ben' })).text;
+  assert.equal(media, `mediaID,deploymentID,timestamp,filePath,filePublic\n${mediaRow(photos.open, true)}`);
+  assert.equal((await call('HEAD', '/sparcd-next-dee/media.csv', { who: 'ben' })).status, 200);
+  assert.match((await call('GET', '/sparcd-next-dee/deployments.csv', { who: 'ben' })).text, new RegExp(`^${DEP},juniper-draw,,31.84213,`, 'm'));
+  assert.equal((await call('GET', `/sparcd-next-dee/Media/${photos.open.id}/thumb.jpg`, { who: 'ben' })).status, 200);
+  assert.match((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/', { who: 'ben' })).text, new RegExp(`<Key>tags/${DEP}/ben.csv</Key>`));
+  const tags = (await call('GET', `/sparcd-next-dee/tags/${DEP}/ben.csv`, { who: 'ben' })).headers.get('etag');
+  assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-match': tags }, 'observationID\nz\n')).status, 200);
+
+  // Out of view, then back: the same uploads in view are the same file.
+  const before = (await call('GET', '/sparcd-next-dee/media.csv', { who: 'ben' })).headers.get('etag');
+  await asAdmin('POST', '/-/admin/people/ben', { areas: [], areaAccess: 'view' });
+  assert.equal((await call('GET', '/sparcd-next-dee/media.csv', { who: 'ben' })).status, 403);
+  assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: false, people: [] });
+  await asAdmin('POST', '/-/admin/people/ben', { areas: ['East'], canUpload: false });
+  assert.equal((await call('GET', '/sparcd-next-dee/media.csv', { who: 'ben', headers: { 'if-none-match': before } })).status, 304);
+  assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' })).status, 403);
+  assert.equal((await call('PUT', '/sparcd-next-ben/media.csv', { who: 'ben', body: 'x', headers: { 'content-type': CSV } })).status, 403);
+  assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canUpload, false);
 });
