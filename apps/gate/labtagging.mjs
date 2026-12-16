@@ -64,7 +64,8 @@ function refuseUnguarded({ ifMatch, ifNoneMatch }) {
   return replaces || creates ? null : 'a lab tags file needs If-Match with its tag, or If-None-Match: *';
 }
 
-const areaGroup = (groups = '') => groups.split('|').map((g) => g.trim()).find((g) => g.startsWith('area:'))?.slice(5).trim() || null;
+// As Admin's Sites page reads it: `area:` in any case.
+const areaGroup = (groups = '') => groups.split('|').map((g) => g.trim()).find((g) => /^area:/i.test(g))?.slice(5).trim() || null;
 
 /**
  * The area an upload counts in: its site's in the lab's exact site list as it

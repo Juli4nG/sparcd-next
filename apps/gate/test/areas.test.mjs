@@ -135,6 +135,7 @@ test('an upload counts in its site’s area from the lab’s list, else the area
   assert.equal(areaOf({ locationID: 'north-wash', deploymentGroups: 'area:Area 2' }, sites), 'Area 1');
   assert.equal(areaOf({ locationID: 'plain-flat', deploymentGroups: 'area:Area 1' }, sites), null);
   assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: 'trail | area: Area 2 ' }, sites), 'Area 2');
+  assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: 'Area:Area 2' }, sites), 'Area 2');
   assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: '' }, sites), null);
 });
 

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Dialog, bigPrimary, bigSecondary } from '@sparcd/auth-ui';
+import { Dialog, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
 import { isPersonCode, type Session } from '@sparcd/bucket';
-import { addPerson, changePerson, listPeople, newPassword, reason, type Person } from './gate';
-import { ConfirmDialog, EditDialog, Page, Problem, TextField, Waiting, mainButton, smallButton } from './ui';
+import { accessSummary, labAreas, type Area } from './access';
+import { addPerson, changePerson, listPeople, newPassword, readSettings, reason, type Access, type Person } from './gate';
+import { Check, ConfirmDialog, EditDialog, Page, Problem, TextField, Waiting, kicker, mainButton, plural, smallButton } from './ui';
 
-type Open = { what: 'add' } | { what: 'rename' | 'password' | 'pause'; person: Person };
+type Open = { what: 'add' } | { what: 'rename' | 'password' | 'pause' | 'access'; person: Person };
 type Shown = { code: string; name: string; password: string };
 
 export function People({ session, signOut }: { session: Session; signOut: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null);
+  const [areas, setAreas] = useState<Area[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
@@ -27,7 +29,11 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
   );
   useEffect(() => {
     void load();
-  }, [load]);
+    readSettings(session, 'sites.csv').then(
+      ({ text }) => setAreas(labAreas(text)),
+      (err) => setFailed(reason(err)),
+    );
+  }, [load, session]);
 
   const change = async (code: string, fields: Parameters<typeof changePerson>[2]) => {
     await changePerson(session, code, fields);
@@ -47,7 +53,7 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
         )
       }
     >
-      {!people ? (
+      {!people || !areas ? (
         <Waiting failed={failed} />
       ) : (
         <>
@@ -63,8 +69,9 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
       {open?.what === 'add' && (
         <AddPerson
           people={people!}
-          onAdd={async (code, name) => {
-            setShown({ code, name, password: await addPerson(session, code, name) });
+          areas={areas!}
+          onAdd={async (code, name, access) => {
+            setShown({ code, name, password: await addPerson(session, code, name, access) });
             void load();
           }}
           onClose={close}
@@ -85,13 +92,14 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
           {open.person.code === session.code && <p>This is your own password. You'll be signed out, then sign in again with the new one.</p>}
         </ConfirmDialog>
       )}
+      {open?.what === 'access' && <AccessDialog person={open.person} areas={areas!} onSave={(access) => change(open.person.code, access)} onClose={close} />}
       {open?.what === 'pause' && <PauseOrResume person={open.person} onChange={(status) => change(open.person.code, { status })} onClose={close} />}
       {shown && !open && <ShownOnce {...shown} own={ownPassword} onDone={ownPassword ? signOut : () => setShown(null)} />}
     </Page>
   );
 }
 
-function PersonRow({ person: p, self, onOpen }: { person: Person; self: boolean; onOpen: (what: 'rename' | 'password' | 'pause') => void }) {
+function PersonRow({ person: p, self, onOpen }: { person: Person; self: boolean; onOpen: (what: 'rename' | 'password' | 'pause' | 'access') => void }) {
   const locked = p.admin && !self;
   return (
     <li data-testid="person-row" className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
@@ -102,9 +110,13 @@ function PersonRow({ person: p, self, onOpen }: { person: Person; self: boolean;
           {p.admin && ` · Admin${self ? ' (you)' : ''}`}
           {p.status === 'paused' && <span className="text-warn"> · Paused</span>}
         </p>
+        <p data-testid="access" className="text-detail text-ink">{accessSummary(p)}</p>
         {locked && <p className="text-small text-inkSoft">Other admins can be changed only with the server command.</p>}
       </div>
       <div className="flex flex-wrap gap-2">
+        <button disabled={p.admin} title={p.admin ? 'Admins see and tag everything.' : undefined} onClick={() => onOpen('access')} className={smallButton}>
+          Access
+        </button>
         <button disabled={locked} onClick={() => onOpen('rename')} className={smallButton}>
           Rename
         </button>
@@ -134,9 +146,16 @@ function PauseOrResume({ person: p, onChange, onClose }: { person: Person; onCha
   );
 }
 
-function AddPerson({ people, onAdd, onClose }: { people: Person[]; onAdd: (code: string, name: string) => Promise<void>; onClose: () => void }) {
+const KINDS = [
+  { partner: false, label: 'Volunteer', hint: 'Uploads photos, and sees and tags their own.' },
+  { partner: true, label: 'Partner', hint: 'Sees the areas you pick in the Explorer. Uploads nothing.' },
+];
+
+function AddPerson({ people, areas, onAdd, onClose }: { people: Person[]; areas: Area[]; onAdd: (code: string, name: string, access: Partial<Access>) => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [partner, setPartner] = useState(false);
+  const [seen, setSeen] = useState<string[]>([]);
   const problem = () => {
     if (!name.trim()) return 'Give the person a name.';
     if (people.some((p) => p.code === code)) return `${code} is already someone's login name.`;
@@ -144,10 +163,92 @@ function AddPerson({ people, onAdd, onClose }: { people: Person[]; onAdd: (code:
     return null;
   };
   return (
-    <EditDialog title="Add a person" saveLabel="Add" dirty={!!(name || code)} problem={problem} onSave={() => onAdd(code, name.trim())} onClose={onClose}>
+    <EditDialog
+      title="Add a person"
+      saveLabel="Add"
+      dirty={!!(name || code)}
+      problem={problem}
+      onSave={() => onAdd(code, name.trim(), partner ? { canUpload: false, areas: seen } : {})}
+      onClose={onClose}
+    >
       <TextField label="Name" hint="As the rest of the lab knows them." value={name} onText={setName} data-autofocus />
       <TextField label="Login name" hint="Short and easy to type, such as ana. It can't be changed later." value={code} onText={(t) => setCode(t.trim().toLowerCase())} autoCapitalize="none" />
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className={`${kicker} mb-1.5`}>Kind</legend>
+        <div className="border border-rule bg-panel divide-y divide-ruleSoft">
+          {KINDS.map((k) => (
+            <label key={k.label} className="flex items-start gap-3 px-3.5 py-3 cursor-pointer">
+              <input type="radio" name="kind" checked={partner === k.partner} onChange={() => setPartner(k.partner)} className={`mt-0.5 shrink-0 w-5 h-5 accent-accent ${focusRing}`} />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-body font-[600] text-ink">{k.label}</span>
+                <span className="text-small text-inkSoft">{k.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {partner && <AreaPicker label="Sees these areas" areas={areas} chosen={seen} onChange={setSeen} />}
     </EditDialog>
+  );
+}
+
+/** A person's access, besides their own uploads (GATE.md, Area access). Admins have everything and never get here. */
+function AccessDialog({ person: p, areas, onSave, onClose }: { person: Person; areas: Area[]; onSave: (access: Access) => Promise<void>; onClose: () => void }) {
+  const [canUpload, setCanUpload] = useState(p.canUpload);
+  const [seen, setSeen] = useState(p.areas);
+  const [tags, setTags] = useState(p.areaAccess === 'tag');
+  const areaAccess = tags && seen.length ? 'tag' : 'view';
+  const dirty = canUpload !== p.canUpload || areaAccess !== p.areaAccess || seen.join('\n') !== p.areas.join('\n');
+  const gone = seen.filter((a) => !areas.some((x) => x.name === a));
+  return (
+    <EditDialog
+      title={`Access for ${p.name}`}
+      dirty={dirty}
+      problem={() => (gone.length ? `${gone.join(', ')} ${gone.length === 1 ? "isn't an area" : "aren't areas"} in the site list any more. Clear ${gone.length === 1 ? 'it' : 'them'} to save.` : null)}
+      onSave={() => onSave({ canUpload, areas: seen, areaAccess })}
+      onClose={onClose}
+    >
+      <Check label="Uploads photos" checked={canUpload} onChange={setCanUpload}>
+        With this off, the login only views data in the Explorer.
+      </Check>
+      <AreaPicker label="Also sees these areas" areas={areas} chosen={seen} onChange={setSeen} />
+      <Check label="Can tag them" checked={tags && seen.length > 0} disabled={!seen.length} onChange={setTags}>
+        Tags photos in other people's uploads in these areas, except photos marked as having people.
+      </Check>
+    </EditDialog>
+  );
+}
+
+/** The lab's areas to tick, with any chosen one the site list no longer has, so it can be cleared. */
+function AreaPicker({ label, areas, chosen, onChange }: { label: string; areas: Area[]; chosen: string[]; onChange: (areas: string[]) => void }) {
+  const all = [...areas, ...chosen.filter((a) => !areas.some((x) => x.name === a)).map((name) => ({ name, sites: 0 }))];
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className={`${kicker} mb-1.5`}>{label}</legend>
+      {all.length ? (
+        <ul className="border border-rule bg-panel divide-y divide-ruleSoft">
+          {all.map((a) => {
+            const on = chosen.includes(a.name);
+            return (
+              <li key={a.name}>
+                <label className="flex items-center gap-3 min-h-12 px-3.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => onChange(on ? chosen.filter((c) => c !== a.name) : [...chosen, a.name])}
+                    className={`shrink-0 w-5 h-5 accent-accent ${focusRing}`}
+                  />
+                  <span className={`flex-1 text-body text-ink ${on ? 'font-[600]' : ''}`}>{a.name}</span>
+                  <span className={`text-detail ${a.sites ? 'text-inkSoft' : 'text-warn'}`}>{a.sites ? plural(a.sites, 'site') : 'Not in the site list'}</span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-small text-inkSoft">The lab's sites have no areas yet. Give sites a range or area on the Sites page.</p>
+      )}
+    </fieldset>
   );
 }
 

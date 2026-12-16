@@ -1,6 +1,9 @@
 import type { Session } from '@sparcd/bucket';
 
-export type Person = { code: string; name: string; status: 'active' | 'paused'; admin: boolean; createdAt: string };
+/** What a person may do besides their own uploads (GATE.md, Area access). */
+export type Access = { canUpload: boolean; areas: string[]; areaAccess: 'view' | 'tag' };
+
+export type Person = { code: string; name: string; status: 'active' | 'paused'; admin: boolean; createdAt: string } & Access;
 
 export class GateError extends Error {
   constructor(
@@ -37,13 +40,13 @@ const passwordOf = async (res: Response) => ((await res.json()) as { password: s
 
 export const listPeople = async (session: Session): Promise<Person[]> => (await call(session, 'people')).json();
 
-export const addPerson = async (session: Session, code: string, name: string): Promise<string> =>
-  passwordOf(await call(session, 'people', json({ code, name })));
+export const addPerson = async (session: Session, code: string, name: string, access: Partial<Access> = {}): Promise<string> =>
+  passwordOf(await call(session, 'people', json({ code, name, ...access })));
 
 export const newPassword = async (session: Session, code: string): Promise<string> =>
   passwordOf(await call(session, `people/${code}/password`, { method: 'POST', once: true }));
 
-export const changePerson = async (session: Session, code: string, change: { name?: string; status?: Person['status'] }): Promise<Person> =>
+export const changePerson = async (session: Session, code: string, change: { name?: string; status?: Person['status'] } & Partial<Access>): Promise<Person> =>
   (await call(session, `people/${code}`, json(change))).json();
 
 export type SettingsFile = 'lab.json' | 'species.json' | 'sites.csv';
