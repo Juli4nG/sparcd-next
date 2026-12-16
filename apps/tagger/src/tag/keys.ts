@@ -3,7 +3,7 @@ import { speciesKey } from '../data/tags';
 
 /**
  * A person's own keys, `keys.json` in their bucket (FORMAT.md), so they follow them to any computer.
- * Species are named by species key. `numbers[i]` is what key i + 1 keeps; null is a key still free.
+ * Species are named by species key. `numbers[i]` is the species on key i + 1; null is a key with none.
  * `letters` are their own letter keys over the lab's; null turns one of the lab's off.
  */
 export type SavedKeys = { numbers: (string | null)[]; letters: Record<string, string | null> };
@@ -15,7 +15,7 @@ const KEYS_FILE = 'keys.json';
 const OLD_KEYS = 'sparcd-tagger-number-keys';
 const ATTEMPTS = 5;
 
-/** One letter, lower-cased. Digits and / are left out, since those keys pick a favourite or open the filter. */
+/** One letter, lower-cased. Digits and / are left out: digits are `numbers`, and / opens the filter. */
 const isLetter = (key: string) => /^\p{L}$/u.test(key) && key === key.toLowerCase();
 const isName = (v: unknown): v is string | null => v === null || (typeof v === 'string' && v.length > 0);
 
@@ -63,7 +63,7 @@ export async function updateKeys(bucket: Bucket, edit: KeysEdit): Promise<SavedK
   }
 }
 
-/** `edit` made to `start`, the layout carried over from this computer, while the file has no number keys yet. */
+/** `edit` made to `start`, the number keys carried over from this computer, while the file has none yet. */
 export const fromStart =
   (start: (string | null)[], edit: KeysEdit): KeysEdit =>
   (keys) =>
@@ -143,22 +143,6 @@ async function oldLayout(session: Session): Promise<(string | null)[]> {
   return [...layouts].sort(([a], [b]) => (tagged.get(b) ?? 0) - (tagged.get(a) ?? 0))[0][1];
 }
 
-/** `keys` with `pins` on keys that are free, or keep a species the list no longer has; a species already on a key stays there. */
-export function pinKeys(keys: SavedKeys, pins: (string | null)[], known: Set<string>): SavedKeys {
-  const numbers = Array.from({ length: Math.max(keys.numbers.length, pins.length) }, (_, i) => keys.numbers[i] ?? null);
-  pins.forEach((pin, i) => {
-    const had = numbers[i];
-    if (pin && (had === null || !known.has(had)) && !numbers.includes(pin)) numbers[i] = pin;
-  });
-  return { ...keys, numbers };
-}
-
-/** `keys` with `letter` on the species `key`, off when null, or back to the lab's when undefined. */
-export function withLetter(keys: SavedKeys, letter: string, key: string | null | undefined): SavedKeys {
-  const { [letter]: _, ...rest } = keys.letters;
-  return { ...keys, letters: key === undefined ? rest : { ...rest, [letter]: key } };
-}
-
 /**
  * The letter keys, lower-cased: the lab's (a species whose keyBinding is one letter, whatever the case; the first
  * species wins a shared letter), then the person's own on top.
@@ -178,13 +162,60 @@ export function letterKeys(species: Species[], own: SavedKeys['letters'] = {}): 
   return keys;
 }
 
-/** The key to show for a species, upper-case: the first letter that tags it, or null when none does. */
-export const letterOf = (s: Species, keys: Map<string, Species>): string | null => {
-  let first: string | null = null;
-  for (const [key, to] of keys) if (to === s && (first === null || key < first)) first = key;
-  return first?.toUpperCase() ?? null;
-};
+/**
+ * Every key, lower-case, to the species it tags: the letters as `letterKeys` gives them, and the person's
+ * number keys 1 to 9. 0 isn't here: it always marks the photo blank.
+ */
+export function allKeys(species: Species[], own: SavedKeys): Map<string, Species> {
+  const keys = letterKeys(species, own.letters);
+  const byKey = new Map(species.map((s) => [speciesKey(s), s]));
+  own.numbers.forEach((key, i) => {
+    const s = key === null ? undefined : byKey.get(key);
+    if (s) keys.set(String(i + 1), s);
+  });
+  return keys;
+}
 
-/** The letters the Keys panel lists: A to Z, and any other letter the lab uses. */
-export const panelLetters = (lab: Map<string, Species>): string[] =>
-  [...new Set([...'abcdefghijklmnopqrstuvwxyz', ...lab.keys()])].sort((a, b) => a.localeCompare(b));
+/** The keys that tag a species, upper-case, numbers before letters. */
+export const keysOf = (s: Species, keys: Map<string, Species>): string[] =>
+  [...keys].filter(([, to]) => to === s).map(([key]) => key.toUpperCase()).sort((a, b) => a.localeCompare(b));
+
+/** The key to show for a species: its first, or null when no key tags it. */
+export const keyOf = (s: Species, keys: Map<string, Species>): string | null => keysOf(s, keys)[0] ?? null;
+
+/** A key the person can give a species: a letter, lower-cased, or a number from 1 to 9. */
+export const isKey = (key: string) => /^[1-9]$/.test(key) || isLetter(key);
+
+/**
+ * `own` with species `s` on no key. A letter the lab gives it is turned off. `lab` is the lab's letters,
+ * from `letterKeys(species)`.
+ */
+export function withoutKeys(own: SavedKeys, lab: Map<string, Species>, s: Species): SavedKeys {
+  const key = speciesKey(s);
+  const letters = { ...own.letters };
+  for (const letter of new Set([...Object.keys(letters), ...lab.keys()])) {
+    const on = letter in letters ? letters[letter] : speciesKeyOf(lab.get(letter));
+    if (on !== key) continue;
+    if (lab.has(letter)) letters[letter] = null;
+    else delete letters[letter];
+  }
+  return { numbers: own.numbers.map((k) => (k === key ? null : k)), letters };
+}
+
+/**
+ * `own` with species `s` on `key` (from `isKey`) and on no other key. The species that had the key loses it;
+ * a lab letter given back to its own species is the lab's again.
+ */
+export function withKey(own: SavedKeys, lab: Map<string, Species>, s: Species, key: string): SavedKeys {
+  const { numbers, letters } = withoutKeys(own, lab, s);
+  if (/^[1-9]$/.test(key)) {
+    const at = Number(key) - 1;
+    const next = Array.from({ length: Math.max(numbers.length, at + 1) }, (_, i) => numbers[i] ?? null);
+    next[at] = speciesKey(s);
+    return { numbers: next, letters };
+  }
+  const { [key]: _, ...rest } = letters;
+  return { numbers, letters: lab.get(key) === s ? rest : { ...rest, [key]: speciesKey(s) } };
+}
+
+const speciesKeyOf = (s: Species | undefined) => (s ? speciesKey(s) : null);

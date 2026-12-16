@@ -364,17 +364,25 @@ The person's own Tagger keys, so they follow them to any computer. It isn't a
 package resource, and a bucket without it has no keys of its own yet.
 
 ```json
-{ "numbers": ["Lynx rufus", "Ursus americanus", null, null, null, null], "letters": { "x": "Panthera onca", "l": null } }
+{ "numbers": ["Lynx rufus", null, "Ursus americanus"], "letters": { "x": "Panthera onca", "l": null } }
 ```
 
 - A species is named by its `scientificName`, or by its `observationType` for
   the `unknown` and `blank` entries, as in `species.json`.
-- `numbers` holds keys 1 to 6 in order. A key keeps its species, however
-  common others get. null is a key still free: it takes the species tagged
-  most at the site being tagged that has no key yet, and until then shows one
-  of the lab's keyboard species, which keeps it once it's tagged.
+- `numbers` holds keys 1 to 9 in order, at most nine entries: the species the
+  person put on each. null, or no entry, is a key that tags nothing. Only the
+  person changes a key; nothing fills or moves one by itself. 0 always marks
+  the photo with the lab's blank entry and isn't in the file.
 - `letters` are the person's own letter keys, lower-case, over the lab's
   `keyBinding`s. null turns one of the lab's off.
+- The Tagger keeps a species on one key: giving it a key takes it off any
+  other, the lab's letter included, and the species that had that key loses
+  it. A lab letter given back to its own species is left out of `letters`.
+- Files written before 2026-12-16 have the same shape. A null number key
+  there showed a common species "for now" and passed to
+  whatever was tagged more; it now tags nothing. A number key with a species
+  was one the person kept, and stays theirs, beside any letter that species
+  has.
 - The Tagger rewrites the whole file when a key changes, with `If-Match` on
   the copy it read, and re-reads and re-applies the change on `412`, so two
   tabs don't erase each other's keys. A file that doesn't have this shape

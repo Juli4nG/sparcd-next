@@ -16,7 +16,8 @@ import { PlayBadge, TaggedMark, Thumb } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
-import { letterOf, type LoadedKeys } from './keys';
+import { commonSpecies, tagUses } from './favorites';
+import { keyOf, type LoadedKeys } from './keys';
 import { useKeys, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, storedAdjust, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
@@ -71,7 +72,7 @@ type Props = {
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const keys = useKeys(props.session, props.species, props.card, props.tagging.tags, props.savedKeys, FAVORITES);
+  const keys = useKeys(props.session, props.species, props.savedKeys);
   return <Screen {...props} keys={keys} />;
 }
 
@@ -121,12 +122,18 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
   // The lab's blank entry is listed under its own name too, so looking for that name finds it.
   const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
-  const { numbers: favorites, letters } = keys;
-  const [keysOpen, setKeysOpen] = useState(false);
-  // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its letter key.
+  const keyed = keys.all;
+  // A shared upload, or one with no site, has no history to rank by.
+  const history = card.own || !!card.lab;
+  // Counted once, as the upload opens, so the buttons stay put while someone tags.
+  const [siteUses] = useState(() => tagUses(card.site.observations, history && card.deployment.locationID ? card.site.cards : new Set(), photos, tags));
+  const common = useMemo(() => commonSpecies(species, siteUses, FAVORITES, keyed), [species, siteUses, keyed]);
+  // Counted as the Keys dialog opens, over every upload stored with this one; null while it's closed.
+  const [keysUses, setKeysUses] = useState<Map<string, number> | null>(null);
+  // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its own key.
   const blankEntry = species.find((s) => s.observationType === 'blank');
   const blankName = blankEntry?.name ?? 'Blank';
-  const blankLetter = blankEntry && letterOf(blankEntry, letters);
+  const blankKey = blankEntry && keyOf(blankEntry, keyed);
   const [query, setQuery] = useState('');
   const results = useSpeciesResults(pickable, query);
 
@@ -241,7 +248,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (next !== null) moveTo(next);
   };
   const pickSpecies = (s: Species) => {
-    if (shown && s.observationType !== 'blank') keys.used(s);
     apply(s.observationType === 'blank' ? NOTHING : speciesTag(s, count));
   };
   /** A species key: tags the photo, or adds one to the count when the species is on it already. */
@@ -339,11 +345,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       return undo();
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const digit = /^[0-9]$/.test(e.key) && !e.repeat ? Number(e.key) : -1;
-    const letter = e.key.length === 1 && !e.repeat ? letters.get(e.key.toLowerCase()) : undefined;
-    if (digit > 0 && digit <= favorites.length) pressKey(favorites[digit - 1]);
-    else if (digit === 0) apply(NOTHING);
-    else if (letter) pressKey(letter);
+    const key = e.key.length === 1 && !e.repeat ? e.key.toLowerCase() : '';
+    if (key === '0') apply(NOTHING);
+    else if (keyed.has(key)) pressKey(keyed.get(key));
     // On a video the arrows seek.
     else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
     else if (e.key === 'ArrowRight') go(focus + 1);
@@ -613,7 +617,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
             {searching ? (
               <div>
-                <SpeciesRows species={results} applied={applied} letters={letters} onPick={pickFound} empty={`No species matches “${query.trim()}”.`} />
+                <SpeciesRows species={results} applied={applied} keys={keyed} onPick={pickFound} empty={`No species matches “${query.trim()}”.`} />
               </div>
             ) : (
               <>
@@ -621,7 +625,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                   <div className="flex items-end justify-between gap-3">
                     <Kicker>Common species</Kicker>
                     <button
-                      onClick={() => setKeysOpen(true)}
+                      onClick={() => setKeysUses(tagUses(card.site.observations, history ? null : new Set(), photos, tags))}
                       title="What each key tags, and how to change it"
                       className={`-mb-1 h-9 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`}
                     >
@@ -629,10 +633,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                     </button>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-2 gap-1.5">
-                    {favorites.map(
-                      (s, i) =>
-                        s && <Favorite key={speciesKey(s)} species={s} on={applied.has(speciesTag(s).key)} keycap={String(i + 1)} onClick={() => pickSpecies(s)} />,
-                    )}
+                    {common.map((s) => (
+                      <Favorite key={speciesKey(s)} species={s} on={applied.has(speciesTag(s).key)} keycap={keyOf(s, keyed)} onClick={() => pickSpecies(s)} />
+                    ))}
                   </div>
                 </div>
 
@@ -645,7 +648,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                     {blankName}
                     <span className="flex gap-1">
                       <Keycap>0</Keycap>
-                      {blankLetter && <Keycap>{blankLetter}</Keycap>}
+                      {blankKey && <Keycap>{blankKey}</Keycap>}
                     </span>
                   </button>
                   <label className="sm:col-span-2 min-[900px]:col-span-1 min-h-8 flex items-center gap-2 pl-1 text-small text-inkSoft cursor-pointer">
@@ -656,7 +659,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
                 <div role="group" aria-label="All species" className="flex flex-col gap-1.5">
                   <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
-                  <SpeciesRows species={pickable} applied={applied} letters={letters} onPick={pickSpecies} />
+                  <SpeciesRows species={pickable} applied={applied} keys={keyed} onPick={pickSpecies} />
                 </div>
               </>
             )}
@@ -666,17 +669,17 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ) : (
         <p className="p-8 text-body text-inkSoft">This upload has no photos.</p>
       )}
-      {keysOpen && <KeysDialog keys={keys} pickable={pickable} blankName={blankName} onClose={() => setKeysOpen(false)} />}
+      {keysUses && <KeysDialog keys={keys} pickable={pickable} uses={keysUses} blankName={blankName} onClose={() => setKeysUses(null)} />}
       {batch && (
         <BatchDialog
           what={batch.what}
           counts={batch.counts}
           oneBurst={!!batch.event}
           pickable={pickable}
-          favorites={favorites}
-          letters={letters}
+          common={common}
+          keys={keyed}
           blankName={blankName}
-          blankLetter={blankLetter}
+          blankKey={blankKey}
           onPick={applyBatch}
           onClose={() => setBatching(false)}
         />
