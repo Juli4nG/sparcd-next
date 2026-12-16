@@ -67,6 +67,7 @@ export function configFromEnv(env = process.env) {
     port: env.PORT && Number(env.PORT),
     maxBodyBytes: env.MAX_BODY_BYTES && Number(env.MAX_BODY_BYTES),
     maxBufferedBytes: env.MAX_BUFFERED_BYTES && Number(env.MAX_BUFFERED_BYTES),
+    tableCacheBytes: env.TABLE_CACHE_BYTES && Number(env.TABLE_CACHE_BYTES),
   };
 }
 
@@ -125,7 +126,7 @@ export async function createGate(input) {
   });
   await people.refresh();
   const decideDrop = makeDropbox({ upstream, people });
-  const labTagging = makeLabTagging({ upstream, people, settingsBucket, log });
+  const labTagging = makeLabTagging({ upstream, people, settingsBucket, log, tableBytes: config.tableCacheBytes });
   const api = makeApi({
     settingsBucket,
     people,

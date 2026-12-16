@@ -46,6 +46,7 @@ Environment variables, kept in a 0600 file:
 | `PORT` | `8787` | always bound to 127.0.0.1 |
 | `MAX_BODY_BYTES` | 256 MiB | one request body |
 | `MAX_BUFFERED_BYTES` | 512 MiB | all bodies in flight; per person a quarter, or one whole body if that is more |
+| `TABLE_CACHE_BYTES` | 192 MiB | owners' tables kept for lab tagging and area access; the least recently read owners go first |
 
 If the upstream's certificate chain fails, run with
 `NODE_OPTIONS=--use-system-ca`.

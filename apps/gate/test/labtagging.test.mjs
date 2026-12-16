@@ -36,7 +36,7 @@ const PEOPLE = {
 };
 
 /** lab tagging over stored objects (`bucket/key` → text, bytes or a function), with a clock to move. */
-function setup(objects = {}) {
+function setup(objects = {}, more = {}) {
   const store = { 'sparcd-next-settings/lab.json': ON, 'sparcd-next-ana/media.csv': MEDIA, 'sparcd-next-fay/media.csv': MEDIA, ...objects };
   const reads = [];
   const clock = { t: 1e12 };
@@ -54,7 +54,7 @@ function setup(objects = {}) {
     all: () => Object.values(PEOPLE).map((p) => ({ ...p, name: p.code.toUpperCase() })),
   };
   const options = { upstream, people, settingsBucket: 'sparcd-next-settings', now: () => clock.t };
-  const lab = makeLabTagging(options);
+  const lab = makeLabTagging({ ...options, ...more });
   const decideDrop = makeDropbox(options);
   const ask = async (who, op, key, { bucket = 'sparcd-next-ana', query = '', ...extra } = {}) => {
     const request = {
@@ -477,6 +477,26 @@ describe('the rebuilt deployments.csv', () => {
       assert.equal(rebuildDeployments(Buffer.from(text), 1), null);
     }
     assert.equal(rebuildDeployments(Buffer.from([0xff]), 1), null);
+  });
+
+  test('the tables kept stay within a byte budget, the owner read least recently going first', async () => {
+    const codes = ['ana', 'ben', 'eve'];
+    const { lab, reads } = setup(Object.fromEntries(codes.map((code) => [`sparcd-next-${code}/deployments.csv`, FILE])),
+      { tableBytes: 2 * FILE.length + 10 });
+    const read = (code) => lab.answer({ rebuilt: 'deployments.csv' }, `sparcd-next-${code}`, '');
+    const count = () => codes.map((code) => reads.filter((r) => r === `sparcd-next-${code}/deployments.csv`).length);
+    for (const code of ['ana', 'ben', 'ana']) await read(code);
+    assert.deepEqual(count(), [1, 1, 0]);
+    // A third owner is one too many, and Ben was read before Ana's second look.
+    await read('eve');
+    for (const code of ['ana', 'eve']) await read(code);
+    assert.deepEqual(count(), [1, 1, 1]);
+    await read('ben');
+    assert.deepEqual(count(), [1, 2, 1]);
+    for (const code of ['eve', 'ben']) await read(code);
+    assert.deepEqual(count(), [1, 2, 1]);
+    await read('ana');
+    assert.deepEqual(count(), [2, 2, 1]);
   });
 
   test('it is read with a cap, and refused once lab tagging is off', async () => {

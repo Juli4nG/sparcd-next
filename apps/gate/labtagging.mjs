@@ -24,6 +24,7 @@ const TAGS_PREFIX = 'tags/';
 const SETTINGS_MAX_BYTES = 1024 * 1024;
 const DEPLOYMENTS_MAX_BYTES = 8 * 1024 * 1024;
 export const MEDIA_MAX_BYTES = 64 * 1024 * 1024;
+const TABLE_BYTES = 192 * 1024 * 1024;
 const TTL_MS = 30_000;
 // The owner writes the files the gate filters by row. A row whose fields don't
 // line up with the header could be counted in an upload it isn't in.
@@ -95,7 +96,7 @@ function csvFile(name, body) {
   return { body, contentType: 'text/csv; charset=utf-8', etag: `"${etag}"` };
 }
 
-export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now }) {
+export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now, tableBytes = TABLE_BYTES }) {
   let lab = null;
 
   /** `{ usable, tagging, decimals, sites, shareLinks }`, with `sites` each exact site's area by locationID. */
@@ -160,19 +161,42 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     return newer !== null && test(newer);
   }
 
-  // The owner's tables as read, by `bucket/name`, for 30 s or until the gate
-  // carries a write of one: deployments.csv for everyone others may read, and
-  // media.csv and observations.csv for callers who see only some uploads. A read
-  // serves every request waiting on it, so no one request's signal stops it.
+  // The owners' tables as read, by bucket, then name, for 30 s or until the
+  // gate carries a write of one: deployments.csv for everyone others may read,
+  // and media.csv and observations.csv for callers who see only some uploads. A
+  // read serves every request waiting on it, so no one request's signal stops
+  // it. Past `tableBytes` held, the owners read least recently go first: the
+  // map keeps them in that order.
   const tables = new Map();
+  let held = 0;
+  function drop(bucket, name) {
+    const own = tables.get(bucket);
+    const entry = own?.get(name);
+    if (!entry) return;
+    held -= entry.size;
+    own.delete(name);
+    if (!own.size) tables.delete(bucket);
+  }
   function table(bucket, name) {
-    const path = `${bucket}/${name}`;
-    let entry = tables.get(path);
-    if (!entry || now() - entry.at >= TTL_MS) {
-      for (const [at, old] of tables) if (now() - old.at >= TTL_MS) tables.delete(at);
-      entry = { at: now(), read: (name === DEPLOYMENTS ? readDeployments : readRows)(upstream, bucket, name) };
-      entry.read.catch(() => { if (tables.get(path) === entry) tables.delete(path); });
-      tables.set(path, entry);
+    let entry = tables.get(bucket)?.get(name);
+    if (entry && now() - entry.at >= TTL_MS) entry = undefined;
+    if (!entry) for (const [owner, theirs] of tables) for (const [old, { at }] of theirs) if (now() - at >= TTL_MS) drop(owner, old);
+    const own = tables.get(bucket) ?? new Map();
+    tables.delete(bucket);
+    tables.set(bucket, own);
+    if (!entry) {
+      entry = { at: now(), size: 0, read: (name === DEPLOYMENTS ? readDeployments : readRows)(upstream, bucket, name) };
+      own.set(name, entry);
+      const kept = () => tables.get(bucket) === own && own.get(name) === entry;
+      entry.read.then((got) => {
+        if (!kept()) return;
+        entry.size = got?.size ?? 0;
+        held += entry.size;
+        for (const [owner, theirs] of tables) {
+          if (held <= tableBytes) break;
+          for (const old of [...theirs.keys()]) drop(owner, old);
+        }
+      }, () => { if (kept()) drop(bucket, name); });
     }
     return entry.read;
   }
@@ -218,7 +242,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     /** The gate just saw this bucket's `key` written. */
     forget(bucket, key) {
       if (key === 'media.csv') media.delete(bucket);
-      tables.delete(`${bucket}/${key}`);
+      drop(bucket, key);
     },
 
     /**
@@ -395,16 +419,16 @@ export function rebuildDeployments(bytes, decimals) {
 }
 
 /**
- * `{ rows, ambiguous }` of the owner's deployments.csv: the rows others may
- * read, and whether any two rows share a deploymentID. Null when unusable,
- * undefined when there is none.
+ * `{ rows, ambiguous, size }` of the owner's deployments.csv: the rows others
+ * may read, whether any two rows share a deploymentID, and the file's bytes.
+ * Null when unusable, undefined when there is none.
  */
 async function readDeployments(upstream, bucket, name) {
   const bytes = await readObject(upstream, bucket, name, DEPLOYMENTS_MAX_BYTES);
   const rows = bytes && deploymentRows(bytes);
   if (!rows) return rows;
   const ambiguous = new Set(rows.map((row) => row.deploymentID)).size !== rows.length;
-  return { rows: rows.filter(offered), ambiguous };
+  return { rows: rows.filter(offered), ambiguous, size: bytes.length };
 }
 
 /**
@@ -465,7 +489,7 @@ const isPublic = (row, at, mediaID) => row[at.filePublic] === 'true' && MEDIA_KE
 
 /**
  * media.csv or observations.csv as the owner stored it, row by row, for
- * callers who see only some uploads: `{ header, lines, deployments }`,
+ * callers who see only some uploads: `{ header, lines, deployments, size }`,
  * with each line's deploymentID at the same place. media.csv keeps only the
  * rows that authorize a photo (readMedia). Null for a file over the cap, one
  * that does not parse, or a media.csv with a photo in two public rows;
@@ -482,6 +506,8 @@ async function readRows(upstream, bucket, name) {
   const needed = isMedia ? ['mediaID', 'deploymentID', 'filePath', 'filePublic'] : ['deploymentID'];
   let header = null;
   let at = null;
+  // What the lines held take, at a byte a character, as for the text the apps write.
+  let size = 0;
   const lines = [];
   const deployments = [];
   const photos = [];
@@ -509,15 +535,17 @@ async function readRows(upstream, bucket, name) {
       const copy = flat(deploymentID);
       ids.set(copy, copy);
     }
-    lines.push(csvLine(row));
+    const line = csvLine(row);
+    size += line.length;
+    lines.push(line);
     deployments.push(ids.get(deploymentID));
   });
   if (!parsed || !header || new Set(photos).size !== photos.length) return null;
   if (hidden.size) {
     const keep = photos.map((id) => !hidden.has(id));
-    return { header, lines: lines.filter((_, i) => keep[i]), deployments: deployments.filter((_, i) => keep[i]) };
+    return { header, lines: lines.filter((_, i) => keep[i]), deployments: deployments.filter((_, i) => keep[i]), size };
   }
-  return { header, lines, deployments };
+  return { header, lines, deployments, size };
 }
 
 /**

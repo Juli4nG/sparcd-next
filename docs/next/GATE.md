@@ -258,6 +258,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     what the caller gets does, so an edit to rows they can't see never shows,
     and a matching `If-None-Match` gets a 304. The gate keeps each owner's
     tables for 30 s, and forgets one at once when it carries a write of it.
+    What it keeps of them stays under `TABLE_CACHE_BYTES`: past it, the
+    owners read least recently are dropped first and read again when asked.
   - With no allowed upload in that bucket, or no areas, a request gets the
     same refusal as any other there. A `lab.json` that can't be read or
     checked shuts area access, as it does lab tagging. A `media.csv` or
@@ -411,6 +413,7 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 | `PORT` | `8787` |
 | `MAX_BODY_BYTES` | `268435456` (256 MiB, the default): one request body; bigger is a 413 |
 | `MAX_BUFFERED_BYTES` | `536870912` (512 MiB, the default): all bodies held in memory at once. A person may hold a quarter of it, or one whole body if that is more; past that a PUT gets 503 `SlowDown` |
+| `TABLE_CACHE_BYTES` | `201326592` (192 MiB, the default): owners' `deployments.csv`, `media.csv` and `observations.csv` kept for lab tagging and area access, counted at a byte a character |
 
 Node uses its bundled CA list. If the upstream's certificate chain fails, run
 the gate with `NODE_OPTIONS=--use-system-ca`.
