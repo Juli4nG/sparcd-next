@@ -546,7 +546,8 @@ package.
   (GATE.md), so nothing is copied: no share package, no signed links, and no
   rows in the helper's own package. `media.csv` and `observations.csv` come as
   stored. `deployments.csv` is rebuilt for them: positions rounded, and no
-  `share:` rows.
+  `share:` rows. Another helper's tags file comes with only its rows on that
+  upload's photos that are offered to others; a helper's own comes as stored.
 - Only photos and videos with `filePublic=true`, no `human` observation and a
   `filePath` under `Media/<their own mediaID>/` are offered to others. A
   `human` observation counts whoever made it, the owner or any helper, and

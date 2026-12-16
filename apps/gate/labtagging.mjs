@@ -43,7 +43,7 @@ function wanted({ op, key, query }) {
   if (op === 'GetObject' || op === 'HeadObject') {
     if (TABLES.has(key)) return { kind: 'table' };
     const tags = LAB_TAGS_KEY.exec(key);
-    if (tags) return { kind: 'tags', deploymentID: tags[1] };
+    if (tags) return { kind: 'tags', deploymentID: tags[1], code: tags[2] };
     const photo = MEDIA_KEY.exec(key);
     return photo ? { kind: 'photo', mediaID: photo[1], name: photo[2] } : null;
   }
@@ -273,6 +273,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         if (!ok) return deny('that photo is not public');
       }
       if (want.kind === 'tags' && !seen(want.deploymentID)) return deny('that upload is not in your areas');
+      // Someone else's file may hold rows on photos the caller can't see. One's own stays as stored, as its ETag guards the next save.
+      if (want.kind === 'tags' && want.code !== person.code) return { allow: true, rebuilt: request.key, uploads };
       if (want.kind === 'write') {
         if (!seen(want.deploymentID)) return deny('that upload is not in your areas');
         if (!await inMedia(bucket, (t) => t.deployments.has(want.deploymentID))) return deny('no public photo is in that upload');
@@ -300,6 +302,17 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         });
         return { body: buildListing({ bucket, prefix, keys, commonPrefixes: [] }), contentType: 'application/xml' };
       }
+      const tags = LAB_TAGS_KEY.exec(rebuilt);
+      if (tags) {
+        const [file, table] = await Promise.all([readTags(upstream, bucket, rebuilt), mediaEntry(bucket).read]);
+        if (file === undefined) return undefined;
+        if (!file || !table || (uploads && table.ambiguous)) return null;
+        const { header, rows, at } = file;
+        const shown = (cells) => cells[at.deploymentID] === tags[1] && /^[0-9a-f]{64}$/.test(cells[at.mediaID])
+          && table.photos.get(packed(cells[at.mediaID]))?.deploymentID === tags[1];
+        const body = toCsv([header, ...rows.filter(shown)]);
+        return { body, contentType: 'text/csv; charset=utf-8', etag: tagOf(rebuilt, body) };
+      }
       const stored = await table(bucket, rebuilt);
       if (!stored) return stored;
       const { tagging, decimals, usable } = await settings();
@@ -322,21 +335,21 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
   };
 }
 
-/** The body of a settings file, or undefined when there is none. */
-async function readSetting(upstream, settingsBucket, key) {
-  const res = await upstream.send(upstream.url(settingsBucket, key));
+/** An object's body, null when it is over `max` bytes, undefined when there is none. */
+async function readObject(upstream, bucket, key, max) {
+  const res = await upstream.send(upstream.url(bucket, key));
   if (!res.ok) {
     await discardBody(res);
     if (res.status === 404) return undefined;
-    throw new Error(`GET ${settingsBucket}/${key} → ${res.status}`);
+    throw new Error(`GET ${bucket}/${key} → ${res.status}`);
   }
-  return readCapped(res, SETTINGS_MAX_BYTES);
+  return readCapped(res, max);
 }
 
 async function readLab(upstream, settingsBucket) {
   const [bytes, sites] = await Promise.all([
-    readSetting(upstream, settingsBucket, 'lab.json'),
-    readSetting(upstream, settingsBucket, 'access/sites.csv'),
+    readObject(upstream, settingsBucket, 'lab.json', SETTINGS_MAX_BYTES),
+    readObject(upstream, settingsBucket, 'access/sites.csv', SETTINGS_MAX_BYTES),
   ]);
   try {
     const { labTagging, sitePositionDecimals, shareLinks = 'everyone' } = bytes === undefined ? {} : checkLab(bytes ?? Buffer.alloc(0));
@@ -397,6 +410,26 @@ async function readDeployments(upstream, bucket, name) {
   if (!rows) return null;
   const ambiguous = new Set(rows.map((row) => row.deploymentID)).size !== rows.length;
   return { etag: res.headers.get('etag'), rows: rows.filter(offered), ambiguous };
+}
+
+/**
+ * A tags file as `{ header, rows, at }`, with `at` where its deploymentID and
+ * mediaID are. Null for one over the cap, that does not parse or lacks either
+ * column, undefined when there is none.
+ */
+async function readTags(upstream, bucket, key) {
+  const bytes = await readObject(upstream, bucket, key, LAB_TAGS_MAX_BYTES);
+  if (!bytes) return bytes;
+  let header;
+  let rows;
+  try {
+    [header = [], ...rows] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
+  const at = { deploymentID: header.indexOf('deploymentID'), mediaID: header.indexOf('mediaID') };
+  if (at.deploymentID < 0 || at.mediaID < 0 || new Set(header).size !== header.length) return null;
+  return { header, rows, at };
 }
 
 /** A row's position rounded, never claiming to be closer than it already did. What is no position is left out. */

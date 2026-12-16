@@ -5,7 +5,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { csvRows } from '../csv.mjs';
-import { DROP_CONTENT_TYPE, makeDropbox } from '../dropbox.mjs';
+import { DROP_CONTENT_TYPE, LAB_TAGS_MAX_BYTES, makeDropbox } from '../dropbox.mjs';
 import { areaOf, makeLabTagging } from '../labtagging.mjs';
 import { makeApi } from '../admin.mjs';
 import { makeRegistry } from '../people.mjs';
@@ -273,6 +273,42 @@ describe('filtered answers', () => {
     lab.forget('sparcd-next-ana', 'media.csv');
     write('sparcd-next-ana/observations.csv', 'no,deployment\n');
     assert.equal(await read('ben', 'observations.csv'), null);
+  });
+});
+
+describe("other people's tags files", () => {
+  const KEY = `tags/${TWO}/vic.csv`;
+  const KEPT = `v1,${TWO},${hex(2)},animal\n`;
+  const VIC = OBS_HEADER + KEPT
+    + `v2,${TWO},${hex(3)},animal\n` // a private photo
+    + `v3,${ONE},${hex(1)},animal\n` // another upload's row
+    + `v4,${TWO},${hex(4)},animal\n` // a public photo of another upload
+    + `v5,${TWO},${hex(9)},animal\n` // no photo at all
+    + `v6,${TWO},nope,animal\n`;
+
+  test('carry only their rows on that upload’s public photos, by GET and HEAD alike', async () => {
+    const { ask, read } = setup({ [`sparcd-next-ana/${KEY}`]: VIC });
+    for (const op of ['GetObject', 'HeadObject']) assert.equal((await ask('ben', op, KEY)).rebuilt, KEY, op);
+    assert.equal((await read('ben', KEY)).body, OBS_HEADER + KEPT);
+    const on = setup({ [`sparcd-next-ana/${KEY}`]: VIC, 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
+    assert.equal((await on.read('pat', KEY)).body, OBS_HEADER + KEPT);
+  });
+
+  test('one’s own comes as stored, as its ETag guards the next save, and an admin reads any as stored', async () => {
+    const { ask } = setup({ [`sparcd-next-ana/tags/${TWO}/ben.csv`]: VIC, [`sparcd-next-ana/${KEY}`]: VIC });
+    for (const op of ['GetObject', 'HeadObject']) {
+      assert.deepEqual(await ask('ben', op, `tags/${TWO}/ben.csv`), { allow: true }, op);
+      assert.deepEqual(await ask('eve', op, KEY), { allow: true }, op);
+    }
+  });
+
+  test('one over 20 MiB, that does not parse, or without deploymentID or mediaID is refused, and so is any while media.csv is', async () => {
+    for (const text of [`${VIC}"x`, 'observationID,mediaID\n', 'observationID,deploymentID\n', '', Buffer.from([0xff]),
+      VIC.padEnd(LAB_TAGS_MAX_BYTES + 1, '\n')]) {
+      assert.equal(await setup({ [`sparcd-next-ana/${KEY}`]: text }).read('ben', KEY), null, String(text).slice(0, 40));
+    }
+    assert.equal(await setup({ [`sparcd-next-ana/${KEY}`]: VIC, 'sparcd-next-ana/media.csv': `${MEDIA}"x` }).read('ben', KEY), null);
+    assert.equal(await setup().read('ben', `tags/${TWO}/zed.csv`), undefined);
   });
 });
 

@@ -180,8 +180,15 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `labTagging` is `true`, may, in another active person's bucket and never in
   the settings bucket:
   - GetObject and HeadObject of exactly `media.csv` and `observations.csv`, of
-    `tags/<deploymentID>/<code>.csv` (with its ETag), and of an authorized
-    photo, header-signed or presigned for at most 7,200 s.
+    `tags/<deploymentID>/<code>.csv`, and of an authorized photo,
+    header-signed or presigned for at most 7,200 s.
+    - Their own tags file comes as stored, with its ETag, which guards their
+      next save. Someone else's is answered by the gate: its header and only
+      its rows whose `deploymentID` is that upload's and whose `mediaID` is a
+      photo of that upload that `media.csv` authorizes, written out as CSV,
+      with the gate's own ETag (as under Area access). A file over 20 MiB,
+      one that doesn't parse or has no `deploymentID` or `mediaID` column,
+      and any while that `media.csv` is unusable, is refused.
     - A `media.csv` row authorizes its photo when it is `filePublic=true` and
       its `filePath` is `Media/<its own mediaID>/<name>`. Then exactly that
       `filePath` and the `thumb.jpg` and `view.jpg` beside it may be read. A
@@ -232,7 +239,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     kept only when it authorizes its photo as under lab tagging.
   - ListObjectsV2 with a prefix inside `tags/` and no delimiter: the keys of
     allowed uploads' tags files, in one page. GetObject and HeadObject of an
-    allowed upload's `tags/<deploymentID>/<code>.csv`, as stored.
+    allowed upload's `tags/<deploymentID>/<code>.csv`, as under lab tagging:
+    their own as stored, anyone else's filtered.
   - Photos: authorized as under lab tagging, and only in an allowed upload.
   - PutObject of their own `tags/<deploymentID>/<code>.csv`: only with
     `areaAccess` `tag`, for an allowed upload, under lab tagging's limits.
