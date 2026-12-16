@@ -161,6 +161,10 @@ export async function createGate(input) {
     });
   });
   server.on('clientError', (err, socket) => socket.destroy());
+  // Node's 300 s for a whole request would cut a slow upload at the same point on every try. This
+  // matches the Uploader's deadline for the biggest body (a minute plus 8 bytes a millisecond,
+  // primaryPutMs in apps/uploader/src/send/shards.ts); a body that stops arriving is the 408's.
+  server.requestTimeout = 60_000 + Math.ceil(config.maxBodyBytes / 8);
 
   async function handle(req, res) {
     // origin-form only, judged on the raw bytes: an absolute-form or `//host`

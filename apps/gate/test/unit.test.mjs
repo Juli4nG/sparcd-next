@@ -262,6 +262,10 @@ test('gate HTTP requests and responses', async (t) => {
     assert.deepEqual(puts, []);
   });
 
+  await t.test('gives a whole request as long as the Uploader gives its biggest upload, leaving stalls to the 408', () => {
+    assert.equal(gate.server.requestTimeout, 60_000 + Math.ceil(268435456 / 8));
+  });
+
   await t.test('a body shorter than its declared length stalls into 408; bytes past it are not body', async () => {
     const quick = await createGate({
       ...KEY, masterKey, dataKey: 'none', upstream: `http://127.0.0.1:${upstream.address().port}`,

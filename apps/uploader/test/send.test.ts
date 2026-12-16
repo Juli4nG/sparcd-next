@@ -449,4 +449,59 @@ describe('sendCard', () => {
     expect(second.cardHasPhotos).toBe(true);
     expect(rows(store)).toHaveLength(3);
   });
+
+  it('counts a photo storage can’t vouch for as not uploaded, never as uploaded without its row, and the next run picks it up', async () => {
+    const { store, session } = fakeSession();
+    const img2 = `Media/${sha('IMG_2.JPG')}`;
+    fault = (key) => (key === `${img2}/IMG_2.JPG` ? { error: new TypeError('Failed to fetch'), stored: true } : undefined);
+    const { listKeys } = session.bucket;
+    let checks = 0;
+    session.bucket.listKeys = async (prefix) => {
+      if (prefix !== `${img2}/`) return listKeys(prefix);
+      checks++;
+      throw new TypeError('Failed to fetch');
+    };
+    const files = [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')];
+    const first = await send(session, 'x_2026-11-17', files);
+    expect(checks).toBe(3);
+    expect(first.failed).toEqual([{ name: 'IMG_2.JPG', reason: 'connection' }]);
+    expect(rows(store).map((r) => r.split(',')[6])).toEqual(['IMG_1.JPG']);
+
+    fault = () => undefined;
+    puts.length = 0;
+    const second = await send(session, 'x_2026-11-17', files);
+    expect(puts).toEqual([]);
+    expect(second.failed).toEqual([]);
+    expect(rows(store).map((r) => r.split(',')[6]).sort()).toEqual(['IMG_1.JPG', 'IMG_2.JPG']);
+  });
+
+  it('looks in storage again when it couldn’t say at first', async () => {
+    const { store, session } = fakeSession();
+    const img2 = `Media/${sha('IMG_2.JPG')}`;
+    fault = (key) => (key === `${img2}/IMG_2.JPG` ? { error: new TypeError('Failed to fetch'), stored: true } : undefined);
+    const { listKeys } = session.bucket;
+    let checks = 0;
+    session.bucket.listKeys = async (prefix) => {
+      if (prefix === `${img2}/` && ++checks === 1) throw new TypeError('Failed to fetch');
+      return listKeys(prefix);
+    };
+    const outcome = await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')]);
+    expect(checks).toBe(2);
+    expect(outcome.failed).toEqual([]);
+    expect(rows(store)).toHaveLength(2);
+  });
+
+  it('keeps a checkpoint’s rows when its save fails, and saves them with the rest at the end', async () => {
+    const { store, session } = fakeSession();
+    const { putCached } = session.bucket;
+    let refused = 0;
+    session.bucket.putCached = async (key, text, value) => {
+      if (key === 'media.csv' && !refused++) throw new S3Error(503, 'S3 503');
+      await putCached(key, text, value);
+    };
+    const outcome = await send(session, 'x_2026-11-17', Array.from({ length: 60 }, (_, i) => sized(`IMG_${i}.JPG`, 1)));
+    expect(refused).toBeGreaterThan(1);
+    expect(outcome.failed).toEqual([]);
+    expect(rows(store)).toHaveLength(60);
+  });
 });

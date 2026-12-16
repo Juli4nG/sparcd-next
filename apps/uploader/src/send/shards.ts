@@ -16,7 +16,8 @@ const BASE_BACKOFF_MS = 500;
  * How long 443 gives one file before trying it again: a minute, plus the time
  * to send it at 8 KB a second, a slow uplink shared by every file in flight.
  * A request that stays connected without an answer would otherwise hold its
- * lane, and the whole upload, forever.
+ * lane, and the whole upload, forever. The gate gives a whole request as long
+ * as this gives the biggest body (requestTimeout in apps/gate/server.mjs).
  */
 export const primaryPutMs = (bytes: number) => 60_000 + Math.ceil(bytes / 8);
 
