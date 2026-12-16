@@ -58,16 +58,17 @@ export class KeysChanged extends Error {
 /**
  * Applies `edit` to the latest keys and writes them only if no one else wrote them since (If-Match), so two
  * open tabs don't erase each other's changes. On a clash it reads again and reapplies the same edit. While
- * there's no file yet, the edit goes onto `start`.
+ * there's no file yet, the edit goes onto the keys that start it, and is written only if there's still none
+ * (If-None-Match), so the first tab to start it wins.
  */
-export async function updateKeys(bucket: Bucket, edit: KeysEdit, start = NO_KEYS): Promise<SavedKeys> {
+export async function updateKeys(session: Session, edit: KeysEdit): Promise<SavedKeys> {
   for (let attempt = 1; ; attempt++) {
-    const got = await bucket.getTagged(KEYS_FILE);
-    const latest = got ? (parseKeys(got.text) ?? NO_KEYS) : start;
+    const got = await session.bucket.getTagged(KEYS_FILE);
+    const latest = got ? (parseKeys(got.text) ?? NO_KEYS) : await startingKeys(session);
     const text = JSON.stringify(edit(latest));
     const next = parseKeys(text);
     if (!next) throw new KeysChanged(latest);
-    if (await bucket.putTextIf(KEYS_FILE, text, got?.etag ?? null)) return next;
+    if (await session.bucket.putTextIf(KEYS_FILE, text, got?.etag ?? null)) return next;
     if (attempt === ATTEMPTS) throw new Error('tagger-keys.json kept changing');
   }
 }
@@ -83,7 +84,8 @@ type KeysState = { keys: SavedKeys; problem: SaveProblem };
  * the next edit, from this upload or another. One that no longer applies is dropped.
  */
 class KeysStore {
-  private state: KeysState;
+  private file = NO_KEYS;
+  private state: KeysState = { keys: NO_KEYS, problem: null };
   private queue: KeysEdit[] = [];
   private running: Promise<void> | null = null;
   private problem: SaveProblem = null;
@@ -91,13 +93,7 @@ class KeysStore {
   /** Goes up with each file this store learns of by saving, so a read that started before can't undo it. */
   version = 0;
 
-  constructor(
-    private readonly bucket: Bucket,
-    private file: SavedKeys,
-    private readonly start: SavedKeys,
-  ) {
-    this.state = { keys: file, problem: null };
-  }
+  constructor(private readonly session: Session) {}
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -123,7 +119,7 @@ class KeysStore {
     let problem: SaveProblem = null;
     while (this.queue.length) {
       try {
-        this.file = await updateKeys(this.bucket, this.queue[0], this.start);
+        this.file = await updateKeys(this.session, this.queue[0]);
       } catch (err) {
         if (!(err instanceof KeysChanged)) {
           problem = 'failed';
@@ -151,33 +147,27 @@ export type LoadedKeys = KeysStore;
 
 const stores = new WeakMap<Bucket, KeysStore>();
 
-/** The person's keys for this sign-in, read again as each upload opens. Reading them never stops tagging. */
+/**
+ * The person's keys for this sign-in, read again as each upload opens, and started the first time there's no
+ * file. Reading them never stops tagging: one that fails leaves the keys as they were.
+ */
 export async function loadKeys(session: Session): Promise<LoadedKeys> {
-  const had = stores.get(session.bucket);
-  const version = had?.version ?? 0;
-  const got = await stored(session).catch(() => null);
-  if (had) {
-    if (got) had.read(got.file, version);
-    return had;
-  }
-  const store = new KeysStore(session.bucket, got?.file ?? NO_KEYS, got?.start ?? NO_KEYS);
-  stores.set(session.bucket, store);
+  // Registered before anything is read, so two uploads opening at once share one store and its unsaved edits.
+  let store = stores.get(session.bucket);
+  if (!store) stores.set(session.bucket, (store = new KeysStore(session)));
+  const version = store.version;
+  const file = await session.bucket
+    .getText(KEYS_FILE)
+    .then((text) => (text === null ? updateKeys(session, (k) => k) : (parseKeys(text) ?? NO_KEYS)))
+    .catch(() => null);
+  if (file) store.read(file, version);
   return store;
 }
 
-/**
- * tagger-keys.json, or, the first time, what starts it: keys.json's keys, with this computer's old number
- * keys when keys.json has none. The start is written only where there's still no file (If-None-Match).
- */
-async function stored(session: Session): Promise<{ file: SavedKeys; start: SavedKeys }> {
-  const text = await session.bucket.getText(KEYS_FILE);
-  if (text !== null) return { file: parseKeys(text) ?? NO_KEYS, start: NO_KEYS };
+/** What tagger-keys.json starts from: keys.json's keys, with this computer's old number keys when keys.json has none. */
+async function startingKeys(session: Session): Promise<SavedKeys> {
   const old = parseKeys((await session.bucket.getText(OLD_FILE)) ?? '');
-  const start = { numbers: old?.numbers.length ? old.numbers : await oldLayout(session), letters: old?.letters ?? {} };
-  // Another tab may have started the file first, and then that's the one. A write that fails leaves no file,
-  // and the next change starts it from `start`.
-  const beaten = await session.bucket.putTextIf(KEYS_FILE, JSON.stringify(start), null).then((wrote) => !wrote, () => false);
-  return beaten ? stored(session) : { file: start, start };
+  return { numbers: old?.numbers.length ? old.numbers : await oldLayout(session), letters: old?.letters ?? {} };
 }
 
 /**

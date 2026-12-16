@@ -15,7 +15,6 @@
 
 ## Deferred from Taggers, site grants and dates
 
-- The gate takes a Tagger's keys as `tagger-keys.json`, but the Tagger here still writes `keys.json`, so a Tagger's key changes save only once the move to `tagger-keys.json` lands.
 - The Explorer and the Tagger don't say that a person with dates sees only photos taken in them; show the range where the data is.
 - A Tagger has no end-to-end test through the gate and the Tagger; add a Playwright case that tags an upload as one.
 - Keeping each row's day and photo for filtered views adds about 14 MiB of peak heap to a filtered read of 50,000 photos and 25,000 observations (93 to 108 MiB in the gate test); keep days only once a caller with dates asks.
@@ -25,3 +24,7 @@
 - A listing of someone's `tags/` comes in one page and ignores `max-keys`, `start-after` and `continuation-token`. Page it if an owner's tags files pass a thousand.
 - A listing of `tags/` and a later GET or HEAD of a tags file can see two versions of it, so a file listed may answer 404 once its last visible row is gone. The Tagger reads that as no file.
 - The filtered `sites.csv` trusts the stored file's header to name `locationID` and `deploymentGroups`, since settings writes check it; refuse a file without them.
+
+## Deferred from the species-first keys
+
+- Opening the Tagger first in a new browser starts `tagger-keys.json` without the number keys another browser still keeps only in its local storage; bring them in when that browser next opens the Tagger and the file has no number keys.
