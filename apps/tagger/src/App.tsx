@@ -236,7 +236,6 @@ function CardScreen({ session, about, species, keys, card, back, queue, helpers 
   const tagging = useTagging(session, about, card);
   return (
     <SimpleTag
-      session={session}
       species={species}
       savedKeys={keys}
       card={card}

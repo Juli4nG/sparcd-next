@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { type Media, type Session, type Species } from '@sparcd/bucket';
+import { type Media, type Species } from '@sparcd/bucket';
 import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
@@ -54,7 +54,6 @@ export type QueueStep = { at: number; total: number; next: string | null; onNext
  * photos, offered on untagged ones. `actions` sit in the top bar; `note` is a line under it.
  */
 type Props = {
-  session: Session;
   species: Species[];
   card: Card;
   title: string;
@@ -348,8 +347,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     const key = e.repeat ? null : keyPressed(e);
     if (key === '0') apply(NOTHING);
     else if (key && keyed.has(key)) pressKey(keyed.get(key));
-    // On a video the arrows seek.
-    else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
     else if (e.key === 'ArrowRight') go(focus + 1);
     else if (e.key === 'ArrowLeft') go(focus - 1);
     else if (e.key === '/') filterInput.current?.focus();

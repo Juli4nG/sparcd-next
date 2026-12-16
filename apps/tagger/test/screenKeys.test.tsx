@@ -49,7 +49,7 @@ function Screen({ loaded }: { loaded: LoadedKeys }) {
     status: 'idle',
     saveNow: () => {},
   } as Tagging;
-  return <SimpleTag session={session} species={species} card={card} title="Owl" phoneTitle="Owl" tagging={tagging} back="#" savedKeys={loaded} />;
+  return <SimpleTag species={species} card={card} title="Owl" phoneTitle="Owl" tagging={tagging} back="#" savedKeys={loaded} />;
 }
 
 let session: Awaited<ReturnType<typeof signIn>>;
