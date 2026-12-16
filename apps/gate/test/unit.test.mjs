@@ -262,18 +262,25 @@ test('gate HTTP requests and responses', async (t) => {
     assert.deepEqual(puts, []);
   });
 
-  await t.test('a refusal made before the body is read hangs up instead of waiting for the body', async () => {
-    // 200 MB declared, four bytes sent, no login: draining it would let anyone hold the connection.
-    const head = [`PUT ${bucket}/big.bin HTTP/1.1`, 'host: gate.test', 'content-length: 200000000', '', ''].join('\r\n');
-    const socket = connect(port, '127.0.0.1', () => socket.write(`${head}0123`));
-    socket.on('error', () => {});
-    let text = '';
-    socket.on('data', (d) => { text += d; });
-    const closed = await Promise.race([once(socket, 'close').then(() => true), delay(2000).then(() => false)]);
-    socket.destroy();
-    assert.equal(closed, true);
-    assert.match(text, /^HTTP\/1.1 403 /);
-    assert.match(text, /\r\nConnection: close\r\n/i);
+  await t.test('a refusal made before the body is read waits a moment for the body, not for all of it', async () => {
+    const quick = await createGate({ ...gateConfig, lingerMs: 300 });
+    try {
+      const to = await quick.listen(0);
+      // 200 MB declared and no login, then a byte every 100 ms: draining it all would let anyone hold the connection.
+      const head = [`PUT ${bucket}/big.bin HTTP/1.1`, 'host: gate.test', 'content-length: 200000000', '', ''].join('\r\n');
+      const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
+      const drip = setInterval(() => socket.writable && socket.write('x'), 100);
+      socket.on('error', () => {});
+      let text = '';
+      socket.on('data', (d) => { text += d; });
+      const closed = await Promise.race([once(socket, 'close').then(() => true), delay(2000).then(() => false)]);
+      clearInterval(drip);
+      socket.destroy();
+      assert.equal(closed, true);
+      assert.match(text, /^HTTP\/1.1 403 /);
+    } finally {
+      await quick.close();
+    }
   });
 
   await t.test("a body must arrive in time, and only an upload of one's own photo gets as long as the Uploader gives it", async () => {

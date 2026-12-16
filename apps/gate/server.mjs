@@ -81,6 +81,7 @@ export function withDefaults(input) {
     maxBufferedBytes: 536870912,
     bodyIdleMs: 10000,
     receiveMs: 300000,
+    lingerMs: 5000,
     pollMs: 5000,
     staleMs: 30000,
     ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v !== '')),
@@ -169,11 +170,17 @@ export async function createGate(input) {
   async function handle(req, res) {
     const unread = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
     const deadline = unread ? receiveBy(req, res, config.receiveMs) : () => {};
-    // Draining the body after a refusal would let anyone hold the connection by trickling it.
+    // Draining a refused body to its end would let anyone hold the connection by trickling it, and
+    // closing at once resets a client still sending before it reads the answer. What arrives is
+    // dropped, and a body still arriving lingerMs after the answer is cut off.
     const closeAfter = () => {
       if (!unread) return;
-      res.setHeader('Connection', 'close');
-      res.on('finish', () => req.destroy());
+      res.on('finish', () => {
+        if (req.complete) return;
+        const cut = setTimeout(() => req.destroy(), config.lingerMs);
+        req.once('end', () => clearTimeout(cut));
+        req.once('close', () => clearTimeout(cut));
+      });
     };
 
     // origin-form only, judged on the raw bytes: an absolute-form or `//host`
@@ -274,7 +281,8 @@ export async function createGate(input) {
         account = budget.open(verified.accessKeyId, perKeyCap);
         const read = await readBody(req, maxBody, account, config.bodyIdleMs);
         const refuseBody = (status, code, message) => {
-          closeAfter();
+          res.setHeader('Connection', 'close');
+          res.on('finish', () => req.destroy());
           return isApi ? respondJson(res, status, { error: message }) : respondXml(res, status, code, message);
         };
         if (read.error === 'too-large') return refuseBody(413, 'EntityTooLarge', tooLarge);
