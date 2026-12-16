@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
 import { SPEEDS, bufferedEnd, controlsRect, formatTime, fractionAt, rememberSpeed, rememberedSpeed, speedLabel, stepSpeed } from './videoControls';
 
 const IDLE_MS = 2500;
@@ -22,6 +22,8 @@ type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitS
 export function VideoPlayer({ src, poster, label, filter, onError }: { src: string; poster?: string; label: string; filter?: string; onError?: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const video = useRef<IosVideo>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
   const [paused, setPaused] = useState(true);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -110,6 +112,10 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
   };
   const canFull = document.fullscreenEnabled || !!video.current?.webkitSupportsFullscreen;
   const known = duration > 0 && Number.isFinite(duration);
+  // A seek bar that turns off under the keyboard would leave focus on nothing a key can use.
+  useEffect(() => {
+    if (!known && document.activeElement === bar.current) playButton.current?.focus();
+  }, [known]);
 
   const seekAt = (e: PointerEvent<HTMLDivElement>) => seek(fractionAt(e.clientX, e.currentTarget.getBoundingClientRect()) * video.current!.duration);
   const onBarDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -124,7 +130,7 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
     wake();
   };
   const onBarKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!known || e.ctrlKey || e.metaKey || e.altKey) return;
     const v = video.current!;
     const by = { ArrowLeft: -STEP_S, ArrowDown: -STEP_S, ArrowRight: STEP_S, ArrowUp: STEP_S, PageDown: -PAGE_S, PageUp: PAGE_S }[e.key];
     if (by !== undefined) seek(v.currentTime + by);
@@ -195,6 +201,7 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
         >
           {/* Until the length is known there is nowhere to seek to. */}
           <div
+            ref={bar}
             role="slider"
             tabIndex={known ? 0 : undefined}
             aria-label="Seek"
@@ -217,7 +224,7 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
             </div>
           </div>
           <div className="flex items-center gap-1">
-            <Control label={paused ? 'Play' : 'Pause'} onClick={toggle}>
+            <Control label={paused ? 'Play' : 'Pause'} onClick={toggle} focusRef={playButton}>
               {paused ? <path d="M6 3.5 16.5 10 6 16.5z" /> : <path d="M5 4h3.5v12H5zM11.5 4H15v12h-3.5z" />}
             </Control>
             <span className="px-1 font-mono text-small whitespace-nowrap">
@@ -254,9 +261,10 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
 }
 
 /** `off` keeps the button in the Tab order, so focus stays put when the speed reaches an end. */
-function Control({ label, off, onClick, children }: { label: string; off?: boolean; onClick: () => void; children: ReactNode }) {
+function Control({ label, off, onClick, focusRef, children }: { label: string; off?: boolean; onClick: () => void; focusRef?: Ref<HTMLButtonElement>; children: ReactNode }) {
   return (
     <button
+      ref={focusRef}
       type="button"
       aria-label={label}
       title={label}

@@ -216,6 +216,26 @@ it('keeps the seek bar off until the length is known and finite', () => {
   expect(off()).toEqual([0, null, '30', '0:00 of 0:30']);
 });
 
+it('hands focus to Play when the seek bar turns off under it, and then leaves its keys to the page', () => {
+  render(<VideoPlayer src="a.mp4" label="Video" />);
+  loaded();
+  act(() => bar().focus());
+  Object.defineProperty(proto, 'duration', { configurable: true, get: () => NaN });
+  loaded();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Play' }));
+  const page: string[] = [];
+  const onKey = (e: KeyboardEvent) => page.push(e.key);
+  window.addEventListener('keydown', onKey);
+  try {
+    fireEvent.keyDown(bar(), { key: ' ' });
+    fireEvent.keyDown(bar(), { key: 'ArrowRight' });
+  } finally {
+    window.removeEventListener('keydown', onKey);
+  }
+  expect(video().paused).toBe(true);
+  expect(page).toEqual([' ', 'ArrowRight']);
+});
+
 it('pausing while a new link loads keeps it from playing on', () => {
   const { rerender } = render(<VideoPlayer src="a.mp4?sig=1" label="Video" />);
   loaded();
