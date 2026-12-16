@@ -313,6 +313,11 @@ export async function createGate(input) {
       settingsBucket: config.settingsBucket,
       ifNoneMatch: signedHeader('if-none-match'),
     });
+    // A share link is the share's files in the owner's own bucket; a helper's tags back are dropbox.mjs's.
+    if (verdict.allow && op === 'PutObject' && bucket === ownBucket(person.code)
+        && (key === 'shares.json' || key.startsWith('shared/')) && !(await labTagging.mayShare(person))) {
+      return denied('in this lab only admins make share links');
+    }
     if (verdict.reason === NOT_YOURS) {
       const request = {
         op, bucket, key,

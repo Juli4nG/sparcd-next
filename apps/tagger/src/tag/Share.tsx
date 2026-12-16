@@ -8,9 +8,10 @@ type Link = { id: string; link: string; ends: number };
 
 export const endDate = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 
-/** The owner's Share button on one of their uploads, and the dialog that makes and lists its links. */
+/** The owner's Share button on one of their uploads, and the dialog that makes and lists its links. None for someone the lab doesn't let make links. */
 export function ShareButton({ session, about, deployment }: { session: Session; about: About; deployment: Deployment }) {
   const [open, setOpen] = useState(false);
+  if (!session.canShare) return null;
   return (
     <>
       <button

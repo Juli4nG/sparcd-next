@@ -252,6 +252,8 @@ export type Session = {
   admin: boolean;
   /** May upload, tag and share. False for a login that only views data (GATE.md, `canUpload`). */
   canUpload: boolean;
+  /** May make share links. Lab settings can keep them to admins; without a gate, or with one from before that, anyone may. */
+  canShare: boolean;
   /** A signed call to one of the gate's own endpoints, such as `/-/lab`. */
   gate: (path: string, options?: SendOptions) => Promise<Response>;
   /** Signs requests as this sign-in, for the gate's extra upload ports. */
@@ -346,7 +348,7 @@ export async function signIn(config: Config, login: string, password: string): P
   login = login.trim().toLowerCase();
   password = password.trim();
   const connection = new Connection(config.endpoint, config.region, login, password);
-  let who: { name: string; code: string; bucket: string; settingsBucket: string; admin?: boolean; canUpload?: boolean };
+  let who: { name: string; code: string; bucket: string; settingsBucket: string; admin?: boolean; canUpload?: boolean; canShare?: boolean };
   if (config.gate) {
     who = await (await ok(await connection.send('/-/whoami'))).json();
   } else {
@@ -360,6 +362,7 @@ export async function signIn(config: Config, login: string, password: string): P
     settings: new Bucket(connection, who.settingsBucket),
     admin: who.admin === true,
     canUpload: who.canUpload !== false,
+    canShare: who.canShare !== false,
     gate: async (path, options) => (config.gate ? connection.send(path, options) : new Response(null, { status: 404 })),
     signer: connection.aws,
   };

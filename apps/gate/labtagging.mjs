@@ -3,7 +3,8 @@
 // stored and tags anyone's uploads; everyone, while lab.json turns lab tagging
 // on; and a person with areas, who sees the owner's uploads in those areas and
 // nothing else (GATE.md, Area access). Everything else in another person's
-// bucket stays refused, or is left to dropbox.mjs.
+// bucket stays refused, or is left to dropbox.mjs. Also the gate's one reader
+// of lab.json, so share links follow its `shareLinks`.
 
 import { createHash } from 'node:crypto';
 
@@ -32,8 +33,9 @@ const DEPLOYMENT_COLUMNS = ('deploymentID,locationID,locationName,latitude,longi
   + 'cameraHeading,detectionDistance,timestampIssues,baitUse,featureType,habitat,deploymentGroups,deploymentTags,'
   + 'deploymentComments').split(',');
 
-// `usable` false: lab.json can't be read or checked, so nobody but an admin gets in.
-const OFF = { usable: false, tagging: false, decimals: undefined, sites: new Map() };
+// `usable` false: lab.json can't be read or checked, so nobody but an admin gets
+// in or makes share links. No lab.json at all is every default.
+const OFF = { usable: false, tagging: false, decimals: undefined, sites: new Map(), shareLinks: 'admins' };
 
 /** What another person's bucket could allow this request, or null. */
 function wanted({ op, key, query }) {
@@ -89,7 +91,7 @@ function tagOf(...parts) {
 export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now }) {
   let lab = null;
 
-  /** `{ usable, tagging, decimals, sites }`, with `sites` each exact site's area by locationID. */
+  /** `{ usable, tagging, decimals, sites, shareLinks }`, with `sites` each exact site's area by locationID. */
   function settings() {
     if (!lab || now() - lab.at >= TTL_MS) {
       const entry = { at: now() };
@@ -171,11 +173,29 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
   }
 
   return {
-    settings,
     /** The lab's areas: every `area:` group in its exact site list. */
     async areas() {
       return new Set([...(await settings()).sites.values()].filter((area) => area !== null));
     },
+
+    /**
+     * Whether this person may tag other people's uploads: an admin always,
+     * everyone while lab.json turns lab tagging on, and a person who tags their
+     * areas. A login that can't upload writes no tags file, whatever else it may do.
+     */
+    async mayTag(person) {
+      if (person.canUpload === false) return false;
+      if (person.admin === true) return true;
+      const lab = await settings();
+      return lab.tagging || (lab.usable && (person.areas ?? []).length > 0 && person.areaAccess === 'tag');
+    },
+
+    /** Whether this person may make share links: `shares.json` and `shared/` in their own bucket. */
+    async mayShare(person) {
+      if (person.canUpload === false) return false;
+      return person.admin === true || (await settings()).shareLinks !== 'admins';
+    },
+
     /** The gate just saw lab.json or the site list written. */
     forgetLab() { lab = null; },
     /** The gate just saw this bucket's `key` written. */
@@ -307,8 +327,8 @@ async function readLab(upstream, settingsBucket) {
     readSetting(upstream, settingsBucket, 'access/sites.csv'),
   ]);
   try {
-    const { labTagging, sitePositionDecimals } = bytes === undefined ? {} : checkLab(bytes ?? Buffer.alloc(0));
-    return { usable: true, tagging: labTagging === true, decimals: sitePositionDecimals, sites: siteAreas(sites) };
+    const { labTagging, sitePositionDecimals, shareLinks = 'everyone' } = bytes === undefined ? {} : checkLab(bytes ?? Buffer.alloc(0));
+    return { usable: true, tagging: labTagging === true, decimals: sitePositionDecimals, sites: siteAreas(sites), shareLinks };
   } catch {
     return OFF;
   }

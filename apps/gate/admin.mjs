@@ -83,12 +83,11 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
             settingsBucket,
             admin: person.admin === true,
             ...access(person),
+            canShare: await labTagging.mayShare(person),
           },
         };
       case 'lab': {
-        const { canUpload, areas, areaAccess } = access(person);
-        // A login that only views writes no tags file, whatever else it may do.
-        const tagging = canUpload && ((await labTagging.settings()).tagging || person.admin === true || (areas.length > 0 && areaAccess === 'tag'));
+        const tagging = await labTagging.mayTag(person);
         const readable = (await labTagging.readable(person))
           .map(({ code, name }) => ({ code, name, bucket: ownBucket(code) }))
           .sort((a, b) => a.name.localeCompare(b.name) || (a.code < b.code ? -1 : 1));

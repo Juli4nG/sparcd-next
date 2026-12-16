@@ -79,9 +79,12 @@ with the real SHA-256 of the body in `x-amz-content-sha256` (of the empty body
 for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
 
 - `GET /-/whoami` →
-  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false, "canUpload": true, "areas": [], "areaAccess": "view" }`.
-  The apps use this as their sign-in check. The last three are the person
-  record's, with their defaults (People and buckets).
+  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false, "canUpload": true, "areas": [], "areaAccess": "view", "canShare": true }`.
+  The apps use this as their sign-in check. `canUpload`, `areas` and
+  `areaAccess` are the person record's, with their defaults (People and
+  buckets). `canShare` is whether this person may make share links: false
+  when `canUpload` is `false`, and for someone who isn't an admin while
+  lab.json's `shareLinks` is `admins` (**Share links**, below).
 - `GET /-/lab` → `{ "tagging": true, "people": [{ "code", "name", "bucket" }] }`:
   whose packages this person may read besides their own, by name.
   - An admin gets every other person, paused ones too.
@@ -134,7 +137,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 
 | bucket | allowed |
 | --- | --- |
-| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject |
+| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below) |
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/` |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
 | another active person's `sparcd-next-<code>`, with `labTagging` on | the reads and the one write under **Lab tagging** (below) |
@@ -167,8 +170,15 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 
   Each save overwrites that key. GET, HEAD and listing of the drop box stay
   refused; its owner reads it through the own-bucket rules.
-- **Lab tagging.** While lab.json's `labTagging` is `true`, an active person
-  may, in another active person's bucket and never in the settings bucket:
+- **Share links.** While lab.json's `shareLinks` is `admins`, a person who
+  isn't an admin is refused a PutObject of `shares.json` or of any key under
+  `shared/` in their own bucket. A login with `canUpload` `false` makes none
+  whatever `shareLinks` says (below). Links made before keep working until
+  they expire, and helpers' tags still come back through them, since a drop
+  box is a write into another person's bucket.
+- **Lab tagging.** An admin always, and any active person while lab.json's
+  `labTagging` is `true`, may, in another active person's bucket and never in
+  the settings bucket:
   - GetObject and HeadObject of exactly `media.csv` and `observations.csv`, of
     `tags/<deploymentID>/<code>.csv` (with its ETag), and of an authorized
     photo, header-signed or presigned for at most 7,200 s.
@@ -197,12 +207,14 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `<deploymentID>` in those keys matches
   `^[a-z0-9]+(-[a-z0-9]+)*_\d{4}-\d{2}-\d{2}$`. The gate keeps `lab.json`'s
   settings, the exact site list's areas and each owner's authorized photos for
-  30 s, so turning lab tagging off, or tagging a photo Human, takes effect
-  within 30 s, and at once when the gate itself carried the save. A photo or
-  deployment missing from a copy more than 2 s old is looked for once more,
-  with at most one such read at a time per bucket. A `lab.json` that can't be
-  read, or that `settings put` would refuse, counts as off; a `media.csv` over
-  64 MiB or that doesn't parse refuses every photo of that bucket.
+  30 s, so turning lab tagging off, keeping share links to admins, or tagging
+  a photo Human takes effect within 30 s, and at once when the gate itself
+  carried the save. A photo or deployment missing from a copy more than 2 s
+  old is looked for once more, with at most one such read at a time per
+  bucket. A `lab.json` that can't be read, or that `settings put` would
+  refuse, counts as lab tagging off and share links for admins only; a
+  `media.csv` over 64 MiB or that doesn't parse refuses every photo of that
+  bucket.
 - **Area access.** While `labTagging` is off, a person whose record has
   `areas` may read another active person's uploads in those areas, and with
   `areaAccess` `tag` tag them. Nothing is copied: the gate answers filtered
@@ -340,10 +352,11 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 | `encrypt-stored` | encrypts objects stored before `DATA_KEY` was set; safe to repeat |
 
 - `settings put` checks every file before writing any. JSON must parse,
-  `lab.json`'s `sitePositionDecimals` is a whole number from 0 to 5 and its
-  `volunteerSites` and `labTagging` are `true` or `false`. Every site has its
-  own `locationID` of the FORMAT.md form and a position that is a number in
-  range. `species.json` is a list whose entries each have their own `name` and
+  `lab.json`'s `sitePositionDecimals` is a whole number from 0 to 5, its
+  `volunteerSites` and `labTagging` are `true` or `false`, and its
+  `shareLinks` is `everyone` or `admins`. Every site has its own `locationID`
+  of the FORMAT.md form and a position that is a number in range.
+  `species.json` is a list whose entries each have their own `name` and
   `scientificName`, a `keyBinding` that is one character or null, and an
   `observationType` that is absent or one of FORMAT.md's four.
 - It stores `sites.csv` exactly as given at `access/sites.csv`, then

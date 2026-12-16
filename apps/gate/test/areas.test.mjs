@@ -281,10 +281,10 @@ describe('the endpoints', () => {
     const { call } = setup();
     assert.deepEqual((await call('pat', 'whoami')).json, {
       name: 'Pat', code: 'pat', bucket: 'sparcd-next-pat', settingsBucket: 'sparcd-next-settings', admin: false,
-      canUpload: false, areas: ['Area 1'], areaAccess: 'view',
+      canUpload: false, areas: ['Area 1'], areaAccess: 'view', canShare: false,
     });
     const vic = (await call('vic', 'whoami')).json;
-    assert.deepEqual([vic.canUpload, vic.areas, vic.areaAccess], [true, [], 'view']);
+    assert.deepEqual([vic.canUpload, vic.areas, vic.areaAccess, vic.canShare], [true, [], 'view', true]);
   });
 
   test('/-/lab lists whose uploads each may read, and whether they tag', async () => {

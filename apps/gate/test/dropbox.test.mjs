@@ -18,7 +18,7 @@ const MiB = 1024 * 1024;
 
 test('a helper may drop their own tags file into a live share, and nothing else', async (t) => {
   const masterKey = Buffer.alloc(32, 9).toString('base64');
-  const secrets = { ana: 'maple-river-stone-cloud', ben: 'oak-lake-fern-hill' };
+  const secrets = { ana: 'maple-river-stone-cloud', ben: 'oak-lake-fern-hill', kim: 'pine-moss-reed-dune' };
   const master = await loadMasterKey(masterKey);
   const live = (id = LIVE) => ({ id, expiresAt: new Date(Date.now() + DAY).toISOString() });
   const valid = JSON.stringify({ shares: [live(), { id: EXPIRED, expiresAt: new Date(Date.now() - DAY).toISOString() }] });
@@ -26,6 +26,7 @@ test('a helper may drop their own tags file into a live share, and nothing else'
   const people = {
     ana: { status: 'active', wrappedSecret: await wrapSecret(master, secrets.ana) },
     ben: { status: 'active', wrappedSecret: await wrapSecret(master, secrets.ben) },
+    kim: { status: 'active', admin: true, wrappedSecret: await wrapSecret(master, secrets.kim) },
     fay: { status: 'paused' },
     cal: { status: 'active' },
     ivy: { status: 'active' },
@@ -55,8 +56,10 @@ test('a helper may drop their own tags file into a live share, and nothing else'
     }
     const person = /\/access\/people\/(\w+)\.json$/.exec(url.pathname)?.[1];
     if (person) return res.end(JSON.stringify(people[person]));
+    // Share links are kept to admins throughout: helpers' tags still come back.
+    if (url.pathname === '/sparcd-next-settings/lab.json') return res.end('{"title":"t","shareLinks":"admins"}');
     const owner = /^\/sparcd-next-(\w+)\/shares\.json$/.exec(url.pathname)?.[1];
-    if (owner) {
+    if (owner && req.method === 'GET') {
       reads.set(owner, (reads.get(owner) ?? 0) + 1);
       if (owner !== 'cal') return res.end(sharesOf[owner]);
       // Never ends: only the cap stops the read.
@@ -239,6 +242,23 @@ test('a helper may drop their own tags file into a live share, and nothing else'
   await t.test('the helper cannot read, check or list the drop box', async () => {
     for (const method of ['GET', 'HEAD']) assert.equal((await call('ben', method, drop)).status, 403, method);
     assert.equal((await call('ben', 'GET', '/sparcd-next-ana?list-type=2&prefix=shared%2F')).status, 403);
+  });
+
+  await t.test('with share links kept to admins, a volunteer writes no share files of their own, an admin does, and whoami says so', async () => {
+    for (const path of ['/sparcd-next-ben/shares.json', `/sparcd-next-ben/shared/${LIVE}/datapackage.json`, `/sparcd-next-ben/shared/${LIVE}/tags/ben.csv`]) {
+      const res = await put('ben', path);
+      assert.equal(res.status, 403, path);
+      assert.match(res.text, /only admins make share links/, path);
+    }
+    for (const path of ['/sparcd-next-ben/observations.csv', '/sparcd-next-ben/sharesxjson', '/sparcd-next-ben/tags/shared/x.csv']) {
+      assert.equal((await put('ben', path)).status, 200, path);
+    }
+    for (const path of ['/sparcd-next-kim/shares.json', `/sparcd-next-kim/shared/${LIVE}/datapackage.json`]) {
+      assert.equal((await put('kim', path)).status, 200, path);
+    }
+    const canShare = async (who) => JSON.parse((await call(who, 'GET', '/-/whoami')).text).canShare;
+    assert.equal(await canShare('ben'), false);
+    assert.equal(await canShare('kim'), true);
   });
 
   await t.test("the owner reads it through the own-bucket rules, and shares.json was read once", async () => {

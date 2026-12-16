@@ -98,7 +98,7 @@ test('health, whoami, and nothing else under /-/', async () => {
   const who = await call('GET', '/-/whoami');
   assert.deepEqual(JSON.parse(who.text), {
     name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', admin: false,
-    canUpload: true, areas: [], areaAccess: 'view',
+    canUpload: true, areas: [], areaAccess: 'view', canShare: true,
   });
   assert.equal((await call('GET', '/-/whoami', { password: `${pw.ana}x` })).status, 403);
   assert.equal((await call('GET', '/-/whoami', { who: 'zed', password: 'a-b-c-d' })).status, 403);
@@ -278,6 +278,8 @@ test('add refuses a bucket that is there already, unless the CLI adopts it', asy
   assert.equal((await admin.list()).some((p) => p.code === 'fay'), false);
   assert.match(await admin.add('fay', 'Fay', { adoptBucket: true }), /-/);
   await assert.rejects(admin.add('fay', 'Fay', { adoptBucket: true }), /fay already exists/);
+  // The CLI wrote behind the gate's back; later tests count Fay in.
+  await gate.people.refresh();
 });
 
 test('an admin reads and saves settings as the CLI does, guarded by the stored file', async () => {
@@ -312,7 +314,7 @@ test('an admin reads and saves settings as the CLI does, guarded by the stored f
   assert.equal((await put('access%2Fpeople%2Fana.json', '{}', { 'if-none-match': '*' })).status, 404);
 });
 
-test('with lab tagging off, only an admin reads another bucket, as stored', async () => {
+test('with lab tagging off, only an admin reads another bucket, as stored, and tags there', async () => {
   for (const { id, body } of Object.values(photos)) {
     for (const name of ['thumb.jpg', 'view.jpg', 'IMG.JPG']) {
       await call('PUT', `/sparcd-next-dee/Media/${id}/${name}`, { who: 'dee', body, headers: { 'content-type': 'image/jpeg', 'if-none-match': '*' } });
@@ -343,6 +345,8 @@ test('with lab tagging off, only an admin reads another bucket, as stored', asyn
   assert.equal(await presigned(thumb, 7200, 'cal'), 200);
   assert.equal(await presigned(thumb, 7201, 'cal'), 403);
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' })).status, 403);
+  assert.equal((await putTags('cal', `tags/${DEP}/cal.csv`, { 'if-none-match': '*' })).status, 200);
+  assert.equal((await putTags('cal', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' })).status, 403);
 });
 
 test('with lab tagging on, a lab member reads what is theirs to tag, and nothing else', async () => {
@@ -415,7 +419,6 @@ test("a lab member's own tags file, and a lost update is a 412", async () => {
     ['ben', 'observations.csv'], ['ben', `tags/${DEP}%2F..%2F..%2Fben.csv`], ['cal', `tags/${DEP}/ben.csv`]]) {
     assert.equal((await putTags(who, path, { 'if-none-match': '*' })).status, 403, `${who} ${path}`);
   }
-  assert.equal((await putTags('cal', `tags/${DEP}/cal.csv`, { 'if-none-match': '*' })).status, 200);
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' }, 'x', 'sparcd-next-eve')).status, 403);
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' }, 'x', 'sparcd-next-settings')).status, 403);
   assert.equal((await call('PUT', `/sparcd-next-dee/tags/${DEP}/ben.csv`, { who: 'ben', body: 'x', headers: { 'content-type': 'text/plain', 'if-none-match': '*' } })).status, 403);
@@ -426,6 +429,25 @@ test('turned off, lab tagging ends at once', async () => {
   await json('PUT', '/-/admin/settings/lab.json', { who: 'cal', body: '{"title":"t"}', headers: { ...JSON_HEADERS, 'if-match': lab.headers.get('etag') } });
   assert.equal((await call('GET', '/sparcd-next-dee/observations.csv', { who: 'ben' })).status, 403);
   assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: false, people: [] });
+});
+
+test('with share links kept to admins, a volunteer makes none, links made before still take tags back', async () => {
+  const id = 'k'.repeat(26);
+  await root.put('sparcd-next-dee', 'shares.json', JSON.stringify({ shares: [{ id, expiresAt: '2099-01-01T00:00:00Z' }] }), { contentType: 'application/json' });
+  const saveLab = async (body) => {
+    const lab = await call('GET', '/-/admin/settings/lab.json', { who: 'cal' });
+    return json('PUT', '/-/admin/settings/lab.json', { who: 'cal', body, headers: { ...JSON_HEADERS, 'if-match': lab.headers.get('etag') } });
+  };
+  assert.equal((await saveLab('{"title":"t","shareLinks":"admins"}')).status, 200);
+  assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, false);
+  assert.equal((await asAdmin('GET', '/-/whoami')).value.canShare, true);
+  for (const key of ['shares.json', `shared/${id}/datapackage.json`]) {
+    assert.equal((await call('PUT', `/sparcd-next-dee/${key}`, { who: 'dee', body: '{}', headers: JSON_HEADERS })).status, 403, key);
+    assert.equal((await call('PUT', `/sparcd-next-cal/${key}`, { who: 'cal', body: '{}', headers: JSON_HEADERS })).status, 200, key);
+  }
+  assert.equal((await putTags('ben', `shared/${id}/tags/ben.csv`, {})).status, 200);
+  assert.equal((await call('GET', `/sparcd-next-dee/shared/${id}/tags/ben.csv`, { who: 'dee' })).text, 'observationID\n');
+  assert.equal((await saveLab('{"title":"t"}')).status, 200);
 });
 
 test('with lab tagging off, a person with an area reads and tags only that area, with ETags and 304', async () => {
@@ -467,4 +489,8 @@ test('with lab tagging off, a person with an area reads and tags only that area,
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' })).status, 403);
   assert.equal((await call('PUT', '/sparcd-next-ben/media.csv', { who: 'ben', body: 'x', headers: { 'content-type': CSV } })).status, 403);
   assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canUpload, false);
+  // Share links are open to everyone again, and still not to a login that can't upload.
+  assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canShare, false);
+  assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, true);
+  assert.equal((await call('PUT', '/sparcd-next-ben/shares.json', { who: 'ben', body: '{}', headers: JSON_HEADERS })).status, 403);
 });

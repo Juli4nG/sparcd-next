@@ -79,6 +79,7 @@ function lab(members: { code: string; files: Record<string, string>; refused?: b
     settings,
     admin: false,
     canUpload: true,
+    canShare: true,
     signer: null as never,
     gate: async () => Response.json({ tagging: true, people: members.map((m) => ({ code: m.code, name: m.code, bucket: `sparcd-next-${m.code}` }) satisfies Omit<LabMember, 'bucket'> & { bucket: string }) }),
   };

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { csvParser, csvRows } from '../csv.mjs';
 import { DROP_CONTENT_TYPE, DROP_MAX_BYTES, LAB_TAGS_MAX_BYTES, dropTooLarge, makeDropbox } from '../dropbox.mjs';
 import { MEDIA_MAX_BYTES, makeLabTagging, rebuildDeployments } from '../labtagging.mjs';
-import { apiRoute } from '../admin.mjs';
+import { apiRoute, makeApi } from '../admin.mjs';
 import { NOT_YOURS, bucketOwner, decide, presignLimit } from '../rules.mjs';
 import { makeSettings } from '../settings.mjs';
 import { entityTag } from '../upstream.mjs';
@@ -49,7 +49,10 @@ function setup(objects = {}) {
       return found === undefined ? new Response('', { status: 404 }) : new Response(found);
     },
   };
-  const people = { get: (code) => PEOPLE[code] ?? null };
+  const people = {
+    get: (code) => PEOPLE[code] ?? null,
+    all: () => Object.values(PEOPLE).map((p) => ({ ...p, name: p.code.toUpperCase() })),
+  };
   const options = { upstream, people, settingsBucket: 'sparcd-next-settings', now: () => clock.t };
   const lab = makeLabTagging(options);
   const decideDrop = makeDropbox(options);
@@ -323,7 +326,7 @@ describe('lab tagging writes', () => {
 });
 
 describe('an admin', () => {
-  test("reads every known person's bucket as stored, and tags an active person's uploads, whatever lab tagging says", async () => {
+  test("reads every known person's bucket as stored, and tags an active person's uploads, whatever lab tagging says, and writes nothing else there", async () => {
     const { ask, allowed, put } = setup({ 'sparcd-next-settings/lab.json': '{}' });
     for (const bucket of ['sparcd-next-ana', 'sparcd-next-fay']) {
       for (const key of ['shares.json', 'datapackage.json', 'deployments.csv', `Media/${B}/IMG_1.JPG`, 'shared/x/media.csv']) {
@@ -331,7 +334,7 @@ describe('an admin', () => {
       }
       for (const op of ['ListObjectsV2', 'HeadBucket']) assert.equal(await allowed('eve', op, '', { bucket }), true, op);
       for (const op of ['GetBucketLocation', 'DeleteObject', 'CopyObject', null]) assert.equal(await allowed('eve', op, '', { bucket }), false, op);
-      for (const key of ['media.csv', `Media/${A}/x.jpg`, `tags/${DEP}/ana.csv`]) {
+      for (const key of ['media.csv', `Media/${A}/x.jpg`, `tags/${DEP}/ana.csv`, 'shares.json']) {
         assert.equal((await put('eve', key, { bucket })).allow, false, key);
       }
     }
@@ -341,12 +344,96 @@ describe('an admin', () => {
     assert.equal(await allowed('eve', 'GetObject', 'access/people/ana.json', { bucket: 'sparcd-next-settings' }), false);
   });
 
-  test('only the exact flag makes one', async () => {
-    const { lab } = setup({ 'sparcd-next-settings/lab.json': '{}' });
-    for (const admin of [undefined, false, 'true', 1]) {
-      const request = { op: 'GetObject', bucket: 'sparcd-next-ana', key: 'shares.json', query: new URLSearchParams() };
-      assert.equal((await lab.decideLab({ code: 'ben', status: 'active', admin }, request)).allow, false);
+  test('tags with lab tagging off, under the limits everyone has with it on', async () => {
+    const { put } = setup({ 'sparcd-next-settings/lab.json': '{}' });
+    const key = `tags/${DEP}/eve.csv`;
+    assert.equal((await put('eve', key)).allow, true);
+    assert.equal((await put('eve', key, { forwards: ['content-type', 'if-match'], ifNoneMatch: null, ifMatch: '"abc123"' })).allow, true);
+    assert.equal((await put('ben', `tags/${DEP}/ben.csv`)).reason, NOT_YOURS);
+    for (const [path, extra, why] of [
+      [`tags/${DEP}/ben.csv`, {}, /only your own tags/],
+      [`tags/${PRIVATE_DEP}/eve.csv`, {}, /no public photo/],
+      [key, { bucket: 'sparcd-next-fay' }, /no active person/],
+      [key, { ifNoneMatch: null }, /If-Match/],
+      [key, { contentType: 'text/plain' }, /text\/csv/],
+      [key, { bytes: LAB_TAGS_MAX_BYTES + 1 }, /20 MiB for lab tagging/],
+    ]) {
+      const got = await put('eve', path, extra);
+      assert.equal(got.allow, false, path);
+      assert.match(got.reason, why, path);
     }
+  });
+
+  test('only the exact flag makes one', async () => {
+    const { lab } = setup({ 'sparcd-next-settings/lab.json': '{"shareLinks":"admins"}' });
+    for (const admin of [undefined, false, 'true', 1]) {
+      const person = { code: 'ben', status: 'active', admin };
+      const request = { op: 'GetObject', bucket: 'sparcd-next-ana', key: 'shares.json', query: new URLSearchParams() };
+      assert.equal((await lab.decideLab(person, request)).allow, false);
+      assert.equal(await lab.mayTag(person), false);
+      assert.equal(await lab.mayShare(person), false);
+    }
+  });
+});
+
+describe('share links', () => {
+  test('are for everyone unless lab.json keeps them to admins; one that cannot be used keeps them to admins', async () => {
+    for (const [file, volunteers] of [
+      [undefined, true], ['{}', true], ['{"shareLinks":"everyone"}', true], [ON, true],
+      ['{"shareLinks":"admins"}', false], ['{"shareLinks":"nobody"}', false], ['{"shareLinks":null}', false], ['nonsense', false],
+      [() => new Response('', { status: 500 }), false],
+    ]) {
+      const { lab } = setup({ 'sparcd-next-settings/lab.json': file });
+      assert.equal(await lab.mayShare(PEOPLE.ben), volunteers, String(file));
+      assert.equal(await lab.mayShare(PEOPLE.eve), true, String(file));
+    }
+  });
+
+  test('follow a change within 30 s, and at once when the gate saw the save', async () => {
+    const { lab, store, clock } = setup();
+    assert.equal(await lab.mayShare(PEOPLE.ben), true);
+    store['sparcd-next-settings/lab.json'] = '{"shareLinks":"admins"}';
+    clock.t += 29_000;
+    assert.equal(await lab.mayShare(PEOPLE.ben), true);
+    clock.t += 1000;
+    assert.equal(await lab.mayShare(PEOPLE.ben), false);
+    store['sparcd-next-settings/lab.json'] = '{}';
+    lab.forgetLab();
+    assert.equal(await lab.mayShare(PEOPLE.ben), true);
+  });
+
+  test('are never made by a login that can only view, nor are tags', async () => {
+    const { lab } = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true,"shareLinks":"everyone"}' });
+    for (const admin of [false, true]) {
+      const partner = { code: 'pat', status: 'active', admin, canUpload: false, areas: ['East'], areaAccess: 'tag' };
+      assert.equal(await lab.mayShare(partner), false, String(admin));
+      assert.equal(await lab.mayTag(partner), false, String(admin));
+    }
+  });
+});
+
+describe('what the gate tells a person about the lab', () => {
+  const answer = async (who, path, file = '{}') => {
+    const { lab } = setup({ 'sparcd-next-settings/lab.json': file });
+    const people = { all: () => Object.values(PEOPLE).map((p) => ({ ...p, name: p.code.toUpperCase() })) };
+    const handle = makeApi({ settingsBucket: 'sparcd-next-settings', people, labTagging: lab, log: () => {} });
+    return (await handle(apiRoute('GET', path), { ...PEOPLE[who], name: who }, {})).json;
+  };
+
+  test("/-/lab: whether this person may tag others' uploads, and whose they may read", async () => {
+    assert.deepEqual(await answer('ben', '/-/lab'), { tagging: false, people: [] });
+    const forAdmin = await answer('eve', '/-/lab');
+    assert.equal(forAdmin.tagging, true);
+    assert.deepEqual(forAdmin.people.map((p) => p.code), ['ana', 'ben', 'fay']);
+    const on = await answer('ben', '/-/lab', ON);
+    assert.equal(on.tagging, true);
+    assert.deepEqual(on.people, [{ code: 'ana', name: 'ANA', bucket: 'sparcd-next-ana' }, { code: 'eve', name: 'EVE', bucket: 'sparcd-next-eve' }]);
+  });
+
+  test('/-/whoami: canShare', async () => {
+    assert.equal((await answer('ben', '/-/whoami')).canShare, true);
+    assert.equal((await answer('ben', '/-/whoami', '{"shareLinks":"admins"}')).canShare, false);
+    assert.equal((await answer('eve', '/-/whoami', '{"shareLinks":"admins"}')).canShare, true);
   });
 });
 
@@ -560,6 +647,10 @@ describe('settings files', () => {
       ['lab.json', '[]', /not an object/],
       ['lab.json', '{"labTagging":"yes"}', /labTagging is true or false/],
       ['lab.json', '{"labTagging":null}', /labTagging is true or false/],
+      ['lab.json', '{"shareLinks":"nobody"}', /shareLinks is "everyone" or "admins"/],
+      ['lab.json', '{"shareLinks":"Admins"}', /shareLinks is "everyone" or "admins"/],
+      ['lab.json', '{"shareLinks":true}', /shareLinks is "everyone" or "admins"/],
+      ['lab.json', '{"shareLinks":null}', /shareLinks is "everyone" or "admins"/],
       ['species.json', '{}', /not a list/],
       ['species.json', '[null]', /not a list/],
       ['species.json', '["x"]', /not a list/],
@@ -582,6 +673,8 @@ describe('settings files', () => {
       await assert.rejects(put(name, text), (err) => err.status === 400 && why.test(err.message), `${name} ${text}`);
     }
     assert.deepEqual(puts, []);
+    for (const shareLinks of ['everyone', 'admins']) await put('lab.json', JSON.stringify({ shareLinks }));
+    assert.equal(puts.filter((key) => key === 'lab.json').length, 2);
   });
 
   test("the repo's own files pass", async () => {

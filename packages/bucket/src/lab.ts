@@ -7,7 +7,7 @@ import type { ObservationType, Species } from './settings';
 import { S3Error, type Bucket, type LabMember, type Session } from './storage';
 import { instant } from './times';
 
-/** The people whose packages this person may read besides their own, and whether the lab tags together. */
+/** The people whose packages this person may read besides their own, and whether they may tag those uploads. */
 export async function readLab(session: Session): Promise<{ tagging: boolean; people: LabMember[] }> {
   const res = await session.gate('/-/lab');
   // Without a gate, or with one from before lab tagging, everyone works alone.

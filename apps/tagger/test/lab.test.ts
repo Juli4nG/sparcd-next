@@ -102,7 +102,7 @@ describe('in a lab', () => {
     ]);
   });
 
-  it('is empty with lab tagging off, even for an admin who may read everyone', async () => {
+  it("is empty for someone who may not tag the lab's uploads", async () => {
     ben = { ...ben, gate: labWith(false, ana, cal) };
     expect(await readLabCards(ben, SPECIES)).toEqual({ cards: [], failed: [] });
     expect(await loadLabCard(ben, 'ana', JUNIPER, SPECIES)).toBeNull();
