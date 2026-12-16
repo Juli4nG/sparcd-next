@@ -9,7 +9,7 @@ the gate and `packages/bucket` are built against.
 
 | bucket | holds | who writes |
 | --- | --- | --- |
-| `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing and Lab tagging) |
+| `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing, Lab tagging and Area access) |
 | `sparcd-next-settings` | lab settings | the lab admin (gate CLI) |
 
 Apps never hard-code a bucket name. With the gate they learn both names from
@@ -29,7 +29,7 @@ shares.json                           share recipes (sharing only)
 keys.json                             the person's own Tagger keys (below)
 shared/<share id>/...                 one generated package per share
 shared/<share id>/tags/<code>.csv     one helper's tags for that share (drop box)
-tags/<deploymentID>/<code>.csv        one lab member's tags on that upload (lab tagging)
+tags/<deploymentID>/<code>.csv        one lab member's tags on that upload (lab tagging, area access)
 ```
 
 An empty bucket has no package files yet. The first saved card writes all four

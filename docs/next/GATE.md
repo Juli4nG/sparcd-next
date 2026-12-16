@@ -196,13 +196,13 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 
   `<deploymentID>` in those keys matches
   `^[a-z0-9]+(-[a-z0-9]+)*_\d{4}-\d{2}-\d{2}$`. The gate keeps `lab.json`'s
-  settings and each owner's authorized photos for 30 s, so turning lab tagging
-  off, or tagging a photo Human, takes effect within 30 s, and at once when the
-  gate itself carried the save. A photo or deployment missing from a copy more
-  than 2 s old is looked for once more, with at most one such read at a time
-  per bucket. A `lab.json` that can't be read, or that `settings put` would
-  refuse, counts as off; a `media.csv` over 64 MiB or that doesn't parse
-  refuses every photo of that bucket.
+  settings, the exact site list's areas and each owner's authorized photos for
+  30 s, so turning lab tagging off, or tagging a photo Human, takes effect
+  within 30 s, and at once when the gate itself carried the save. A photo or
+  deployment missing from a copy more than 2 s old is looked for once more,
+  with at most one such read at a time per bucket. A `lab.json` that can't be
+  read, or that `settings put` would refuse, counts as off; a `media.csv` over
+  64 MiB or that doesn't parse refuses every photo of that bucket.
 - **Area access.** While `labTagging` is off, a person whose record has
   `areas` may read another active person's uploads in those areas, and with
   `areaAccess` `tag` tag them. Nothing is copied: the gate answers filtered
