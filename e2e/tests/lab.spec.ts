@@ -46,8 +46,8 @@ test.beforeAll(async ({ browser }) => {
   lea = await (await browser.newContext()).newPage();
   gus = await (await browser.newContext()).newPage();
   for (const page of [lea, gus]) await page.context().route(SPECIES_PICTURES, (route) => route.abort());
-  // His keys.json goes to his own bucket, so it isn't a save into Lea's.
-  gus.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/keys.json') && tagSaves.push(r));
+  // His tagger-keys.json goes to his own bucket, so it isn't a save into Lea's.
+  gus.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/tagger-keys.json') && tagSaves.push(r));
   folder = await makeFolder(lea, 'owl-canyon', 3, 12);
   await labTagging(true);
 });
@@ -134,7 +134,7 @@ test("with lab tagging off, an admin still tags in Lea's new upload", async ({ b
   const ada = await (await browser.newContext()).newPage();
   for (const page of [owner, ada]) await page.context().route(SPECIES_PICTURES, (route) => route.abort());
   const saves: Response[] = [];
-  ada.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/keys.json') && saves.push(r));
+  ada.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/tagger-keys.json') && saves.push(r));
   const more = await makeFolder(owner, 'owl-canyon', 2, 13);
   try {
     await uploadFolder(owner, 'labOwner', more);
