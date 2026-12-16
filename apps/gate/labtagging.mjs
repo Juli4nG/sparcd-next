@@ -418,7 +418,7 @@ async function readLab(upstream, settingsBucket, unread) {
   }
 }
 
-/** Each exact site's area by locationID, null for a list over the cap or that doesn't parse. */
+/** Each exact site's area by locationID, null for a list over the cap, that doesn't parse or names a site twice. */
 async function readSites(upstream, settingsBucket) {
   const exact = await readObject(upstream, settingsBucket, 'access/sites.csv', SETTINGS_MAX_BYTES);
   // A lab whose list predates access/sites.csv has it only as people read it, with the same areas.
@@ -433,7 +433,10 @@ async function readSites(upstream, settingsBucket) {
   }
   const id = header.indexOf('locationID');
   const groups = header.indexOf('deploymentGroups');
-  return new Map(body.map((cells) => [(cells[id] ?? '').trim(), areaGroup(groups < 0 ? '' : cells[groups])]));
+  const sites = new Map(body.map((cells) => [(cells[id] ?? '').trim(), areaGroup(groups < 0 ? '' : cells[groups])]));
+  // Settings writes refuse a repeated site, but a list put in place another way could still carry
+  // one, and which of its areas wins would decide who sees that site.
+  return sites.size === body.length ? sites : null;
 }
 
 const offered = (row) => !row.deploymentGroups.split('|').some((group) => group.trim().startsWith('share:'));

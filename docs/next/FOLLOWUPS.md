@@ -10,4 +10,5 @@
 - The gate strips Caddy's `-gzip`, `-zstd` or `-br` from any tag it's sent. Accepted: S3 ETags are hex, so a real tag never ends in one.
 - Area access builds a filtered `media.csv` from a read of its own, not the one that allowed the request, so a row moved into an allowed upload within the 30 s cache shows; the caller may see that upload anyway. Build it from the same read.
 - A settings listing steps over `access/` by starting after `access0`, so a key named exactly `access0` is never listed; start just before it.
+- A view-only login's settings listing names `sites.csv` even while `access/sites.csv` can't be read and its GET is refused; leave it out then.
 - A listing of one's own bucket goes upstream as asked, so it can list or group keys the gate's path guard refuses to GET; drop them from it.

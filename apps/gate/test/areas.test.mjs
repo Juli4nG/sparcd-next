@@ -159,6 +159,14 @@ test('a lab whose list predates access/sites.csv takes its areas from sites.csv'
   assert.equal((await call('eve', 'add', { body: { code: 'pia', name: 'Pia', areas: ['Area 2'] } })).status, 200);
 });
 
+test('a list that names a site twice shuts area access', async () => {
+  const twice = `${SITES}north-wash,North Wash,31.51234,-110.51234,area:Area 2\n`;
+  const { allowed } = setup({ 'sparcd-next-settings/access/sites.csv': twice });
+  assert.equal(await allowed('ben', 'GetObject', 'deployments.csv'), false);
+  assert.equal(await allowed('pat', 'GetObject', 'deployments.csv'), false);
+  assert.equal(await allowed('eve', 'GetObject', 'deployments.csv'), true);
+});
+
 describe('a helper who tags Area 2', () => {
   test('reads Area 2 rows only, positions rounded, sites named', async () => {
     const { rows } = setup();
