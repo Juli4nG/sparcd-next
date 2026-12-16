@@ -1,32 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { VideoPlayer } from '@sparcd/auth-ui';
 import { formatTimestamp24, type Model } from '@/data';
 import { fmtN, formatPosition } from '@/lib/format';
 import { originalOf, thumbJob, useFreshUrl, useThumb, viewJob } from '@/lib/thumbs';
 import { useStore } from '@/store';
 
-const FOCUSABLE = 'button:not([disabled]), a[href], video, [tabindex]:not([tabindex="-1"])';
-
-/** A video whose link is signed again while it plays keeps its place and keeps playing. */
-function Clip({ url, name }: { url: string; name: string }) {
-  const resume = useRef({ time: 0, playing: false });
-  const note = (v: HTMLVideoElement) => (resume.current = { time: v.currentTime, playing: !v.paused });
-  return (
-    <video
-      src={url}
-      controls
-      preload="metadata"
-      aria-label={`Video ${name}`}
-      onTimeUpdate={(e) => note(e.currentTarget)}
-      onPause={(e) => note(e.currentTarget)}
-      onLoadedMetadata={(e) => {
-        const { time, playing } = resume.current;
-        if (time > 0) e.currentTarget.currentTime = time;
-        if (playing) void e.currentTarget.play().catch(() => {});
-      }}
-    />
-  );
-}
+const FOCUSABLE = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+/** The video's seek bar takes the arrows. */
+const onSeekBar = (t: EventTarget | null) => t instanceof Element && !!t.closest('[role=slider]');
 
 /**
  * One photo over the page, which stays where it was underneath. Prev and next
@@ -48,6 +30,7 @@ export function PhotoDetail({
 }) {
   const display = useStore((s) => s.display);
   const card = useRef<HTMLDivElement>(null);
+  const prev = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const i = order[index];
   const photo = model.photos[i];
@@ -79,10 +62,17 @@ export function PhotoDetail({
   }, []);
 
   useEffect(() => {
+    // The video goes with its photo, and focus on its controls would fall out of the panel with it.
+    const walk = (d: -1 | 1, from: EventTarget | null) => {
+      if (from instanceof Element && from.closest('.detail-img')) (d < 0 ? prev : next).current?.focus();
+      stepRef.current(d);
+    };
     const onKey = (e: KeyboardEvent) => {
+      // In full screen Esc leaves full screen, and another photo would take the video out of it.
+      if (document.fullscreenElement) return;
       if (e.key === 'Escape') closeRef.current();
-      else if (e.key === 'ArrowLeft' && !(e.target instanceof HTMLVideoElement)) stepRef.current(-1);
-      else if (e.key === 'ArrowRight' && !(e.target instanceof HTMLVideoElement)) stepRef.current(1);
+      else if (e.key === 'ArrowLeft' && !onSeekBar(e.target)) walk(-1, e.target);
+      else if (e.key === 'ArrowRight' && !onSeekBar(e.target)) walk(1, e.target);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -133,7 +123,8 @@ export function PhotoDetail({
       <div ref={card} className="detail-card" onKeyDown={trap}>
         <div className="detail-img" data-photo={i}>
           {photo.video ? (
-            link && <Clip key={key} url={link} name={photo.fileName} />
+            // A link signed again while it plays keeps its place: the player carries on where it was.
+            link && <VideoPlayer key={key} src={link} label={`Video ${photo.fileName}`} />
           ) : (
             <>
               {thumb && <img className="under" src={thumb.url} alt="" />}
@@ -153,7 +144,7 @@ export function PhotoDetail({
         </div>
         <div className="detail-side">
           <div className="detail-nav">
-            <button type="button" className="btn sm" aria-label="Previous photo" onClick={() => step(-1)}>
+            <button ref={prev} type="button" className="btn sm" aria-label="Previous photo" onClick={() => step(-1)}>
               ‹ Prev
             </button>
             <button ref={next} type="button" className="btn sm" aria-label="Next photo" onClick={() => step(1)}>
