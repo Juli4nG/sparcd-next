@@ -87,7 +87,8 @@ function setup(objects = {}) {
   };
   const people = { get: (code) => PEOPLE[code] ?? null, all: () => Object.values(PEOPLE), reread: async () => {} };
   const options = { upstream, people, settingsBucket: 'sparcd-next-settings' };
-  const lab = makeLabTagging(options);
+  const clock = { t: 1e12 };
+  const lab = makeLabTagging({ ...options, now: () => clock.t });
   const decideDrop = makeDropbox(options);
   const ask = async (who, op, key, { bucket = 'sparcd-next-ana', query = '', person = PEOPLE[who], ...extra } = {}) => {
     const request = {
@@ -125,7 +126,7 @@ function setup(objects = {}) {
   });
   const call = (who, name, { target, body, person = PEOPLE[who] } = {}) =>
     api({ name, target }, person, { body: Buffer.from(body === undefined ? '' : JSON.stringify(body)), ifMatch: null, ifNoneMatch: null });
-  return { store, write, lab, ask, allowed, put, read, rows, call };
+  return { store, write, clock, lab, ask, allowed, put, read, rows, call };
 }
 
 const ids = (list) => list.map((r) => r.deploymentID);
@@ -137,6 +138,24 @@ test('an upload counts in its site’s area from the lab’s list, else the area
   assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: 'trail | area: Area 2 ' }, sites), 'Area 2');
   assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: 'Area:Area 2' }, sites), 'Area 2');
   assert.equal(areaOf({ locationID: 'ana-bend', deploymentGroups: '' }, sites), null);
+  // Trimmed, then exact.
+  assert.equal(areaOf({ locationID: ' north-wash ', deploymentGroups: 'area:Area 2' }, sites), 'Area 1');
+  assert.equal(areaOf({ locationID: 'North-Wash', deploymentGroups: 'area:Area 2' }, sites), 'Area 2');
+});
+
+test('a padded locationID counts in the listed site’s area, not the group the row has', async () => {
+  const padded = DEPLOYMENTS.replace(`${TWO},south-mesa,South Mesa,31.21234,-110.21234,,area:Area 2`, `${TWO},south-mesa ,South Mesa,31.21234,-110.21234,,area:Area 1`);
+  const { rows } = setup({ 'sparcd-next-ana/deployments.csv': padded });
+  assert.deepEqual(ids(await rows('ben', 'deployments.csv')), [TWO, OWN_SITE]);
+  assert.deepEqual(ids(await rows('pat', 'deployments.csv')), [ONE]);
+});
+
+test('a lab whose list predates access/sites.csv takes its areas from sites.csv', async () => {
+  const { rows, call, store } = setup({ 'sparcd-next-settings/sites.csv': SITES });
+  store.delete('sparcd-next-settings/access/sites.csv');
+  // Plain Flat is on the list with no area, whatever its upload was made with.
+  assert.deepEqual(ids(await rows('pat', 'deployments.csv')), [ONE]);
+  assert.equal((await call('eve', 'add', { body: { code: 'pia', name: 'Pia', areas: ['Area 2'] } })).status, 200);
 });
 
 describe('a helper who tags Area 2', () => {
@@ -325,6 +344,36 @@ describe('filtered answers', () => {
       write(`sparcd-next-ana/${key}`, seen);
       lab.forget('sparcd-next-ana', key);
       assert.notEqual(await tag('ben', key), first, key);
+    }
+  });
+
+  test('are built from the reads that allowed them, whatever is written in between', async () => {
+    const tagsKey = `tags/${TWO}/vic.csv`;
+    const { ask, rows, write, lab } = setup({ [`sparcd-next-ana/${tagsKey}`]: `${OBS_HEADER}v1,${TWO},${hex(2)},animal\nv7,${TWO},${hex(7)},animal\n` });
+    const deployments = await ask('ben', 'GetObject', 'deployments.csv');
+    const tags = await ask('ben', 'GetObject', tagsKey);
+    // Ana moves TWO to Area 1, and photo 7 joins it.
+    write('sparcd-next-ana/deployments.csv', DEPLOYMENTS.replace(`${TWO},south-mesa,South Mesa`, `${TWO},north-wash,North Wash`));
+    lab.forget('sparcd-next-ana', 'deployments.csv');
+    write('sparcd-next-ana/media.csv', MEDIA + media(7, TWO));
+    lab.forget('sparcd-next-ana', 'media.csv');
+    const served = csvRows((await lab.answer(deployments, 'sparcd-next-ana', '')).body).slice(1);
+    assert.deepEqual(served.map(([id, locationID]) => [id, locationID]), [[TWO, 'south-mesa'], [OWN_SITE, 'ana-creek-bend']]);
+    assert.equal((await lab.answer(tags, 'sparcd-next-ana', '')).body, `${OBS_HEADER}v1,${TWO},${hex(2)},animal\n`);
+    // The next request is judged on what is stored now.
+    assert.deepEqual(ids(await rows('ben', 'deployments.csv')), [OWN_SITE]);
+  });
+
+  test('a tags write that reads media.csv again refuses a newer copy that gives a photo two public rows', async () => {
+    const THREE = 'south-mesa_2026-11-05';
+    const objects = { 'sparcd-next-ana/deployments.csv': `${DEPLOYMENTS}${THREE},south-mesa,South Mesa,31.2,-110.2,,\n` };
+    for (const [newer, allowed] of [[MEDIA + media(9, THREE) + media(2, ONE), false], [MEDIA + media(9, THREE), true]]) {
+      const { put, write, clock } = setup(objects);
+      assert.match((await put('ben', `tags/${THREE}/ben.csv`)).reason, /no public photo/);
+      // Written past the gate, so only the one more look finds photo 9.
+      clock.t += 3000;
+      write('sparcd-next-ana/media.csv', newer);
+      assert.equal((await put('ben', `tags/${THREE}/ben.csv`)).allow, allowed);
     }
   });
 

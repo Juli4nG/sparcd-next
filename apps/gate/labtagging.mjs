@@ -76,10 +76,23 @@ const areaGroup = (groups = '') => groups.split('|').map((g) => g.trim()).find((
 
 /**
  * The area an upload counts in: its site's in the lab's exact site list as it
- * is now, else, for a site a volunteer added, the `area:` group it was made with.
+ * is now, else, for a site a volunteer added, the `area:` group it was made
+ * with. `locationID` is trimmed, as the list's IDs are, then matched exactly.
  */
-export function areaOf({ locationID, deploymentGroups }, sites) {
-  return sites.has(locationID) ? sites.get(locationID) : areaGroup(deploymentGroups);
+export function areaOf({ locationID = '', deploymentGroups }, sites) {
+  const id = locationID.trim();
+  return sites.has(id) ? sites.get(id) : areaGroup(deploymentGroups);
+}
+
+/**
+ * The uploads in `areas` of a deployments.csv as read, by deploymentID. Null
+ * for one that is unusable, or that gives one deploymentID two rows, which
+ * could each put it in a different area.
+ */
+function uploadsIn(stored, areas, sites) {
+  if (stored === null || stored?.ambiguous) return null;
+  const wanted = new Set(areas);
+  return new Set((stored?.rows ?? []).filter((row) => wanted.has(areaOf(row, sites))).map((row) => row.deploymentID));
 }
 
 /** The person's areas, or null for one who sees every upload others may see. */
@@ -202,18 +215,6 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     return entry.read;
   }
 
-  /**
-   * The owner's uploads in `areas`, by deploymentID. Null for a deployments.csv
-   * that is unusable, or that gives one deploymentID two rows, which could each
-   * put it in a different area.
-   */
-  async function uploadsIn(bucket, areas, sites) {
-    const stored = await table(bucket, DEPLOYMENTS);
-    if (stored === null || stored?.ambiguous) return null;
-    const wanted = new Set(areas);
-    return new Set((stored?.rows ?? []).filter((row) => wanted.has(areaOf(row, sites))).map((row) => row.deploymentID));
-  }
-
   return {
     /** The lab's areas: every `area:` group in its exact site list. */
     async areas() {
@@ -260,8 +261,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       const areas = areasOf(person, lab);
       if (!areas) return active;
       if (!areas.length || !lab.usable) return [];
-      const seen = await Promise.all(active.map((p) => uploadsIn(ownBucket(p.code), areas, lab.sites)
-        .then((ids) => ids?.size > 0, (err) => { log(`deployments of ${p.code} could not be read`, err); return false; })));
+      const seen = await Promise.all(active.map((p) => table(ownBucket(p.code), DEPLOYMENTS)
+        .then((stored) => uploadsIn(stored, areas, lab.sites)?.size > 0, (err) => { log(`deployments of ${p.code} could not be read`, err); return false; })));
       return active.filter((_, i) => seen[i]);
     },
 
@@ -269,7 +270,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      * Judges a request `decide` refused as another person's bucket. A refusal
      * with NOT_YOURS is nothing of this module's, and dropbox.mjs may still
      * allow it. `rebuilt` names a file the gate answers itself (`answer`),
-     * `uploads` the deploymentIDs a caller with areas may see, and `code` the
+     * `uploads` the deploymentIDs a caller with areas may see, `deployments`
+     * and `media` the reads of the owner's files that judged it, and `code` the
      * caller's, whose own tags files a listing shows as stored.
      */
     async decideLab(person, request) {
@@ -294,11 +296,14 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (want.kind === 'deployments' && request.presigned) return deny('deployments.csv takes no signed link');
       if (want.kind === 'list' && want.delimiter) return deny('a listing of tags/ takes no delimiter');
       if (people.get(owner)?.status !== 'active') return deny('no active person has that bucket');
-      const uploads = areas ? await uploadsIn(bucket, areas, lab.sites) : undefined;
+      // The answer is built from these same reads, so a write or an eviction in between can't serve rows they didn't allow.
+      const deployments = areas ? await table(bucket, DEPLOYMENTS) : undefined;
+      const uploads = areas ? uploadsIn(deployments, areas, lab.sites) : undefined;
       if (uploads === null) return deny('deployments.csv in that bucket is unusable');
       if (uploads && !uploads.size) return deny(NOT_YOURS);
+      const media = uploads ? await mediaEntry(bucket).read : undefined;
       // A photo in two public rows could be in an upload outside the caller's areas as well.
-      if (uploads && (await mediaEntry(bucket).read)?.ambiguous) return deny('media.csv in that bucket is unusable');
+      if (media?.ambiguous) return deny('media.csv in that bucket is unusable');
       const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
       if (want.kind === 'photo') {
         const id = packed(want.mediaID);
@@ -308,12 +313,13 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       }
       if (want.kind === 'tags' && !seen(want.deploymentID)) return deny('that upload is not in your areas');
       // Someone else's file may hold rows on photos the caller can't see. One's own stays as stored, as its ETag guards the next save.
-      if (want.kind === 'tags' && want.code !== person.code) return { allow: true, rebuilt: request.key, uploads };
+      if (want.kind === 'tags' && want.code !== person.code) return { allow: true, rebuilt: request.key, uploads, media };
       if (want.kind === 'write') {
         if (!seen(want.deploymentID)) return deny('that upload is not in your areas');
-        if (!await inMedia(bucket, (t) => t.deployments.has(want.deploymentID))) return deny('no public photo is in that upload');
+        const ok = await inMedia(bucket, (t) => !(uploads && t.ambiguous) && t.deployments.has(want.deploymentID));
+        if (!ok) return deny('no public photo is in that upload');
       }
-      if (want.kind === 'deployments') return { allow: true, rebuilt: DEPLOYMENTS, uploads };
+      if (want.kind === 'deployments') return { allow: true, rebuilt: DEPLOYMENTS, uploads, deployments };
       if (want.kind === 'list') return { allow: true, rebuilt: TAGS_PREFIX, uploads, code: person.code };
       if (uploads && want.kind === 'table') return { allow: true, rebuilt: request.key, uploads };
       return { allow: true };
@@ -324,9 +330,11 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      * null for a stored file that is unusable, undefined when there is none.
      * deployments.csv comes as others read it: no copies made from a share, and
      * every position as coarse as lab.json asks. sites.csv keeps the sites in
-     * `areas`, each site's area found as an upload's is.
+     * `areas`, each site's area found as an upload's is. A verdict judged on
+     * reads of the owner's `deployments` or `media` is answered from them;
+     * without them the answer reads its own.
      */
-    async answer({ rebuilt, uploads, areas, code }, bucket, prefix) {
+    async answer({ rebuilt, uploads, deployments, media, areas, code }, bucket, prefix) {
       if (rebuilt === SITES) {
         const [bytes, lab] = await Promise.all([readObject(upstream, settingsBucket, SITES, SETTINGS_MAX_BYTES), settings()]);
         if (bytes === undefined) return undefined;
@@ -334,7 +342,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         const [header, ...rows] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
         const at = { locationID: header.indexOf('locationID'), deploymentGroups: header.indexOf('deploymentGroups') };
         const wanted = new Set(areas);
-        const inView = (cells) => wanted.has(areaOf({ locationID: cells[at.locationID].trim(), deploymentGroups: cells[at.deploymentGroups] }, lab.sites));
+        const inView = (cells) => wanted.has(areaOf({ locationID: cells[at.locationID], deploymentGroups: cells[at.deploymentGroups] }, lab.sites));
         return csvFile(SITES, toCsv([header, ...rows.filter(inView)]));
       }
       const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
@@ -349,7 +357,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       }
       const tags = LAB_TAGS_KEY.exec(rebuilt);
       if (tags) {
-        const [file, table] = await Promise.all([readTags(upstream, bucket, rebuilt), mediaEntry(bucket).read]);
+        const [file, table] = await Promise.all([readTags(upstream, bucket, rebuilt), media === undefined ? mediaEntry(bucket).read : media]);
         if (file === undefined) return undefined;
         if (!file || !table || (uploads && table.ambiguous)) return null;
         const { header, rows, at } = file;
@@ -357,7 +365,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
           && table.photos.get(packed(cells[at.mediaID]))?.deploymentID === tags[1];
         return csvFile(rebuilt, toCsv([header, ...rows.filter(shown)]));
       }
-      const stored = await table(bucket, rebuilt);
+      const stored = rebuilt === DEPLOYMENTS && deployments !== undefined ? deployments : await table(bucket, rebuilt);
       if (!stored) return stored;
       const { tagging, decimals, usable } = await settings();
       if (rebuilt === DEPLOYMENTS) {
@@ -387,10 +395,12 @@ async function readObject(upstream, bucket, key, max) {
 }
 
 async function readLab(upstream, settingsBucket) {
-  const [bytes, sites] = await Promise.all([
+  const [bytes, exact] = await Promise.all([
     readObject(upstream, settingsBucket, 'lab.json', SETTINGS_MAX_BYTES),
     readObject(upstream, settingsBucket, 'access/sites.csv', SETTINGS_MAX_BYTES),
   ]);
+  // A lab whose list predates access/sites.csv has it only as people read it, with the same areas.
+  const sites = exact === undefined ? await readObject(upstream, settingsBucket, SITES, SETTINGS_MAX_BYTES) : exact;
   try {
     const { labTagging, sitePositionDecimals, shareLinks = 'everyone' } = bytes === undefined ? {} : checkLab(bytes ?? Buffer.alloc(0));
     return { usable: true, tagging: labTagging === true, decimals: sitePositionDecimals, sites: siteAreas(sites), shareLinks };
@@ -399,7 +409,7 @@ async function readLab(upstream, settingsBucket) {
   }
 }
 
-/** Each site's area by locationID, from the exact list settings.mjs checked when it was stored. */
+/** Each site's area by locationID, from a list settings.mjs checked when it was stored. */
 function siteAreas(bytes) {
   if (bytes === undefined) return new Map();
   if (bytes === null) throw new Error('the site list is too large');

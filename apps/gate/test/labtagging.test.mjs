@@ -111,7 +111,7 @@ describe('lab tagging reads', () => {
 
   test('deployments.csv is rebuilt: no HEAD, no signed link', async () => {
     const { ask, allowed } = setup();
-    assert.deepEqual(await ask('ben', 'GetObject', 'deployments.csv'), { allow: true, rebuilt: 'deployments.csv', uploads: undefined });
+    assert.deepEqual(await ask('ben', 'GetObject', 'deployments.csv'), { allow: true, rebuilt: 'deployments.csv', uploads: undefined, deployments: undefined });
     assert.equal(await allowed('ben', 'GetObject', 'deployments.csv', { presigned: true }), false);
     assert.equal(await allowed('ben', 'HeadObject', 'deployments.csv'), false);
   });

@@ -121,10 +121,11 @@ Admin only; anyone else gets 403:
   people body with an unknown field is a 400.
 - `canUpload` is `true` or `false`, `areaAccess` is `view` or `tag`, and
   `areas` is a list of area names, each the `area:` group of a site in the
-  lab's exact site list (`access/sites.csv`) as it is now. Anything else is a
-  400. Names are trimmed and kept once each. An admin's own `canUpload` can't
-  be set to `false` (400), and another admin's is the CLI's like the rest of
-  their record. The people list shows `canUpload` `true` for every admin.
+  lab's exact site list (`access/sites.csv`, else `sites.csv`) as it is now.
+  Anything else is a 400. Names are trimmed and kept once each. An admin's own
+  `canUpload` can't be set to `false` (400), and another admin's is the CLI's
+  like the rest of their record. The people list shows `canUpload` `true` for
+  every admin.
 - **Settings PUT guard:** exactly one, signed: `If-None-Match: *` to create the
   file, or `If-Match` with the tag from the GET to replace it. Neither, both,
   `If-Match: *` or a list of tags is a 400.
@@ -242,11 +243,13 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `areaAccess` `tag` tag them. A login that can't upload reads this way with
   `labTagging` on too. Nothing is copied: the gate answers filtered views of
   the owner's files.
-  - **An upload's area** is the `area:` group of its `locationID` in the lab's
-    exact site list as it is now. For a site not on the list, one a volunteer
-    added, it's the `area:` group in that upload's own `deploymentGroups`. A
-    site on the list without one has no area. The uploads in the person's
-    areas are the **allowed** ones; copies from a share never are.
+  - **An upload's area** is the `area:` group of its `locationID`, trimmed and
+    then matched exactly, in the lab's exact site list as it is now: a lab
+    whose list predates `access/sites.csv` has it only as `sites.csv`, which
+    has the same areas. For a site not on the list, one a volunteer added,
+    it's the `area:` group in that upload's own `deploymentGroups`. A site on
+    the list without one has no area. The uploads in the person's areas are
+    the **allowed** ones; copies from a share never are.
   - GetObject of `deployments.csv`, header-signed only: rebuilt as for lab
     tagging (positions rounded, no `share:` rows, `locationID` and
     `locationName` kept), allowed rows only.
@@ -265,6 +268,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     what the caller gets does, so an edit to rows they can't see never shows,
     and a matching `If-None-Match` gets a 304. The gate keeps each owner's
     tables for 30 s, and forgets one at once when it carries a write of it.
+    A filtered answer is built from the same reads of `deployments.csv` and
+    `media.csv` that allowed the request, so a write in between never shows.
     What it keeps of them stays under `TABLE_CACHE_BYTES`: past it, the
     owners read least recently are dropped first and read again when asked.
   - With no allowed upload in that bucket, or no areas, a request gets the
