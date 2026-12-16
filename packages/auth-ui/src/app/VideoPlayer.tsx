@@ -10,13 +10,14 @@ const PAGE_S = 5;
 // inset so the frame's edge doesn't clip it.
 const ring = 'focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-frameInk';
 
-// An iPhone can't put a page element full screen, only the video itself, in its own player.
-type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+// An iPhone can't put a page element full screen, only the video itself, in its own player, and only once it has loaded.
+type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitSupportsFullscreen?: boolean };
 
 /**
  * A video with its controls drawn over the bottom of the picture: play, a seek bar, speed and full screen. They show
  * while paused, while the mouse moves over it, while a key has focus on them, and for a while after a tap.
- * Arrow, Page, Home and End keys on the seek bar, and Space there, stay with the player; other keys go on to the page.
+ * Arrow, Page, Home and End keys on the seek bar, Space there, and Space and Enter on its buttons stay with the player;
+ * other keys go on to the page.
  */
 export function VideoPlayer({ src, poster, label, filter, onError }: { src: string; poster?: string; label: string; filter?: string; onError?: () => void }) {
   const root = useRef<HTMLDivElement>(null);
@@ -36,11 +37,12 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
   const overControls = useRef(false);
   const pointerType = useRef('mouse');
 
-  // A link signed again reloads the video, which starts it over; it picks up where it was.
-  const resume = useRef({ time: 0, playing: false });
+  // A link signed again reloads the video, which starts it over, paused, without a pause event. Until it has loaded,
+  // what the controls show and change is this: where it picks up, and whether it plays then.
+  const pending = useRef<{ time: number; playing: boolean } | null>(null);
   const shownSrc = useRef(src);
   if (shownSrc.current !== src && video.current) {
-    resume.current = { time: video.current.currentTime, playing: !video.current.paused };
+    pending.current ??= { time: video.current.currentTime, playing: !video.current.paused };
     shownSrc.current = src;
   }
 
@@ -65,7 +67,7 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
   useEffect(() => {
     if (paused) return;
     let frame = requestAnimationFrame(function tick() {
-      setTime(video.current!.currentTime);
+      if (!pending.current) setTime(video.current!.currentTime);
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
@@ -78,7 +80,10 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
   };
   const toggle = () => {
     const v = video.current!;
-    if (v.paused || v.ended) void v.play().catch(() => {});
+    if (pending.current) {
+      pending.current.playing = !pending.current.playing;
+      setPaused(!pending.current.playing);
+    } else if (v.paused || v.ended) void v.play().catch(() => {});
     else v.pause();
   };
   const seek = (to: number) => {
@@ -94,12 +99,17 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
     rememberSpeed(next);
     setRate(next);
   };
+  // A refusal leaves the page as it was, with nothing more to say about it.
   const toggleFull = () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else if (document.fullscreenEnabled) void root.current!.requestFullscreen();
-    else video.current!.webkitEnterFullscreen?.();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (document.fullscreenEnabled) root.current!.requestFullscreen().catch(() => {});
+    else
+      try {
+        video.current!.webkitEnterFullscreen!();
+      } catch {}
   };
-  const canFull = document.fullscreenEnabled || 'webkitEnterFullscreen' in HTMLVideoElement.prototype;
+  const canFull = document.fullscreenEnabled || !!video.current?.webkitSupportsFullscreen;
+  const known = duration > 0 && Number.isFinite(duration);
 
   const seekAt = (e: PointerEvent<HTMLDivElement>) => seek(fractionAt(e.clientX, e.currentTarget.getBoundingClientRect()) * video.current!.duration);
   const onBarDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -129,7 +139,7 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
 
   const shown = paused || awake || keyboard || scrubbing;
   const rect = controlsRect(natural, box, MIN_WIDTH);
-  const at = (t: number) => `${duration > 0 ? (Math.min(t, duration) / duration) * 100 : 0}%`;
+  const at = (t: number) => `${known ? (Math.min(t, duration) / duration) * 100 : 0}%`;
   return (
     <div
       ref={root}
@@ -153,19 +163,20 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
         onPointerDown={(e) => (pointerType.current = e.pointerType)}
         // A click plays or pauses; a tap shows or hides the controls, as a finger has nothing to hover with.
         onClick={() => (pointerType.current === 'mouse' ? toggle() : awake && !paused ? setAwake(false) : wake())}
-        onPlay={() => setPaused(false)}
-        onPause={() => setPaused(true)}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+        onPlay={() => !pending.current && setPaused(false)}
+        onPause={() => !pending.current && setPaused(true)}
+        onTimeUpdate={(e) => !pending.current && setTime(e.currentTarget.currentTime)}
         onDurationChange={(e) => setDuration(e.currentTarget.duration)}
         onProgress={(e) => setLoadedTo(bufferedEnd(e.currentTarget.buffered, e.currentTarget.currentTime))}
         onLoadedMetadata={(e) => {
           const v = e.currentTarget;
           setNatural({ w: v.videoWidth, h: v.videoHeight });
-          const { time, playing } = resume.current;
-          resume.current = { time: 0, playing: false };
-          if (time > 0) v.currentTime = time;
-          if (playing) void v.play().catch(() => {});
+          const p = pending.current;
+          pending.current = null;
+          if (p?.time) v.currentTime = p.time;
+          if (p?.playing) void v.play().catch(() => {});
           setPaused(v.paused);
+          setTime(v.currentTime);
         }}
         onError={onError}
         className="absolute inset-0 w-full h-full object-contain"
@@ -182,20 +193,22 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setKeyboard(false)}
           className={`absolute inset-x-0 bottom-0 px-2 pt-2 pb-1 bg-gradient-to-t from-frame/85 via-frame/65 via-70% to-frame/0 text-frameInk transition-opacity duration-150 ease-out motion-reduce:transition-none ${shown ? 'pointer-events-auto' : 'opacity-0'}`}
         >
+          {/* Until the length is known there is nowhere to seek to. */}
           <div
             role="slider"
-            tabIndex={0}
+            tabIndex={known ? 0 : undefined}
             aria-label="Seek"
+            aria-disabled={!known || undefined}
             aria-valuemin={0}
-            aria-valuemax={Math.floor(duration || 0)}
-            aria-valuenow={Math.floor(time)}
-            aria-valuetext={`${formatTime(time)} of ${formatTime(duration)}`}
-            onPointerDown={onBarDown}
+            aria-valuemax={known ? Math.floor(duration) : 0}
+            aria-valuenow={known ? Math.floor(time) : 0}
+            aria-valuetext={known ? `${formatTime(time)} of ${formatTime(duration)}` : undefined}
+            onPointerDown={known ? onBarDown : undefined}
             onPointerMove={onBarMove}
             onPointerUp={onBarUp}
             onPointerCancel={onBarUp}
             onKeyDown={onBarKey}
-            className={`relative flex items-center h-8 cursor-pointer touch-none ${ring}`}
+            className={`relative flex items-center h-8 touch-none ${known ? 'cursor-pointer' : 'opacity-40'} ${ring}`}
           >
             <div className="relative w-full h-1 bg-frameInk/30">
               <div className="absolute inset-y-0 left-0 bg-frameInk/40" style={{ width: at(loadedTo) }} />
@@ -249,6 +262,8 @@ function Control({ label, off, onClick, children }: { label: string; off?: boole
       title={label}
       aria-disabled={off || undefined}
       onClick={off ? undefined : onClick}
+      // The button presses itself; the Tagger would otherwise take Space to play and Enter to do nothing.
+      onKeyDown={(e) => (e.key === ' ' || e.key === 'Enter') && e.stopPropagation()}
       className={`grid place-items-center shrink-0 w-10 h-9 hover:bg-frameInk/15 aria-disabled:opacity-40 aria-disabled:cursor-default aria-disabled:hover:bg-transparent ${ring}`}
     >
       <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="currentColor">

@@ -30,6 +30,7 @@ export function PhotoDetail({
 }) {
   const display = useStore((s) => s.display);
   const card = useRef<HTMLDivElement>(null);
+  const prev = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const i = order[index];
   const photo = model.photos[i];
@@ -61,11 +62,17 @@ export function PhotoDetail({
   }, []);
 
   useEffect(() => {
+    // The video goes with its photo, and focus on its controls would fall out of the panel with it.
+    const walk = (d: -1 | 1, from: EventTarget | null) => {
+      if (from instanceof Element && from.closest('.detail-img')) (d < 0 ? prev : next).current?.focus();
+      stepRef.current(d);
+    };
     const onKey = (e: KeyboardEvent) => {
-      // Esc in full screen leaves full screen, and the photo stays open.
-      if (e.key === 'Escape' && !document.fullscreenElement) closeRef.current();
-      else if (e.key === 'ArrowLeft' && !onSeekBar(e.target)) stepRef.current(-1);
-      else if (e.key === 'ArrowRight' && !onSeekBar(e.target)) stepRef.current(1);
+      // In full screen Esc leaves full screen, and another photo would take the video out of it.
+      if (document.fullscreenElement) return;
+      if (e.key === 'Escape') closeRef.current();
+      else if (e.key === 'ArrowLeft' && !onSeekBar(e.target)) walk(-1, e.target);
+      else if (e.key === 'ArrowRight' && !onSeekBar(e.target)) walk(1, e.target);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -137,7 +144,7 @@ export function PhotoDetail({
         </div>
         <div className="detail-side">
           <div className="detail-nav">
-            <button type="button" className="btn sm" aria-label="Previous photo" onClick={() => step(-1)}>
+            <button ref={prev} type="button" className="btn sm" aria-label="Previous photo" onClick={() => step(-1)}>
               ‹ Prev
             </button>
             <button ref={next} type="button" className="btn sm" aria-label="Next photo" onClick={() => step(1)}>

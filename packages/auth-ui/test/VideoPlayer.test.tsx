@@ -56,6 +56,7 @@ const loaded = () => act(() => void video().dispatchEvent(new Event('durationcha
 
 it('labels every control, and Tab reaches each in order', () => {
   render(<VideoPlayer src="a.mp4" label="Video 3" />);
+  loaded();
   expect(screen.getByRole('group', { name: 'Video 3' })).toBeTruthy();
   const tabbable = [...document.querySelectorAll<HTMLElement>('button, [tabindex]')].filter((el) => el.tabIndex >= 0);
   expect(tabbable.map((el) => el.getAttribute('aria-label'))).toEqual(['Seek', 'Play', 'Slower', 'Faster', 'Full screen']);
@@ -113,12 +114,19 @@ it('keeps its own keys on the seek bar from the page, and lets every other key t
     expect(video().paused).toBe(false);
     expect(page).toEqual([]);
 
+    // A button presses itself on Space and Enter.
+    const faster = screen.getByRole('button', { name: 'Faster' });
+    fireEvent.keyDown(faster, { key: ' ' });
+    fireEvent.keyDown(faster, { key: 'Enter' });
+    expect(page).toEqual([]);
+
     // Tagging keys, and the keys the page gives to a focused button, reach the page.
     fireEvent.keyDown(bar(), { key: 'l' });
     fireEvent.keyDown(bar(), { key: '3' });
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Faster' }), { key: 'ArrowRight' });
+    fireEvent.keyDown(faster, { key: 'l' });
+    fireEvent.keyDown(faster, { key: 'ArrowRight' });
     fireEvent.keyDown(bar(), { key: 'ArrowLeft', altKey: true });
-    expect(page).toEqual(['l', '3', 'ArrowRight', 'ArrowLeft']);
+    expect(page).toEqual(['l', '3', 'l', 'ArrowRight', 'ArrowLeft']);
     expect(video().currentTime).toBe(0);
   } finally {
     window.removeEventListener('keydown', onKey);
@@ -170,6 +178,7 @@ it('shows the controls while paused and hides them a moment after the pointer st
 it('keeps the controls up while a key has put focus on them', () => {
   vi.useFakeTimers();
   render(<VideoPlayer src="a.mp4" label="Video" />);
+  loaded();
   fireEvent.click(screen.getByRole('button', { name: 'Play' }));
   act(() => bar().focus());
   act(() => void vi.advanceTimersByTime(5000));
@@ -193,9 +202,57 @@ it('picks up where it was when its link is signed again', () => {
   expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
 });
 
+it('keeps the seek bar off until the length is known and finite', () => {
+  render(<VideoPlayer src="a.mp4" label="Video" />);
+  const off = () => [bar().tabIndex, bar().getAttribute('aria-disabled'), bar().getAttribute('aria-valuemax'), bar().getAttribute('aria-valuetext')];
+  expect(off()).toEqual([-1, 'true', '0', null]);
+  Object.defineProperty(proto, 'duration', { configurable: true, get: () => Infinity });
+  loaded();
+  expect(off()).toEqual([-1, 'true', '0', null]);
+  fireEvent.keyDown(bar(), { key: 'End' });
+  expect(video().currentTime).toBe(0);
+  Object.defineProperty(proto, 'duration', { configurable: true, get: () => 30 });
+  loaded();
+  expect(off()).toEqual([0, null, '30', '0:00 of 0:30']);
+});
+
+it('pausing while a new link loads keeps it from playing on', () => {
+  const { rerender } = render(<VideoPlayer src="a.mp4?sig=1" label="Video" />);
+  loaded();
+  video().currentTime = 12;
+  fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+  rerender(<VideoPlayer src="a.mp4?sig=2" label="Video" />);
+  // The reload pauses it without a pause event, so the button still says Pause, and means it.
+  of(video()).paused = true;
+  video().currentTime = 0;
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  expect(proto.play).toHaveBeenCalledTimes(1);
+  act(() => void video().dispatchEvent(new Event('loadedmetadata')));
+  expect(video().currentTime).toBe(12);
+  expect(video().paused).toBe(true);
+  expect(proto.play).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+});
+
+it('on an iPhone hands the loaded video to its own player, and a refusal changes nothing', () => {
+  Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: false });
+  render(<VideoPlayer src="a.mp4" label="Video" />);
+  expect(screen.queryByRole('button', { name: 'Full screen' })).toBeNull();
+  const v = video() as HTMLVideoElement & { webkitSupportsFullscreen: boolean; webkitEnterFullscreen: () => void };
+  v.webkitSupportsFullscreen = true;
+  v.webkitEnterFullscreen = vi.fn(() => {
+    throw new DOMException('not now', 'InvalidStateError');
+  });
+  act(() => void v.dispatchEvent(new Event('loadedmetadata')));
+  fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+  expect(v.webkitEnterFullscreen).toHaveBeenCalled();
+});
+
 it('goes full screen with its controls, and back', () => {
   render(<VideoPlayer src="a.mp4" label="Video" />);
   const root = screen.getByRole('group');
+  root.requestFullscreen = vi.fn(() => Promise.reject(new TypeError('refused')));
+  fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
   root.requestFullscreen = vi.fn(() => Promise.resolve());
   fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
   expect(root.requestFullscreen).toHaveBeenCalled();
