@@ -1,10 +1,11 @@
 // Reads of another person's bucket, and the one write there besides a share's
 // tags file. Three kinds of caller get in: an admin, who reads everything as
-// stored and tags anyone's uploads; everyone, while lab.json turns lab tagging
-// on; and a person with areas, who sees the owner's uploads in those areas and
-// nothing else (GATE.md, Area access). Everything else in another person's
-// bucket stays refused, or is left to dropbox.mjs. Also the gate's one reader
-// of lab.json, so share links follow its `shareLinks`.
+// stored and tags anyone's uploads; everyone who can upload, while lab.json
+// turns lab tagging on; and a person with areas, who sees the owner's uploads
+// in those areas and nothing else (GATE.md, Area access). A login that can't
+// upload sees only its areas, lab tagging or not. Everything else in another
+// person's bucket stays refused, or is left to dropbox.mjs. Also the gate's one
+// reader of lab.json, so share links follow its `shareLinks`.
 
 import { createHash } from 'node:crypto';
 
@@ -83,7 +84,7 @@ export function areaOf({ locationID, deploymentGroups }, sites) {
 
 /** The person's areas, or null for one who sees every upload others may see. */
 function areasOf(person, lab) {
-  if (person.admin === true || lab.tagging) return null;
+  if (person.admin === true || (lab.tagging && mayUpload(person))) return null;
   return person.areas ?? [];
 }
 
@@ -221,8 +222,9 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
 
     /**
      * Whether this person may tag other people's uploads: an admin always,
-     * everyone while lab.json turns lab tagging on, and a person who tags their
-     * areas. A login that can't upload writes no tags file, whatever else it may do.
+     * everyone who uploads while lab.json turns lab tagging on, and a person who
+     * tags their areas. A login that can't upload writes no tags file, whatever
+     * else it may do.
      */
     async mayTag(person) {
       if (!mayUpload(person)) return false;
@@ -247,16 +249,16 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
 
     /**
      * The other people whose uploads `person` may read: everyone for an admin,
-     * every active person while lab tagging is on, and otherwise the active
-     * people with an upload in one of their areas.
+     * every active person while lab tagging is on for someone who uploads, and
+     * otherwise the active people with an upload in one of their areas.
      */
     async readable(person) {
       const lab = await settings();
       const others = people.all().filter((p) => p.code !== person.code);
       if (person.admin === true) return others;
       const active = others.filter((p) => p.status === 'active');
-      if (lab.tagging) return active;
       const areas = areasOf(person, lab);
+      if (!areas) return active;
       if (!areas.length || !lab.usable) return [];
       const seen = await Promise.all(active.map((p) => uploadsIn(ownBucket(p.code), areas, lab.sites)
         .then((ids) => ids?.size > 0, (err) => { log(`deployments of ${p.code} could not be read`, err); return false; })));

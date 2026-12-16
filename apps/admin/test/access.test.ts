@@ -39,11 +39,12 @@ describe('a person’s access in one line', () => {
     expect(line({ canUpload: false, areas: ['Area 1'], areaAccess: 'tag' })).toBe('No uploading · Sees Area 1');
   });
 
-  it('says everyone sees everyone’s uploads with lab tagging on, areas or not', () => {
+  it('says everyone who uploads sees everyone’s uploads with lab tagging on, and a partner still only their areas', () => {
     const line = (access: Partial<Person>) => accessSummary(person(access), true);
     expect(line({ admin: true })).toBe('Sees and tags everything');
     expect(line({})).toBe("Uploads photos · Sees and tags everyone's");
     expect(line({ areas: ['Area 2'], areaAccess: 'view' })).toBe("Uploads photos · Sees and tags everyone's");
-    expect(line({ canUpload: false, areas: ['Area 1'] })).toBe("No uploading · Sees everyone's");
+    expect(line({ canUpload: false, areas: ['Area 1'] })).toBe('No uploading · Sees Area 1');
+    expect(line({ canUpload: false })).toBe('No uploading · Sees their own');
   });
 });

@@ -88,9 +88,11 @@ for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
 - `GET /-/lab` → `{ "tagging": true, "people": [{ "code", "name", "bucket" }] }`:
   whose packages this person may read besides their own, by name.
   - An admin gets every other person, paused ones too.
-  - With lab.json's `labTagging` on, anyone else gets every other active person.
-  - Otherwise a person with `areas` gets the active people with at least one
-    upload in those areas (Area access), and anyone else an empty list.
+  - With lab.json's `labTagging` on, anyone else who can upload gets every
+    other active person.
+  - Otherwise a person with `areas`, and a login that can't upload whatever
+    `labTagging` says, gets the active people with at least one upload in
+    those areas (Area access), and anyone else an empty list.
 
   `tagging` says whether this person may tag what they read: `labTagging` is
   on, or they are an admin, or their `areas` aren't empty and their
@@ -143,8 +145,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 | the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below) |
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/`; `sites.csv` filtered for a login with `canUpload: false` (below) |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below) |
-| another active person's `sparcd-next-<code>`, with `labTagging` on | the reads and the one write under **Lab tagging** (below) |
-| another active person's `sparcd-next-<code>`, for a person with `areas` | the same, filtered to the uploads in those areas, under **Area access** (below) |
+| another active person's `sparcd-next-<code>`, with `labTagging` on, for a person who can upload | the reads and the one write under **Lab tagging** (below) |
+| another active person's `sparcd-next-<code>`, for a person with `areas` | the same, filtered to the uploads in those areas, under **Area access** (below). A login that can't upload gets only this, whatever `labTagging` says |
 | any known person's `sparcd-next-<code>`, for an admin | GetObject, HeadObject, ListObjectsV2, HeadBucket, and in an active person's the write under **Lab tagging** |
 | anything else | nothing |
 
@@ -179,9 +181,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   whatever `shareLinks` says (below). Links made before keep working until
   they expire, and helpers' tags still come back through them, since a drop
   box is a write into another person's bucket.
-- **Lab tagging.** An admin always, and any active person while lab.json's
-  `labTagging` is `true`, may, in another active person's bucket and never in
-  the settings bucket:
+- **Lab tagging.** An admin always, and any active person who can upload while
+  lab.json's `labTagging` is `true`, may, in another active person's bucket
+  and never in the settings bucket:
   - GetObject and HeadObject of exactly `media.csv` and `observations.csv`, of
     `tags/<deploymentID>/<code>.csv`, and of an authorized photo,
     header-signed or presigned for at most 7,200 s.
@@ -237,8 +239,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   Files the apps write never have either.
 - **Area access.** While `labTagging` is off, a person whose record has
   `areas` may read another active person's uploads in those areas, and with
-  `areaAccess` `tag` tag them. Nothing is copied: the gate answers filtered
-  views of the owner's files.
+  `areaAccess` `tag` tag them. A login that can't upload reads this way with
+  `labTagging` on too. Nothing is copied: the gate answers filtered views of
+  the owner's files.
   - **An upload's area** is the `area:` group of its `locationID` in the lab's
     exact site list as it is now. For a site not on the list, one a volunteer
     added, it's the `area:` group in that upload's own `deploymentGroups`. A
@@ -280,9 +283,10 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   included. They tag any active person's uploads as lab tagging does, whatever
   `labTagging` says, and otherwise write only their own bucket.
 - **`canUpload: false`** refuses every PutObject, the person's own bucket
-  included: no uploads, no tags files and no shares. Such a login only reads.
-  It has no effect on an admin, who writes as above whatever their record
-  says.
+  included: no uploads, no tags files and no shares. Such a login only reads,
+  and of other people's uploads only those in its `areas` (Area access), with
+  `labTagging` on or off. It has no effect on an admin, who reads and writes
+  as above whatever their record says.
   - Its GetObject and HeadObject of the settings bucket's `sites.csv` are
     answered by the gate: the header and only the sites whose area is in the
     person's `areas`, a site's area found as an upload's is (Area access),

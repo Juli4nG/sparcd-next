@@ -65,9 +65,10 @@ access/         gate only: people, their wrapped passwords and the exact site li
 - `volunteerSites` is optional and defaults to `true`. `false` hides "Add a
   new site" in the Uploader.
 - `labTagging` is optional and defaults to `false`. `true` lets everyone in the
-  lab see and tag everyone's uploads (Lab tagging, below). With it off, admins
-  still see and tag everything, and a person given areas sees, and may tag,
-  the uploads in those areas (Area access, below).
+  lab who can upload see and tag everyone's uploads (Lab tagging, below). With
+  it off, admins still see and tag everything, and a person given areas sees,
+  and may tag, the uploads in those areas (Area access, below). A login that
+  can't upload sees only its areas either way.
 - `shareLinks` is optional: `everyone`, the default, or `admins`, which lets
   only the lab's admins make share links (Sharing, below). A login that can't
   upload makes none either way.
@@ -537,9 +538,10 @@ The owner's bucket holds one drop box file per helper per share:
 
 ## Lab tagging
 
-With lab.json's `labTagging` on, everyone who signs in can tag everyone's
+With lab.json's `labTagging` on, everyone who can upload can tag everyone's
 uploads, with nothing to share first. The lab's admins can tag them either
-way. An upload appears for the others as soon as its rows are in the owner's
+way. A login that can't upload still sees only its areas (Area access, below).
+An upload appears for the others as soon as its rows are in the owner's
 package.
 
 - The gate lets lab members read the owner's three tables and public photos
@@ -598,4 +600,5 @@ person's areas, in the same layout lab tagging uses (GATE.md, Area access):
 `tags/<deploymentID>/` files. A helper who tags writes their own
 `tags/<deploymentID>/<helper code>.csv` exactly as under lab tagging, and is
 read back the same way. Nothing is copied, and the bucket layout is the same.
-While lab tagging is on, everyone sees everything it offers, areas or not.
+While lab tagging is on, everyone who can upload sees everything it offers,
+areas or not. A partner sees only their areas with it on or off.

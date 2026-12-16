@@ -269,8 +269,24 @@ describe('everyone else', () => {
 
   test('with lab tagging on, a person with areas sees every upload as lab tagging serves it', async () => {
     const { ask, rows } = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
-    assert.deepEqual(await ask('pat', 'GetObject', 'media.csv'), { allow: true });
-    assert.deepEqual(ids(await rows('pat', 'deployments.csv')), [ONE, TWO, OWN_SITE, PLAIN]);
+    assert.deepEqual(await ask('ben', 'GetObject', 'media.csv'), { allow: true });
+    assert.deepEqual(ids(await rows('ben', 'deployments.csv')), [ONE, TWO, OWN_SITE, PLAIN]);
+  });
+
+  test('with lab tagging on, a partner still sees only their areas, and with none nothing at all', async () => {
+    const { ask, allowed, rows, call } = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
+    assert.deepEqual(ids(await rows('pat', 'deployments.csv')), [ONE]);
+    assert.deepEqual(ids(await rows('pat', 'media.csv')), [ONE]);
+    assert.equal(await allowed('pat', 'GetObject', `Media/${hex(1)}/view.jpg`), true);
+    assert.equal(await allowed('pat', 'GetObject', `Media/${hex(2)}/view.jpg`), false);
+    assert.equal(await allowed('pat', 'GetObject', `tags/${TWO}/vic.csv`), false);
+    assert.deepEqual((await call('pat', 'lab')).json, { tagging: false, people: [{ code: 'ana', name: 'Ana', bucket: 'sparcd-next-ana' }, { code: 'cal', name: 'Cal', bucket: 'sparcd-next-cal' }] });
+    const none = { ...PEOPLE.pat, areas: [] };
+    for (const key of ['deployments.csv', 'media.csv', 'observations.csv', `Media/${hex(1)}/view.jpg`, `tags/${ONE}/vic.csv`]) {
+      assert.equal((await ask('pat', 'GetObject', key, { person: none })).reason, NOT_YOURS, key);
+    }
+    assert.equal((await ask('pat', 'ListObjectsV2', '', { person: none, query: 'list-type=2&prefix=tags/' })).reason, NOT_YOURS);
+    assert.deepEqual((await call('pat', 'lab', { person: none })).json, { tagging: false, people: [] });
   });
 
   test('an unusable lab.json shuts area access', async () => {
@@ -360,7 +376,7 @@ describe("other people's tags files", () => {
     for (const op of ['GetObject', 'HeadObject']) assert.equal((await ask('ben', op, KEY)).rebuilt, KEY, op);
     assert.equal((await read('ben', KEY)).body, OBS_HEADER + KEPT);
     const on = setup({ [`sparcd-next-ana/${KEY}`]: VIC, 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
-    assert.equal((await on.read('pat', KEY)).body, OBS_HEADER + KEPT);
+    assert.equal((await on.read('cal', KEY)).body, OBS_HEADER + KEPT);
   });
 
   test('one’s own comes as stored, as its ETag guards the next save, and an admin reads any as stored', async () => {
@@ -397,7 +413,7 @@ describe('ambiguous owner data', () => {
     assert.deepEqual((await call('ben', 'lab')).json.people, []);
     assert.deepEqual(await ask('eve', 'GetObject', 'deployments.csv'), { allow: true });
     const on = setup({ 'sparcd-next-ana/deployments.csv': TWICE, 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
-    assert.equal((await on.rows('pat', 'deployments.csv')).length, 5);
+    assert.equal((await on.rows('cal', 'deployments.csv')).length, 5);
   });
 
   test('a photo in two public rows closes that bucket to area callers, and only to them', async () => {
@@ -409,7 +425,7 @@ describe('ambiguous owner data', () => {
     // The filtered media.csv refuses itself as well, whatever the photo copy says.
     assert.equal(await lab.answer({ rebuilt: 'media.csv', uploads: new Set([ONE]) }, 'sparcd-next-ana', ''), null);
     const on = setup({ 'sparcd-next-ana/media.csv': TWO_ROWS, 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
-    assert.equal(await on.allowed('pat', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+    assert.equal(await on.allowed('cal', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
   });
 
   test('a photo with a public row and a private one is only private', async () => {
@@ -443,7 +459,8 @@ describe('the endpoints', () => {
     const on = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
     const everyone = (await on.call('vic', 'lab')).json;
     assert.deepEqual([everyone.tagging, everyone.people.map((p) => p.code)], [true, ['ana', 'ben', 'cal', 'eve', 'pat']]);
-    assert.equal((await on.call('pat', 'lab')).json.tagging, false);
+    const partner = (await on.call('pat', 'lab')).json;
+    assert.deepEqual([partner.tagging, partner.people.map((p) => p.code)], [false, ['ana', 'cal']]);
   });
 
   test('an admin sets access on add and edit, with areas from the lab’s list only', async () => {

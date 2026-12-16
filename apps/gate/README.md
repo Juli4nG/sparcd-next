@@ -4,9 +4,10 @@ A small SigV4 access proxy for object storage that has one key for a whole
 project. Each person signs in with their own login and password, and reaches
 only their own bucket `sparcd-next-<code>` plus the readable part of
 `sparcd-next-settings`. Into another person's bucket it lets through a helper's
-tags file for a live share and, with lab tagging on, the reads and the tags
-file that takes. A person given areas gets the same, filtered to the uploads in
-those areas; an admin may read every person's bucket and tag anyone's uploads.
+tags file for a live share and, with lab tagging on for someone who uploads,
+the reads and the tags file that takes. A person given areas gets the same,
+filtered to the uploads in those areas, and a login that can't upload gets
+only that; an admin may read every person's bucket and tag anyone's uploads.
 A lab may keep share links to its admins. The gate checks each request's
 signature against the person's password, checks it against the rules, and
 signs it again with the project key, which never leaves the process.
