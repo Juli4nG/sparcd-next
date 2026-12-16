@@ -748,6 +748,14 @@ describe('the rules', () => {
     assert.equal(allow('PutObject', 'sparcd-next-ana', 'observations.csv'), true);
   });
 
+  test("an owner can't write a helper's tags file in their own bucket; a share's drop box stays", () => {
+    assert.equal(allow('PutObject', 'sparcd-next-ana', 'tags/owl-canyon_2026-01-01/ben.csv'), false);
+    assert.equal(allow('PutObject', 'sparcd-next-ana', 'tags/owl-canyon_2026-01-01/ana.csv'), false);
+    assert.equal(decide({ ...ana, admin: true }, { op: 'PutObject', bucket: 'sparcd-next-ana', key: 'tags/x/ben.csv', settingsBucket: 'sparcd-next-settings', ifNoneMatch: null }).allow, false);
+    assert.equal(allow('GetObject', 'sparcd-next-ana', 'tags/owl-canyon_2026-01-01/ben.csv'), true);
+    assert.equal(allow('PutObject', 'sparcd-next-ana', 'shared/abc/tags/ben.csv'), true);
+  });
+
   test('a paused person gets nothing', () => {
     const paused = { code: 'ana', status: 'paused' };
     assert.equal(decide(paused, { op: 'GetObject', bucket: 'sparcd-next-ana', key: 'x', settingsBucket: 's' }).allow, false);

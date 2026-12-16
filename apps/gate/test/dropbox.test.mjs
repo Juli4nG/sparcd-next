@@ -250,7 +250,7 @@ test('a helper may drop their own tags file into a live share, and nothing else'
       assert.equal(res.status, 403, path);
       assert.match(res.text, /only admins make share links/, path);
     }
-    for (const path of ['/sparcd-next-ben/observations.csv', '/sparcd-next-ben/sharesxjson', '/sparcd-next-ben/tags/shared/x.csv']) {
+    for (const path of ['/sparcd-next-ben/observations.csv', '/sparcd-next-ben/sharesxjson', '/sparcd-next-ben/notes/shared/x.csv']) {
       assert.equal((await put('ben', path)).status, 200, path);
     }
     for (const path of ['/sparcd-next-kim/shares.json', `/sparcd-next-kim/shared/${LIVE}/datapackage.json`]) {

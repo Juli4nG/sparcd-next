@@ -114,6 +114,9 @@ export function decide(person, request) {
     if (op === 'PutObject' && key.startsWith('Media/') && ifNoneMatch !== '*') {
       return deny('photos are write-once: If-None-Match: * is required under Media/');
     }
+    // An owner's tags are in observations.csv. A helper's file here can hold the Human tags that withdraw photos from
+    // others, so only the helper writes it, through labtagging.mjs.
+    if (op === 'PutObject' && key.startsWith('tags/')) return deny("tags/ holds helpers' tags files, which only their authors write");
     return { allow: true };
   }
 
