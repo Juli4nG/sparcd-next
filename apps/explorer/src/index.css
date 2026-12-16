@@ -496,6 +496,9 @@ path.st.sel { stroke: var(--ink); stroke-width: 2.5; }
 .leaflet-tooltip-bottom.maptip::before { border-bottom-color: var(--panel); }
 .maptip table, .tip table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .maptip td, .maptip th, .tip td { padding: 1px 10px 1px 0; white-space: nowrap; text-align: left; }
+/* IDs and names wrap, so a long one can't push the counts past the box's edge. */
+.maptip td:not(.n) { white-space: normal; overflow-wrap: anywhere; }
+.maptip :is(td, th):last-child { padding-right: 0; }
 .maptip th { font-weight: 500; font-size: 14px; color: var(--inkMute); }
 .maptip .n, .tip .n { text-align: right; font: 14px var(--mono); }
 .maptip th.n { font-family: var(--ui); }
@@ -792,7 +795,11 @@ svg.effort { display: block; cursor: pointer; touch-action: pan-y; user-select: 
 .yearchips button[aria-pressed='true'] { background: var(--accentSoft); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .yearchips button:disabled { background: transparent; color: var(--inkMute); cursor: default; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.two label { display: grid; gap: 4px; font-size: 14px; color: var(--inkMute); }
+.monthyear { display: flex; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.monthyear .field { flex: 1 1 0; min-width: 0; padding-right: 22px; }
+.monthyear legend { padding: 0; margin-bottom: 4px; font-size: 14px; color: var(--inkMute); }
+/* Fields are 16px on phones (look.css), too wide for From and To side by side. */
+@media (max-width: 640px) { .two { grid-template-columns: minmax(0, 1fr); } }
 .dqlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .dqlist li {
   display: grid; gap: 6px; justify-items: start; padding: 10px 12px; border-radius: 0;

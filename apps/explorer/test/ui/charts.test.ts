@@ -140,4 +140,9 @@ describe('the active filter on the charts', () => {
     expect([NOV_2023, NOV_2023 + 2].map((m) => monthBar(jan, m, axis))).toEqual([null, 'on']);
     expect(monthBar(state({ years: [2023] }), NOV_2023, axis)).toBe('on');
   });
+
+  it('lights no month for a range past the photos, which keeps none of them', () => {
+    const past = state({ dateFrom: '2030-01-01' });
+    expect(Array.from({ length: axis.count }, (_, i) => monthBar(past, axis.first + i, axis)).filter(Boolean)).toEqual([]);
+  });
 });

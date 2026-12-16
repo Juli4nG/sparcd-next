@@ -2,13 +2,13 @@
 // months count as `year * 12 + month - 1`, from the first month of the opened
 // data to the last, so every strip lines up with every other.
 
-import type { FilterState, InView, Model } from '@/data';
+import { applyFilters, type FilterState, type Model } from '@/data';
 
 export type MonthAxis = { first: number; count: number };
 /** Per month: [photos, untagged photos, matching photos]. */
 export type MonthCounts = Map<number, [number, number, number]>;
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export const monthIndex = (date: string): number => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
@@ -65,45 +65,115 @@ export function toggleYear(f: FilterState, year: number): FilterState {
   return { ...f, years, dateFrom: null, dateTo: null };
 }
 
+/** The first and last month of the picked years. */
+const yearsSpan = (years: number[]): [number, number] => [Math.min(...years) * 12, Math.max(...years) * 12 + 11];
+
 /**
- * A From or To month entered, as `YYYY-MM`, or empty to let that end go. The
- * years go. From stays on its month's first day and To on its last, and a
- * From later than To swaps them.
+ * A From or To month picked, or null to leave that end open. The years go,
+ * and the range becomes what From and To showed with this end changed: an
+ * end the years gave stays. The end picked keeps its month; an other end it
+ * passes moves to meet it. From stays on its month's first day and To on its
+ * last.
  */
-export function enterDate(f: FilterState, end: 'from' | 'to', month: string): FilterState {
-  const own = end === 'from' ? 'dateFrom' : 'dateTo';
-  if (!month) return { ...f, [own]: null };
-  const other = end === 'from' ? f.dateTo : f.dateFrom;
-  const m = monthIndex(month);
-  const dates = monthsToDates(m, other ? monthIndex(other) : m);
-  return { ...f, ...(other ? dates : { [own]: dates[own] }), years: [], months: [] };
+export function enterDate(f: FilterState, end: 'from' | 'to', month: number | null): FilterState {
+  const set = end === 'from' ? f.dateTo : f.dateFrom;
+  let other = f.years.length ? yearsSpan(f.years)[end === 'from' ? 1 : 0] : set ? monthIndex(set) : null;
+  if (month !== null && other !== null && (end === 'from' ? other < month : other > month)) other = month;
+  const [from, to] = end === 'from' ? [month, other] : [other, month];
+  return {
+    ...f,
+    dateFrom: from === null ? null : `${monthKey(from)}-01`,
+    dateTo: to === null ? null : monthsToDates(to, to).dateTo,
+    years: [],
+    months: [],
+  };
 }
 
-/** Lets the dates, years and months go. An hour picked in Charts stays. */
+/** Lets the dates, years and months go, as the effort strip's Clear does. An hour picked in Charts stays. */
 export const clearDates = (f: FilterState): FilterState => ({ ...f, dateFrom: null, dateTo: null, years: [], months: [] });
 
+export type DatesOffer = {
+  /** Per year: [photos, untagged photos]. */
+  perYear: Map<number, [number, number]>;
+  /** The years with photos, and any picked. */
+  years: number[];
+  /** The first and last month with photos; null when none has a date. */
+  span: [number, number] | null;
+  /** The months From and To show: the range set, else the picked years' first and last; null for an end left open. */
+  from: number | null;
+  to: number | null;
+  /** Whether any photo passes the Dates filter as well; true while it is off. */
+  matches: boolean;
+};
+
 /**
- * What the Dates picker offers: the years with photos under the other filters
- * plus any you picked, and month bounds spanning them and the range entered.
+ * What the Dates picker offers, from the photos every other filter keeps. An
+ * hour picked in Charts counts too, as it still does once a year is picked.
  */
-export function datesOffered(inView: InView['dates'], f: FilterState): { years: number[]; min: string | undefined; max: string | undefined } {
-  const months = [inView.first, inView.last, f.dateFrom, f.dateTo].flatMap((d) => (d ? [d.slice(0, 7)] : []));
-  for (const y of f.years) months.push(`${y}-01`, `${y}-12`);
-  months.sort();
-  return { years: [...new Set([...inView.years, ...f.years])].sort((a, b) => a - b), min: months[0], max: months[months.length - 1] };
+export function datesOffered(model: Model, f: FilterState): DatesOffer {
+  const perYear = new Map<number, [number, number]>();
+  let first = Infinity;
+  let last = -Infinity;
+  for (const i of applyFilters(model, clearDates(f)).photos) {
+    const m = monthOf(model, i);
+    if (m === null) continue;
+    const c = perYear.get(yearOf(m)) ?? [0, 0];
+    c[0]++;
+    if (!model.photos[i].tagged) c[1]++;
+    perYear.set(yearOf(m), c);
+    first = Math.min(first, m);
+    last = Math.max(last, m);
+  }
+  const picked = f.years.length ? yearsSpan(f.years) : null;
+  const on = Boolean(f.years.length || f.dateFrom || f.dateTo);
+  return {
+    perYear,
+    years: [...new Set([...perYear.keys(), ...f.years])].sort((a, b) => a - b),
+    span: perYear.size ? [first, last] : null,
+    from: f.dateFrom ? monthIndex(f.dateFrom) : (picked?.[0] ?? null),
+    to: f.dateTo ? monthIndex(f.dateTo) : (picked?.[1] ?? null),
+    matches: !on || (perYear.size > 0 && applyFilters(model, f).photos.length > 0),
+  };
 }
 
-/** The months a date range touches, clamped to the axis; null when the range is unset or misses the axis. */
-export function datesToMonths(from: string | null, to: string | null, axis: MonthAxis): [number, number] | null {
+const listed = (items: string[]): string => (items.length < 3 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+/** What the Dates filter shows, in words: "Showing Mar 2024 to Jun 2025". */
+export function datesWords(f: FilterState, offer: DatesOffer): string {
+  const from = f.dateFrom && monthLabel(monthIndex(f.dateFrom));
+  const to = f.dateTo && monthLabel(monthIndex(f.dateTo));
+  const shown = f.years.length
+    ? `Showing ${listed([...f.years].sort((a, b) => a - b).map(String))}`
+    : from && to
+      ? `Showing ${from === to ? from : `${from} to ${to}`}`
+      : from
+        ? `Showing ${from} and later`
+        : to
+          ? `Showing ${to} and earlier`
+          : null;
+  if (!offer.span) return shown ? `${shown}. No dated photos in view.` : 'No dated photos in view.';
+  if (!shown) {
+    const [a, b] = offer.span.map(monthLabel);
+    return `Showing all dates, ${a === b ? a : `${a} to ${b}`}`;
+  }
+  return offer.matches ? shown : `${shown}. No photos in view are from these dates.`;
+}
+
+/** A date range as months on an axis: the months it touches, `none` when it misses the axis, null when no range is set. */
+export type MonthRange = [number, number] | 'none' | null;
+
+/** The months a date range touches, clamped to the axis. */
+export function datesToMonths(from: string | null, to: string | null, axis: MonthAxis): MonthRange {
   if (!from && !to) return null;
   const end = axis.first + axis.count - 1;
   const lo = Math.max(axis.first, from ? monthIndex(from) : axis.first);
   const hi = Math.min(end, to ? monthIndex(to) : end);
-  return lo <= hi ? [lo, hi] : null;
+  return lo <= hi ? [lo, hi] : 'none';
 }
 
 /** Whether a month survives the Dates filter's years, months and range (from `datesToMonths`). */
-export function monthPasses(f: FilterState, m: number, range: [number, number] | null): boolean {
+export function monthPasses(f: FilterState, m: number, range: MonthRange): boolean {
+  if (range === 'none') return false;
   if (f.years.length && !f.years.includes(yearOf(m))) return false;
   if (f.months.length && !f.months.includes((m % 12) + 1)) return false;
   return !range || (m >= range[0] && m <= range[1]);
