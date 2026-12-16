@@ -62,6 +62,23 @@ describe('helperObservations', () => {
     expect(await helperObservations(ana.bucket, [a, b], LAB, [], 'pine-flat_2026-11-19')).toEqual([]);
   });
 
+  it("skips one helper's file the gate refuses, keeping the owner's rows and the other helpers' tags", async () => {
+    await put('ben', rows(a, 'ben', at(1), animal('Lynx rufus')));
+    await put('dan', rows(b, 'dan', at(1), animal('Canis latrans')));
+    await put('eve', rows(b, 'eve', at(2), animal('Canis latrans')));
+    const fetch = s3.fetch;
+    vi.stubGlobal('fetch', async (r: Request) => (new URL(r.url).pathname.endsWith('/dan.csv') ? new Response('<Error/>', { status: 403 }) : fetch(r)));
+    const own = rows(b, 'ana', at(3), animal('Lynx rufus'));
+    const helpers = await helperObservations(ana.bucket, [a, b], LAB, own);
+    expect(helpers.map((h) => h.code)).toEqual(['ben', 'eve']);
+    expect(seen(withHelperTags({ deployments: [], media: [a, b], observations: own }, helpers))).toEqual([
+      ['b', 'Lynx rufus', 'ana'],
+      ['a', 'Lynx rufus', 'ben'],
+    ]);
+    vi.stubGlobal('fetch', async (r: Request) => (new URL(r.url).pathname.endsWith('/dan.csv') ? new Response('', { status: 401 }) : fetch(r)));
+    await expect(helperObservations(ana.bucket, [a, b], LAB, own)).rejects.toMatchObject({ status: 401 });
+  });
+
   it("counts only the lab tags where someone else's shares are refused", async () => {
     await put('ben', rows(a, 'ben', at(1), animal('Lynx rufus')));
     const fetch = s3.fetch;
