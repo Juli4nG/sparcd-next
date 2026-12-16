@@ -551,16 +551,20 @@ package.
   rows in the helper's own package. `media.csv` and `observations.csv` come as
   stored. `deployments.csv` is rebuilt for them: positions rounded, and no
   `share:` rows. Another helper's tags file comes with only its rows on that
-  upload's photos that are offered to others; a helper's own comes as stored.
+  upload's photos offered to the reader, and not at all with none; a
+  helper's own comes as stored.
 - Only photos and videos with `filePublic=true`, no `human` observation and a
   `filePath` under `Media/<their own mediaID>/` are offered to others. A
   `human` observation counts whoever made it, the owner or any helper, and
   whoever's tags win below; the helper who made it still has the photo.
+  The gate enforces a helper's: a photo with a `human` row in their tags file
+  isn't offered to anyone else.
 - A helper's tags on an upload are one file in the owner's bucket,
   `tags/<deploymentID>/<helper code>.csv`: the `observations.csv` header and
   that helper's current rows for the upload, with the owner's deploymentIDs.
   This file is the only copy, so a failed write is a failed save and is
-  retried. Each save reads the file and its ETag, replaces the rows of the
+  retried. A save may add, change or take away rows only on photos offered
+  to that helper; rows it leaves as they were may be on any. Each save reads the file and its ETag, replaces the rows of the
   photos edited in that save, and writes the whole file with `If-Match` (or
   `If-None-Match: *` when there was none). On a 412 it reads the file again and
   reapplies the same photos, a few times at most, then fails.
@@ -605,15 +609,24 @@ to it later.
 
 `dataFrom` and `dataTo`, both optional, limit what is given to photos taken
 on those days and between, by the date a photo's `timestamp` is written with.
-They don't limit the login itself, nor anyone's own uploads.
+They don't limit the login itself, nor anyone's own uploads. A photo whose
+`timestamp` isn't written as under Times, or is on a day that doesn't exist,
+is outside any dates, and so is an upload whose `deploymentEnd` is before
+its `deploymentStart`.
 
 The gate serves the owner's files filtered to the uploads given and the
 photos in those dates, in the same layout lab tagging uses (GATE.md, Area
 access): `deployments.csv` rebuilt with rounded positions, the allowed rows
 of `media.csv` and `observations.csv`, their public photos and their
-`tags/<deploymentID>/` files. A volunteer or Tagger who tags writes their own
+`tags/<deploymentID>/` files. An observation on a photo comes only with that
+photo, and one on none, an event's, with its upload and, given dates, by its
+`eventStart`. A volunteer or Tagger who tags writes their own
 `tags/<deploymentID>/<code>.csv` exactly as under lab tagging, and is read
-back the same way; a Tagger writes nothing else, its own bucket included.
+back the same way, whole, even rows outside what they're given now. A
+Tagger's only other write is `tagger-keys.json` in its own bucket, its
+Tagger keys. Taking a site off the lab's list takes nothing away: a site
+given by `locationID` stays given, and an upload at a site not on the list
+counts in the area it was made with.
 Nothing is copied, and the bucket layout is the same. While lab tagging is
 on, everyone who can upload sees everything it offers, whatever they were
 given and on any day. Taggers and partners see only what they were given with

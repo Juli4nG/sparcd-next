@@ -39,7 +39,7 @@ export type Given = Pick<Access, 'areas' | 'sites'>;
 
 export const siteOn = (given: Given, { area }: SiteGroup, id: string) => (area !== null && given.areas.includes(area)) || given.sites.includes(id);
 
-/** An area's box: on when the whole area is given, which covers sites added to it later; mixed when only some of its sites are. */
+/** An area's box: on when the whole area is given, which covers sites added to it later; mixed when any of its sites are given one by one, all of them too. */
 export function areaState(given: Given, group: SiteGroup): 'on' | 'mixed' | 'off' {
   if (group.area !== null && given.areas.includes(group.area)) return 'on';
   return group.sites.some((s) => given.sites.includes(s.id)) ? 'mixed' : 'off';
@@ -57,16 +57,15 @@ export function toggleArea(given: Given, group: SiteGroup & { area: string }): G
 }
 
 /**
- * Unticking one site of a whole area leaves the rest of its sites, one by one. Ticking the last site of an area gives the
- * whole area, as its box then shows.
+ * A site's box gives that site alone, even the last of its area: only the area's own box gives the whole area. Unticking
+ * one site of a whole area leaves the rest of its sites, one by one.
  */
 export function toggleSite(given: Given, group: SiteGroup, id: string): Given {
-  const ids = group.sites.map((s) => s.id);
-  if (group.area !== null && given.areas.includes(group.area))
-    return { areas: without(given.areas, [group.area]), sites: [...given.sites, ...ids.filter((s) => s !== id && !given.sites.includes(s))] };
-  if (given.sites.includes(id)) return { ...given, sites: without(given.sites, [id]) };
-  const sites = [...given.sites, id];
-  return group.area !== null && ids.every((s) => sites.includes(s)) ? { areas: [...given.areas, group.area], sites: without(sites, ids) } : { ...given, sites };
+  if (group.area !== null && given.areas.includes(group.area)) {
+    const rest = group.sites.map((s) => s.id).filter((s) => s !== id && !given.sites.includes(s));
+    return { areas: without(given.areas, [group.area]), sites: [...given.sites, ...rest] };
+  }
+  return given.sites.includes(id) ? { ...given, sites: without(given.sites, [id]) } : { ...given, sites: [...given.sites, id] };
 }
 
 /** What was given that the site list no longer has, so it can be cleared before saving. */

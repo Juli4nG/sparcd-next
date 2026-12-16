@@ -98,7 +98,7 @@ test('health, whoami, and nothing else under /-/', async () => {
   const who = await call('GET', '/-/whoami');
   assert.deepEqual(JSON.parse(who.text), {
     name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', admin: false,
-    canUpload: true, areas: [], areaAccess: 'view', canShare: true,
+    canUpload: true, areas: [], sites: [], areaAccess: 'view', dataFrom: null, dataTo: null, canShare: true,
   });
   assert.equal((await call('GET', '/-/whoami', { password: `${pw.ana}x` })).status, 403);
   assert.equal((await call('GET', '/-/whoami', { who: 'zed', password: 'a-b-c-d' })).status, 403);
@@ -200,7 +200,10 @@ const json = async (...args) => {
 };
 const asAdmin = (method, path, value, headers = {}) =>
   json(method, path, { who: 'cal', ...(value !== undefined && { body: JSON.stringify(value) }), headers: { ...(value !== undefined && JSON_HEADERS), ...headers } });
-const putTags = (who, key, guard, body = 'observationID\n', bucket = 'sparcd-next-dee') =>
+const TAGS = 'observationID,deploymentID,mediaID\n';
+/** A tags file with one row, on the public photo. */
+const tagsRow = (id) => `${TAGS}${id},${DEP},${photos.open.id}\n`;
+const putTags = (who, key, guard, body = TAGS, bucket = 'sparcd-next-dee') =>
   call('PUT', `/${bucket}/${key}`, { who, body, headers: { 'content-type': CSV, ...guard } });
 
 test('the CLI makes an admin, and only one who is may manage people', async () => {
@@ -233,11 +236,12 @@ test('an admin adds, lists, renames, pauses and resumes people, at once', async 
   const people = (await asAdmin('GET', '/-/admin/people')).value;
   assert.deepEqual(people.map((p) => p.code), ['ana', 'ben', 'cal', 'dee']);
   const { createdAt, ...dee } = people[3];
-  assert.deepEqual(dee, { code: 'dee', name: 'Dee', status: 'active', admin: false, canUpload: true, areas: [], areaAccess: 'view' });
+  const none = { areas: [], sites: [], areaAccess: 'view', dataFrom: null, dataTo: null };
+  assert.deepEqual(dee, { code: 'dee', name: 'Dee', status: 'active', admin: false, canUpload: true, ...none });
   assert.ok(Date.parse(createdAt));
 
   const paused = await asAdmin('POST', '/-/admin/people/dee', { name: 'Dee D', status: 'paused' });
-  assert.deepEqual(paused.value, { code: 'dee', name: 'Dee D', status: 'paused', admin: false, canUpload: true, areas: [], areaAccess: 'view', createdAt });
+  assert.deepEqual(paused.value, { code: 'dee', name: 'Dee D', status: 'paused', admin: false, canUpload: true, ...none, createdAt });
   assert.equal((await call('GET', '/-/whoami', { who: 'dee' })).status, 403);
   await asAdmin('POST', '/-/admin/people/dee', { status: 'active' });
   assert.equal((await call('GET', '/-/whoami', { who: 'dee' })).status, 200);
@@ -323,7 +327,7 @@ test('with lab tagging off, only an admin reads another bucket, as stored, and t
       await call('PUT', `/sparcd-next-dee/Media/${id}/${name}`, { who: 'dee', body, headers: { 'content-type': 'image/jpeg', 'if-none-match': '*' } });
     }
   }
-  for (const [key, body] of [['media.csv', MEDIA], ['deployments.csv', DEPLOYMENTS], ['observations.csv', 'observationID,deploymentID\n'], ['shares.json', '{"shares":[]}']]) {
+  for (const [key, body] of [['media.csv', MEDIA], ['deployments.csv', DEPLOYMENTS], ['observations.csv', 'observationID,deploymentID,mediaID\n'], ['shares.json', '{"shares":[]}']]) {
     assert.equal((await call('PUT', `/sparcd-next-dee/${key}`, { who: 'dee', body, headers: { 'content-type': CSV } })).status, 200);
   }
   assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: false, people: [] });
@@ -413,9 +417,9 @@ test("a lab member's own tags file, and a lost update is a 412", async () => {
   assert.equal((await putTags('ben', key, { 'if-none-match': '*' })).status, 200);
   assert.equal((await putTags('ben', key, { 'if-none-match': '*' })).status, 412);
   const first = (await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben' })).headers.get('etag');
-  assert.equal((await putTags('ben', key, { 'if-match': first }, 'observationID\nx\n')).status, 200);
-  assert.equal((await putTags('ben', key, { 'if-match': first }, 'observationID\ny\n')).status, 412);
-  assert.equal((await call('GET', `/sparcd-next-dee/${key}`, { who: 'dee' })).text, 'observationID\nx\n');
+  assert.equal((await putTags('ben', key, { 'if-match': first }, tagsRow('x'))).status, 200);
+  assert.equal((await putTags('ben', key, { 'if-match': first }, tagsRow('y'))).status, 412);
+  assert.equal((await call('GET', `/sparcd-next-dee/${key}`, { who: 'dee' })).text, tagsRow('x'));
   // Listed as stored to its writer; to anyone else, who is served it filtered, a key alone.
   assert.match((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/', { who: 'ben' })).text, new RegExp(`<Key>${key}</Key><LastModified>`));
   assert.match((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/', { who: 'ana' })).text, new RegExp(`<Key>${key}</Key><StorageClass>`));
@@ -452,7 +456,7 @@ test('with share links kept to admins, a volunteer makes none, links made before
     assert.equal((await call('PUT', `/sparcd-next-cal/${key}`, { who: 'cal', body: '{}', headers: JSON_HEADERS })).status, 200, key);
   }
   assert.equal((await putTags('ben', `shared/${id}/tags/ben.csv`, {})).status, 200);
-  assert.equal((await call('GET', `/sparcd-next-dee/shared/${id}/tags/ben.csv`, { who: 'dee' })).text, 'observationID\n');
+  assert.equal((await call('GET', `/sparcd-next-dee/shared/${id}/tags/ben.csv`, { who: 'dee' })).text, TAGS);
   assert.equal((await saveLab('{"title":"t"}')).status, 200);
 });
 
@@ -491,7 +495,7 @@ test('with lab tagging off, a person with an area reads and tags only that area,
   assert.equal((await call('GET', `/sparcd-next-dee/Media/${photos.open.id}/thumb.jpg`, { who: 'ben' })).status, 200);
   assert.match((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/', { who: 'ben' })).text, new RegExp(`<Key>tags/${DEP}/ben.csv</Key>`));
   const tags = (await call('GET', `/sparcd-next-dee/tags/${DEP}/ben.csv`, { who: 'ben' })).headers.get('etag');
-  assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-match': tags }, 'observationID\nz\n')).status, 200);
+  assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-match': tags }, tagsRow('z'))).status, 200);
 
   // Out of view, then back: the same uploads in view are the same file.
   const before = (await call('GET', '/sparcd-next-dee/media.csv', { who: 'ben' })).headers.get('etag');

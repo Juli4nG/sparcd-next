@@ -15,8 +15,11 @@
 
 ## Deferred from Taggers, site grants and dates
 
-- A Tagger's key changes can't be stored, since the gate takes no write into its own bucket: the Tagger's Keys dialog says it couldn't save them and they last only on that computer. Keep a Tagger's keys on the computer without the warning, or let the gate take its `keys.json`.
-- With dates, `observations.csv` keeps only rows on photos the caller may see, so a `human` row on a photo that isn't offered drops out; without dates every row of an allowed upload stays. Decide whether undated views should leave those rows out too.
+- The gate takes a Tagger's keys as `tagger-keys.json`, but the Tagger here still writes `keys.json`, so a Tagger's key changes save only once the move to `tagger-keys.json` lands.
 - The Explorer and the Tagger don't say that a person with dates sees only photos taken in them; show the range where the data is.
 - A Tagger has no end-to-end test through the gate and the Tagger; add a Playwright case that tags an upload as one.
-- Keeping each row's day, and each observation's photo, for dated views adds about 14 MiB of peak heap to a filtered read of 50,000 photos and 25,000 observations (93 to 108 MiB in the gate test); keep them only once a caller with dates asks.
+- Keeping each row's day and photo for filtered views adds about 14 MiB of peak heap to a filtered read of 50,000 photos and 25,000 observations (93 to 108 MiB in the gate test); keep days only once a caller with dates asks.
+- The first request for someone else's photos reads every helper's tags file in that bucket for Human tags, and a save reads the stored file to compare rows. Fine at a few helpers per upload; index Human tags per upload if owners collect many large files.
+- A request already in flight when an admin changes a person's grant finishes under the grant it started with. Check the grant again before answering.
+- The Admin API checks areas and sites against the gate's copy of the site list. A save on the Sites page renews it, but a list put another way, such as `settings put` from the CLI, counts only once that copy is 30 s old. Read the list fresh on a save that names a site.
+- A listing of someone's `tags/` comes in one page and ignores `max-keys`, `start-after` and `continuation-token`. Page it if an owner's tags files pass a thousand.

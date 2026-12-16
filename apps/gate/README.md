@@ -8,7 +8,8 @@ tags file for a live share and, with lab tagging on for someone who uploads,
 the reads and the tags file that takes. A person given areas or sites gets the
 same, filtered to the uploads there and the photos taken in the dates they were
 given, and a login that can't upload gets only that, a Tagger its tags file
-too; an admin may read every person's bucket and tag anyone's uploads.
+and its own `tagger-keys.json` too; an admin may read every person's bucket
+and tag anyone's uploads.
 A lab may keep share links to its admins. The gate checks each request's
 signature against the person's password, checks it against the rules, and
 signs it again with the project key, which never leaves the process.

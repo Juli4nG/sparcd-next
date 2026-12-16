@@ -53,7 +53,7 @@ describe('the Access dialog', () => {
     fireEvent.click(kind('Tagger'));
     fireEvent.click(box('Area 1'));
     expect([box('Area 1').checked, box('Area 1').indeterminate]).toEqual([true, false]);
-    expect(screen.getByRole('button', { name: /^2 sites in Area 1/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Whole area, 2 sites in Area 1/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /in No area$/ }));
     fireEvent.click(box(/^Plain Flat/));
     // No area has no box of its own.
@@ -62,6 +62,16 @@ describe('the Access dialog', () => {
     save();
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
     expect(onSave.mock.calls[0][0]).toEqual({ canUpload: false, areaAccess: 'tag', areas: ['Area 1'], sites: ['plain-flat'], dataFrom: '2026-11-02', dataTo: null });
+  });
+
+  it('ticking every site of an area gives them one by one, shown apart from the whole area', async () => {
+    const onSave = open(person({ sites: ['north-wash'] }));
+    fireEvent.click(box(/^East Tank/));
+    expect([box('Area 1').checked, box('Area 1').indeterminate]).toEqual([false, true]);
+    expect(screen.getByRole('button', { name: /^2 of 2 sites in Area 1/ })).toBeTruthy();
+    save();
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ areas: [], sites: ['north-wash', 'east-tank'] });
   });
 
   it('unticking one site of a whole area leaves the others', async () => {
@@ -129,7 +139,7 @@ describe('Add a person', () => {
     fireEvent.click(box(/^South Mesa/));
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(await screen.findByTestId('password')).toBeTruthy();
-    expect(sent).toEqual([{ code: 'tia', name: 'Tia', canUpload: false, areaAccess: 'tag', areas: ['Area 2'], sites: [], dataFrom: null, dataTo: null }]);
+    expect(sent).toEqual([{ code: 'tia', name: 'Tia', canUpload: false, areaAccess: 'tag', areas: [], sites: ['south-mesa'], dataFrom: null, dataTo: null }]);
   });
 });
 

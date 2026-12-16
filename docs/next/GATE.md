@@ -148,7 +148,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 
 | bucket | allowed |
 | --- | --- |
-| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below) |
+| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below); for a login with `canUpload: false`, no PutObject but a Tagger's `tagger-keys.json` (below) |
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/`; for a login with `canUpload: false`, only `lab.json`, `species.json` and a filtered `sites.csv` (below) |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below), by a person who can upload |
 | another active person's `sparcd-next-<code>`, with `labTagging` on, for a person who can upload | the reads and the one write under **Lab tagging** (below) |
@@ -196,15 +196,22 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     - Their own tags file comes as stored, with its ETag, which guards their
       next save. Someone else's is answered by the gate: its header and only
       its rows whose `deploymentID` is that upload's and whose `mediaID` is a
-      photo of that upload that `media.csv` authorizes, written out as CSV,
-      with the gate's own ETag (as under Area access). A file over 20 MiB,
-      one that doesn't parse or has no `deploymentID` or `mediaID` column,
-      and any while that `media.csv` is unusable, is refused.
+      photo of that upload offered to the caller, written out as CSV, with the
+      gate's own ETag (as under Area access). With no such row it is answered
+      as if it weren't there, a 404. A file over 20 MiB, one that doesn't
+      parse or has no `deploymentID` or `mediaID` column, and any while that
+      `media.csv` is unusable, is refused.
     - A `media.csv` row authorizes its photo when it is `filePublic=true` and
       its `filePath` is `Media/<its own mediaID>/<name>`. Then exactly that
       `filePath` and the `thumb.jpg` and `view.jpg` beside it may be read. A
       photo with no such row, or with any other row as well, is refused. A row
       copied from a share has an `https:` `filePath` and never authorizes one.
+    - A helper's Human tag withdraws a photo from everyone but that helper
+      (FORMAT.md, Lab tagging): a row with `observationType` `human` in any
+      `tags/<deploymentID>/<code>.csv` of that bucket. A tags file over 20 MiB
+      or that doesn't parse withdraws every photo of its upload the same way.
+      The authorized photos left are the ones **offered** to the caller, and
+      only they may be read.
   - GetObject of `deployments.csv`, header-signed only. The gate answers a
     rebuilt file, 200 with the gate's own ETag (as under Area access), or 304
     for a matching `If-None-Match`: the FORMAT.md columns and no others,
@@ -217,21 +224,28 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     delimiter. The gate answers it in one page: the keys of tags files, with
     `LastModified`, `ETag` and `Size` on the caller's own only. Anyone else's
     is served filtered, so its stored values would show edits to rows the
-    caller can't see.
+    caller can't see, and is listed only with a row the caller would be
+    served. The page ignores `max-keys`, `start-after` and
+    `continuation-token`.
   - PutObject of exactly `tags/<deploymentID>/<their own code>.csv`, under the
     same limits as a share's tags file (content type, headers, query) but up to
     20 MiB,
     when the owner's `media.csv` has an authorized photo in that deployment.
     Besides its content type it must carry exactly one of `If-Match: <etag>`
-    and `If-None-Match: *`, signed. It goes upstream, so a lost update is a
-    412.
+    and `If-None-Match: *`, signed. The body must parse as a tags file, with
+    `deploymentID` and `mediaID` columns. Against the file stored now, row by
+    row with columns matched by name, every row it adds, changes or takes
+    away must be on a photo of that upload offered to the caller; rows left
+    as they were may be on any. A stored file that doesn't parse refuses the
+    save. It goes upstream, so a lost update is a 412.
 
   `<deploymentID>` in those keys matches
   `^[a-z0-9]+(-[a-z0-9]+)*_\d{4}-\d{2}-\d{2}$`. The gate keeps `lab.json`'s
-  settings, the exact site list's areas and each owner's authorized photos for
-  30 s, so turning lab tagging off, keeping share links to admins, or tagging
-  a photo Human takes effect within 30 s, and at once when the gate itself
-  carried the save. A photo or deployment missing from a copy more than 2 s
+  settings, the exact site list's areas, each owner's authorized photos and
+  what their helpers' tags files tag Human for 30 s, so turning lab tagging
+  off, keeping share links to admins, or tagging a photo Human takes effect
+  within 30 s, and at once when the gate itself carried the save. Tags files
+  are read again only when their ETag changed. A photo or deployment missing from a copy more than 2 s
   old is looked for once more, with at most one such read at a time per
   bucket. A `lab.json` that can't be read, or that `settings put` would
   refuse, counts as lab tagging off and share links for admins only; a
@@ -261,33 +275,41 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     whole area given covers sites added to it later.
   - **Dates.** A record with `dataFrom` or `dataTo` sees, of what it was given,
     only photos taken from `dataFrom` through `dataTo`, either end open when
-    unset. The login itself works at any time. A photo's day is the first 10
-    characters of its `media.csv` `timestamp` as written, so a camera's local
-    date; a row without a `YYYY-MM-DD` there is left out. An upload counts
-    only when the days of its `deploymentStart` and `deploymentEnd`, read the
-    same way, overlap the dates; one without both doesn't. Dates never limit a person's own uploads, an
+    unset. The login itself works at any time. A photo's day is the date its
+    `media.csv` `timestamp` is written with, so a camera's local date. A
+    timestamp not written `YYYY-MM-DDTHH:MM:SS±HH:MM` (FORMAT.md, Times), or
+    on a day that doesn't exist, has no day, and its row is left out. An
+    upload counts only when its `deploymentStart` and `deploymentEnd`, read
+    the same way, both have a day, the end isn't before the start, and their
+    days overlap the dates. Dates never limit a person's own uploads, an
     admin, or lab tagging.
   - The uploads given that overlap the dates are the **allowed** ones; copies
-    from a share never are. The **allowed photos** are those a `media.csv` row
-    authorizes as under lab tagging, in an allowed upload and, with dates, taken
+    from a share never are. The **allowed photos** are those offered to the
+    caller as under lab tagging, in an allowed upload and, with dates, taken
     in them. Every view below is cut to these.
   - GetObject of `deployments.csv`, header-signed only: rebuilt as for lab
     tagging (positions rounded, no `share:` rows, `locationID` and
     `locationName` kept), allowed rows only.
   - GetObject and HeadObject of `media.csv` and `observations.csv`: the stored
     header and the allowed uploads' rows, in stored order. A `media.csv` row is
-    kept only for an allowed photo. With dates, an `observations.csv` row is
-    kept only on an allowed photo, or, with an empty `mediaID`, when the day of
-    its `eventStart` is in them; without dates every row of an allowed upload
-    is kept, rows on photos that aren't offered included.
+    kept only for an allowed photo, and an `observations.csv` row with a
+    `mediaID` only on one. One with an empty `mediaID`, an event's, is kept
+    for an allowed upload and, with dates, when the day of its `eventStart` is
+    in them.
   - ListObjectsV2 with a prefix inside `tags/` and no delimiter, as under lab
     tagging: allowed uploads' tags files only. GetObject and HeadObject of an
     allowed upload's `tags/<deploymentID>/<code>.csv`, as under lab tagging:
-    their own as stored, anyone else's with only its rows on allowed photos.
+    their own as stored, anyone else's with only its rows on allowed photos,
+    and as if absent with none. Their own comes whole even when their grant
+    has narrowed since they tagged: the Tagger needs every row to save
+    without losing any, and the rows are their own work.
   - Photos: allowed photos only.
   - PutObject of their own `tags/<deploymentID>/<code>.csv`: only with
     `areaAccess` `tag`, for an allowed upload with an allowed photo, under lab
-    tagging's limits.
+    tagging's limits, changing rows only on allowed photos.
+  - Taking a site off the list takes nothing away. A site in a person's
+    `sites` still gives its uploads by `locationID`, and an upload at a site
+    not on the list counts in the area it was made with.
   - A filtered or rebuilt file carries the gate's own ETag, a hash of its key
     and the exact bytes sent, the same for GET and HEAD. It changes only when
     what the caller gets does, so an edit to rows they can't see never shows,
@@ -301,10 +323,11 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     gets the same refusal as any other there. A `lab.json` that can't be read or
     checked shuts area access, as it does lab tagging. So does an exact site
     list that can't be read, is over 1 MiB or doesn't parse, and that shuts
-    nothing else: `lab.json`'s settings still apply. A `media.csv` or
+    nothing else: `lab.json`'s settings still apply. A list without a
+    `locationID` column counts as one that doesn't parse. A `media.csv` or
     `observations.csv` over 64 MiB, one that doesn't parse, or one without the
-    columns this reads (`deploymentID`, and for `media.csv` those lab tagging
-    reads) is refused.
+    columns this reads (`deploymentID`; `mediaID` for `observations.csv`; and
+    for `media.csv` those lab tagging reads) is refused.
   - **Ambiguous files shut the bucket.** A `deployments.csv` that gives one
     `deploymentID` two rows, or a `media.csv` with two rows that each
     authorize the same photo, could put one upload or photo in two areas. A
@@ -320,10 +343,14 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   reads and writes as above whatever their record says.
   - With `areaAccess` `view` it is a **partner's**, and every PutObject is
     refused, the person's own bucket included.
-  - With `areaAccess` `tag` it is a **Tagger's**. Its one write is its own
+  - With `areaAccess` `tag` it is a **Tagger's**. It writes its own
     `tags/<deploymentID>/<code>.csv` in another active person's bucket, as
-    under Area access. Every other PutObject is refused: its own bucket, the
-    settings bucket, a share's drop box, photos and tables.
+    under Area access, and its own keys: `tagger-keys.json` in its own
+    bucket, JSON of at most 64 KiB with the signed content type
+    `application/json`, no query, no signed header but the content type and
+    exactly one of `If-Match: <etag>` and `If-None-Match: *`. Every other
+    PutObject is refused: the rest of its own bucket, the settings bucket, a
+    share's drop box, photos and tables.
   - Its GetObject and HeadObject of the settings bucket's `sites.csv` are
     answered by the gate: the header and only the sites whose area is in the
     person's `areas`, a site's area found as an upload's is (Area access), or

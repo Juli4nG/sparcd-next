@@ -55,8 +55,8 @@ function setup(objects = {}) {
     'sparcd-next-ana/deployments.csv': DEPLOYMENTS,
     'sparcd-next-ana/media.csv': MEDIA,
     'sparcd-next-ana/observations.csv': OBSERVATIONS,
-    [`sparcd-next-ana/tags/${ONE}/vic.csv`]: OBS_HEADER,
-    [`sparcd-next-ana/tags/${TWO}/vic.csv`]: OBS_HEADER,
+    [`sparcd-next-ana/tags/${ONE}/vic.csv`]: `${OBS_HEADER}v1,${ONE},${hex(1)},animal\n`,
+    [`sparcd-next-ana/tags/${TWO}/vic.csv`]: `${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`,
     'sparcd-next-cal/deployments.csv': DEPLOYMENTS.split('\n').slice(0, 2).join('\n'),
     'sparcd-next-fay/deployments.csv': DEPLOYMENTS,
     'sparcd-next-fay/media.csv': MEDIA,
@@ -104,8 +104,8 @@ function setup(objects = {}) {
     return verdict;
   };
   const allowed = async (...args) => (await ask(...args)).allow;
-  const put = (who, key, extra) => ask(who, 'PutObject', key, {
-    bytes: 10, contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*', ...extra,
+  const put = (who, key, { text = OBS_HEADER, ...extra } = {}) => ask(who, 'PutObject', key, {
+    bytes: text.length, body: [Buffer.from(text)], contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*', ...extra,
   });
   /** What the gate answers this person for a read it allows, as rows by column. */
   const read = async (who, key, { bucket = 'sparcd-next-ana', person = PEOPLE[who], query = '' } = {}) => {
@@ -176,9 +176,9 @@ describe('a helper who tags Area 2', () => {
     assert.deepEqual(ids(deployments), [TWO, OWN_SITE]);
     assert.deepEqual([deployments[0].locationID, deployments[0].locationName, deployments[0].latitude, deployments[0].coordinateUncertainty],
       ['south-mesa', 'South Mesa', '31.2', '8000']);
-    // The private photo is not offered, nor is the share copy.
+    // The private photo is not offered, nor is the share copy, nor the rows on them.
     assert.deepEqual((await rows('ben', 'media.csv')).map((r) => r.mediaID), [hex(2), hex(4)]);
-    assert.deepEqual((await rows('ben', 'observations.csv')).map((r) => r.observationID), ['o2', 'o3', 'o4']);
+    assert.deepEqual((await rows('ben', 'observations.csv')).map((r) => r.observationID), ['o2', 'o4']);
   });
 
   test('sees only Area 2 photos and tags files, listed or read', async () => {
@@ -192,7 +192,7 @@ describe('a helper who tags Area 2', () => {
     assert.match(listing, new RegExp(`<Key>tags/${TWO}/vic.csv</Key><StorageClass>`));
     assert.doesNotMatch(listing, new RegExp(ONE));
     // Vic tags a private photo: nothing Ben is listed changes.
-    write(`sparcd-next-ana/tags/${TWO}/vic.csv`, `${OBS_HEADER}v2,${TWO},${hex(3)},animal\n`);
+    write(`sparcd-next-ana/tags/${TWO}/vic.csv`, `${OBS_HEADER}v2,${TWO},${hex(2)},animal\nv3,${TWO},${hex(3)},animal\n`);
     assert.equal((await read('ben', '', { query: 'list-type=2&prefix=tags/' })).body, listing);
     assert.equal(await allowed('ben', 'ListObjectsV2', '', { query: 'list-type=2&prefix=tags/&delimiter=/' }), false);
     for (const key of ['shares.json', 'datapackage.json', `Media/${hex(2)}/x.jpg`]) assert.equal(await allowed('ben', 'GetObject', key), false, key);
@@ -202,7 +202,7 @@ describe('a helper who tags Area 2', () => {
     const { put } = setup();
     assert.equal((await put('ben', `tags/${TWO}/ben.csv`)).allow, true);
     assert.equal((await put('ben', `tags/${OWN_SITE}/ben.csv`)).allow, true);
-    assert.match((await put('ben', `tags/${ONE}/ben.csv`)).reason, /not in your areas/);
+    assert.match((await put('ben', `tags/${ONE}/ben.csv`)).reason, /not one you were given/);
     assert.match((await put('ben', `tags/${TWO}/vic.csv`)).reason, /only your own tags/);
     assert.match((await put('ben', `tags/${TWO}/ben.csv`, { ifNoneMatch: null, forwards: ['content-type'] })).reason, /If-Match/);
   });
@@ -324,7 +324,7 @@ describe('everyone else', () => {
     const { ask } = setup({ 'sparcd-next-settings/lab.json': '{"sitePositionDecimals":9}' });
     assert.equal((await ask('ben', 'GetObject', 'media.csv')).reason, NOT_YOURS);
     assert.equal((await ask('eve', 'PutObject', `tags/${ONE}/eve.csv`, {
-      bytes: 10, contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*',
+      bytes: OBS_HEADER.length, body: [Buffer.from(OBS_HEADER)], contentType: DROP_CONTENT_TYPE, forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*',
     })).allow, true);
   });
 });
@@ -334,6 +334,7 @@ describe('a site list that can’t be read or checked shuts area access, and onl
     'a failed read': () => new Response('', { status: 500 }),
     'one over 1 MiB': SITES.padEnd(1024 * 1024 + 1),
     'one that does not parse': `${SITES}"north-wash`,
+    'one without a locationID column': SITES.replace('locationID', 'siteID'),
   };
   const SETTINGS = { bucket: 'sparcd-next-settings' };
   for (const [kind, broken] of Object.entries(BROKEN)) {
@@ -430,11 +431,11 @@ describe('filtered answers', () => {
 
   test('a stored file the gate saw written is read again at once', async () => {
     const { rows, write, lab } = setup();
-    assert.equal((await rows('ben', 'observations.csv')).length, 3);
+    assert.equal((await rows('ben', 'observations.csv')).length, 2);
     write('sparcd-next-ana/observations.csv', `${OBSERVATIONS}o5,${TWO},${hex(2)},animal\n`);
-    assert.equal((await rows('ben', 'observations.csv')).length, 3);
+    assert.equal((await rows('ben', 'observations.csv')).length, 2);
     lab.forget('sparcd-next-ana', 'observations.csv');
-    assert.equal((await rows('ben', 'observations.csv')).length, 4);
+    assert.equal((await rows('ben', 'observations.csv')).length, 3);
   });
 
   test('a file that does not parse is unusable, a missing one is not there', async () => {
@@ -443,6 +444,11 @@ describe('filtered answers', () => {
     assert.equal(await read('ben', 'media.csv'), null);
     lab.forget('sparcd-next-ana', 'media.csv');
     write('sparcd-next-ana/observations.csv', 'no,deployment\n');
+    assert.equal(await read('ben', 'observations.csv'), null);
+  });
+
+  test('an observations.csv without a mediaID column is unusable', async () => {
+    const { read } = setup({ 'sparcd-next-ana/observations.csv': `observationID,deploymentID\no2,${TWO}\n` });
     assert.equal(await read('ben', 'observations.csv'), null);
   });
 
@@ -665,7 +671,7 @@ describe('a Tagger', () => {
     const { put } = setup(objects);
     const as = (key, extra = {}) => put('tia', key, { person: tia, ...extra });
     assert.equal((await as(`tags/${TWO}/tia.csv`)).allow, true);
-    assert.match((await as(`tags/${ONE}/tia.csv`)).reason, /not in your areas/);
+    assert.match((await as(`tags/${ONE}/tia.csv`)).reason, /not one you were given/);
     assert.match((await as(`tags/${TWO}/vic.csv`)).reason, /only your own tags/);
     for (const [key, bucket] of [['media.csv', 'sparcd-next-tia'], [`Media/${hex(9)}/IMG_9.JPG`, 'sparcd-next-tia'],
       [`tags/${TWO}/tia.csv`, 'sparcd-next-tia'], ['shares.json', 'sparcd-next-tia'], ['keys.json', 'sparcd-next-tia'],
@@ -679,10 +685,34 @@ describe('a Tagger', () => {
     for (const file of ['{}', '{"labTagging":true}']) {
       const { rows, put, call } = setup({ 'sparcd-next-settings/lab.json': file });
       assert.deepEqual(ids(await rows('tia', 'deployments.csv', { person: tia })), [TWO], file);
-      assert.match((await put('tia', `tags/${ONE}/tia.csv`, { person: tia })).reason, /not in your areas/, file);
+      assert.match((await put('tia', `tags/${ONE}/tia.csv`, { person: tia })).reason, /not one you were given/, file);
       assert.deepEqual((await call('tia', 'lab', { person: tia })).json, { tagging: true, people: [{ code: 'ana', name: 'Ana', bucket: 'sparcd-next-ana' }] }, file);
       const who = (await call('tia', 'whoami', { person: tia })).json;
       assert.deepEqual([who.canUpload, who.areaAccess, who.sites, who.canShare], [false, 'tag', ['south-mesa'], false], file);
+    }
+  });
+
+  test('saves its own tagger-keys.json, JSON of at most 64 KiB written with If-Match or If-None-Match, and reads it back', async () => {
+    const { ask } = setup();
+    const keys = (extra = {}, text = '{"numbers":[],"letters":{}}') => ask('tia', 'PutObject', 'tagger-keys.json', {
+      bucket: 'sparcd-next-tia', person: tia, bytes: Buffer.byteLength(text), body: [Buffer.from(text)],
+      contentType: 'application/json', forwards: ['content-type', 'if-none-match'], ifNoneMatch: '*', ...extra,
+    });
+    assert.equal((await keys()).allow, true);
+    assert.equal((await keys({ ifNoneMatch: null, ifMatch: '"abc"', forwards: ['content-type', 'if-match'] })).allow, true);
+    for (const [extra, text, why] of [
+      [{ ifNoneMatch: null }, undefined, /If-Match/],
+      [{ ifMatch: '"abc"' }, undefined, /If-Match/],
+      [{ contentType: 'text/csv; charset=utf-8' }, undefined, /application\/json/],
+      [{ query: 'x-id=PutObject' }, undefined, /no query/],
+      [{ forwards: ['content-type', 'if-none-match', 'x-amz-meta-a'] }, undefined, /x-amz-meta-a/],
+      [{}, '{"numbers":', /is JSON/],
+      [{}, JSON.stringify({ numbers: ['x'.repeat(64 * 1024)] }), /64 KiB/],
+      [{ bucket: 'sparcd-next-ana' }, undefined, /only tags/],
+      [{ person: { ...tia, areaAccess: 'view' } }, undefined, /for viewing data/],
+    ]) assert.match((await keys(extra, text)).reason, why, JSON.stringify(extra));
+    for (const op of ['GetObject', 'HeadObject']) {
+      assert.equal((await ask('tia', op, 'tagger-keys.json', { bucket: 'sparcd-next-tia', person: tia })).allow, true, op);
     }
   });
 
@@ -704,16 +734,21 @@ describe('a Tagger', () => {
 describe('a grant’s dates', () => {
   const LATER = 'south-mesa_2026-12-01';
   const EDGE = 'south-mesa_2026-11-09';
+  const BACKWARDS = 'south-mesa_2026-11-06';
   const COLUMNS = 'deploymentID,locationID,locationName,latitude,longitude,coordinateUncertainty,deploymentStart,deploymentEnd,deploymentGroups\n';
   const row = (id, site, start, end, groups = '') => `${id},${site},S,31.2,-110.2,,${start}T10:00:00-07:00,${end}T18:00:00-07:00,${groups}\n`;
   const DATED = COLUMNS + row(ONE, 'north-wash', '2026-11-01', '2026-11-10') + row(TWO, 'south-mesa', '2026-11-02', '2026-11-20')
     + row(OWN_SITE, 'ana-creek-bend', '2026-11-03', '2026-11-05', 'area:Area 2') + row(EDGE, 'south-mesa', '2026-11-09', '2026-11-12')
-    + row(LATER, 'south-mesa', '2026-12-01', '2026-12-05') + `${TWO.replace('2026-11-02', '2026-11-30')},south-mesa,S,31.2,-110.2,,,,\n`;
+    + row(LATER, 'south-mesa', '2026-12-01', '2026-12-05') + `${TWO.replace('2026-11-02', '2026-11-30')},south-mesa,S,31.2,-110.2,,,,\n`
+    + row(BACKWARDS, 'south-mesa', '2026-11-08', '2026-11-07');
   const at = (id, dep, time, open = 'true') => `${hex(id)},${dep},${time},Media/${hex(id)}/IMG_${id}.JPG,${open}\n`;
   const PHOTOS = MEDIA_HEADER + at(1, ONE, '2026-11-01T10:00:00-07:00') + at(2, TWO, '2026-11-02T23:59:00-07:00')
     + at(3, TWO, '2026-11-03T10:00:00-07:00', 'false') + at(4, OWN_SITE, '2026-11-04T10:00:00-07:00')
     + at(7, TWO, '2026-11-15T10:00:00-07:00') + at(8, TWO, 'sometime') + at(9, LATER, '2026-12-02T10:00:00-07:00')
-    + at(10, EDGE, '2026-11-11T10:00:00-07:00') + at(11, TWO, '2026-11-10T00:00:00Z');
+    + at(10, EDGE, '2026-11-11T10:00:00-07:00') + at(11, TWO, '2026-11-10T00:00:00+00:00')
+    // Not written as FORMAT.md's times are, or on no real day.
+    + at(12, TWO, '2026-11-05T10:00:00Z') + at(13, TWO, '2026-11-31T10:00:00-07:00') + at(14, TWO, '2026-11-05T10:00:00.5-07:00')
+    + at(15, TWO, '2026-11-05T24:00:00-07:00') + at(16, BACKWARDS, '2026-11-08T10:00:00-07:00');
   const OBS = 'observationID,deploymentID,mediaID,eventStart,observationType\n'
     + `o2,${TWO},${hex(2)},2026-11-02T23:59:00-07:00,animal\no3,${TWO},${hex(3)},2026-11-03T10:00:00-07:00,human\n`
     + `o4,${OWN_SITE},${hex(4)},2026-11-04T10:00:00-07:00,blank\no7,${TWO},${hex(7)},2026-11-15T10:00:00-07:00,animal\n`
@@ -721,16 +756,18 @@ describe('a grant’s dates', () => {
     + `o9,${LATER},${hex(9)},2026-12-02T10:00:00-07:00,animal\nox,${TWO},nope,2026-11-05T10:00:00-07:00,animal\n`;
   const TAGS = `${OBS_HEADER}v2,${TWO},${hex(2)},animal\nv7,${TWO},${hex(7)},animal\nv11,${TWO},${hex(11)},animal\n`;
   const dee = { code: 'dee', name: 'Dee', status: 'active', areas: ['Area 2'], areaAccess: 'tag', dataFrom: '2026-11-02', dataTo: '2026-11-10' };
-  const dated = () => setup({
+  const dated = (more = {}) => setup({
     'sparcd-next-ana/deployments.csv': DATED, 'sparcd-next-ana/media.csv': PHOTOS, 'sparcd-next-ana/observations.csv': OBS,
-    [`sparcd-next-ana/tags/${TWO}/vic.csv`]: TAGS, [`sparcd-next-ana/tags/${LATER}/vic.csv`]: OBS_HEADER,
+    [`sparcd-next-ana/tags/${TWO}/vic.csv`]: TAGS, [`sparcd-next-ana/tags/${LATER}/vic.csv`]: OBS_HEADER, ...more,
   });
   const opts = { person: dee };
 
   test('keep the uploads whose days overlap them, and of those the photos taken in them', async () => {
     const { rows } = dated();
+    // One that ends before it starts overlaps no days.
     assert.deepEqual(ids(await rows('dee', 'deployments.csv', opts)), [TWO, OWN_SITE, EDGE]);
-    // As written: 23:59 on the 2nd is the 2nd, and midnight UTC on the 10th is the 10th, whatever the zone.
+    // As written: 23:59 on the 2nd is the 2nd, and midnight UTC on the 10th is the 10th, whatever the zone. A time
+    // written another way, or on a day that doesn't exist, has no day.
     assert.deepEqual((await rows('dee', 'media.csv', opts)).map((r) => r.mediaID), [hex(2), hex(4), hex(11)]);
   });
 
@@ -745,7 +782,8 @@ describe('a grant’s dates', () => {
     const listing = (await read('dee', '', { ...opts, query: 'list-type=2&prefix=tags/' })).body;
     assert.match(listing, new RegExp(`tags/${TWO}/vic.csv`));
     assert.doesNotMatch(listing, new RegExp(LATER));
-    for (const [id, ok] of [[2, true], [4, true], [11, true], [1, false], [3, false], [7, false], [8, false], [9, false], [10, false]]) {
+    for (const [id, ok] of [[2, true], [4, true], [11, true], [1, false], [3, false], [7, false], [8, false], [9, false], [10, false],
+      [12, false], [13, false], [14, false], [15, false], [16, false]]) {
       assert.equal(await allowed('dee', 'GetObject', `Media/${hex(id)}/view.jpg`, opts), ok, String(id));
     }
   });
@@ -754,7 +792,20 @@ describe('a grant’s dates', () => {
     const { put } = dated();
     assert.equal((await put('dee', `tags/${TWO}/dee.csv`, opts)).allow, true);
     assert.match((await put('dee', `tags/${EDGE}/dee.csv`, opts)).reason, /no public photo/);
-    assert.match((await put('dee', `tags/${LATER}/dee.csv`, opts)).reason, /not in your areas/);
+    assert.match((await put('dee', `tags/${LATER}/dee.csv`, opts)).reason, /not one you were given/);
+  });
+
+  test('let a save add, change or take away rows only on those photos', async () => {
+    const mine = `${OBS_HEADER}d2,${TWO},${hex(2)},animal\nd7,${TWO},${hex(7)},animal\n`;
+    const { put } = dated({ [`sparcd-next-ana/tags/${TWO}/dee.csv`]: mine });
+    const save = (text) => put('dee', `tags/${TWO}/dee.csv`, { ...opts, text, ifNoneMatch: null, ifMatch: '"1"', forwards: ['content-type', 'if-match'] });
+    // A row out of their days, kept as it was, stays.
+    assert.equal((await save(`${OBS_HEADER}d2,${TWO},${hex(2)},blank\nd7,${TWO},${hex(7)},animal\n`)).allow, true);
+    for (const text of [`${OBS_HEADER}d2,${TWO},${hex(2)},animal\nd7,${TWO},${hex(7)},blank\n`, `${OBS_HEADER}d2,${TWO},${hex(2)},animal\n`,
+      `${mine}d3,${TWO},${hex(3)},animal\n`, `${mine}d9,${LATER},${hex(9)},animal\n`, `${mine}d1,${TWO},${hex(1)},animal\n`,
+      `${mine}d8,${TWO},${hex(8)},animal\n`, `${mine}dx,${ONE},${hex(2)},animal\n`]) {
+      assert.match((await save(text)).reason, /a photo you may not tag/, text);
+    }
   });
 
   test('may be open at either end', async () => {
@@ -764,7 +815,7 @@ describe('a grant’s dates', () => {
     const until = { person: { ...dee, dataFrom: undefined, dataTo: '2026-11-04' } };
     assert.deepEqual((await rows('dee', 'media.csv', until)).map((r) => r.mediaID), [hex(2), hex(4)]);
     // Without dates a photo with no readable time is offered, as before.
-    assert.deepEqual((await rows('dee', 'media.csv', { person: { ...dee, dataFrom: null, dataTo: null } })).length, 7);
+    assert.deepEqual((await rows('dee', 'media.csv', { person: { ...dee, dataFrom: null, dataTo: null } })).length, 12);
   });
 
   test('leave out the people with nothing in them', async () => {
@@ -792,10 +843,54 @@ describe('a grant’s dates', () => {
       'sparcd-next-settings/lab.json': '{"labTagging":true}', 'sparcd-next-ana/deployments.csv': DATED, 'sparcd-next-ana/media.csv': PHOTOS,
     });
     assert.deepEqual(await on.ask('dee', 'GetObject', 'media.csv', opts), { allow: true });
-    assert.equal((await on.rows('dee', 'deployments.csv', opts)).length, 6);
+    assert.equal((await on.rows('dee', 'deployments.csv', opts)).length, 7);
     const { ask } = dated();
     assert.deepEqual(await ask('eve', 'GetObject', `Media/${hex(7)}/IMG_7.JPG`, { person: { ...PEOPLE.eve, dataTo: '2026-11-01' } }), { allow: true });
     assert.deepEqual(await ask('dee', 'GetObject', `Media/${hex(7)}/IMG_7.JPG`, { ...opts, bucket: 'sparcd-next-dee' }), { allow: true });
+  });
+});
+
+describe('a helper’s Human tag', () => {
+  const HUMAN = `${OBS_HEADER}v2,${TWO},${hex(2)},human\n`;
+  const ON = { 'sparcd-next-settings/lab.json': '{"labTagging":true}' };
+
+  test('withdraws the photo, its rows and the tags files left with none from everyone but that helper', async () => {
+    const { allowed, rows, read, put } = setup({ [`sparcd-next-ana/tags/${TWO}/vic.csv`]: HUMAN });
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true);
+    assert.deepEqual((await rows('ben', 'media.csv')).map((r) => r.mediaID), [hex(4)]);
+    assert.deepEqual((await rows('ben', 'observations.csv')).map((r) => r.observationID), ['o4']);
+    // Vic's file has rows only on that photo, so to Ben it isn't there.
+    assert.equal(await read('ben', `tags/${TWO}/vic.csv`), undefined);
+    assert.doesNotMatch((await read('ben', '', { query: 'list-type=2&prefix=tags/' })).body, /vic\.csv/);
+    assert.match((await put('ben', `tags/${TWO}/ben.csv`, { text: `${OBS_HEADER}b2,${TWO},${hex(2)},animal\n` })).reason, /a photo you may not tag/);
+    const on = setup({ ...ON, [`sparcd-next-ana/tags/${TWO}/vic.csv`]: HUMAN });
+    assert.equal(await on.allowed('vic', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+    assert.equal(await on.allowed('cal', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.match((await on.read('vic', '', { query: 'list-type=2&prefix=tags/' })).body, new RegExp(`<Key>tags/${TWO}/vic.csv</Key><ETag>`));
+  });
+
+  test('by two helpers, withdraws it from both', async () => {
+    const { allowed } = setup({ ...ON, [`sparcd-next-ana/tags/${TWO}/vic.csv`]: HUMAN, [`sparcd-next-ana/tags/${TWO}/cal.csv`]: HUMAN });
+    for (const who of ['vic', 'cal', 'ben']) assert.equal(await allowed(who, 'GetObject', `Media/${hex(2)}/thumb.jpg`), false, who);
+  });
+
+  test('taken away, gives the photo back at once when the gate carried the write, else within 30 s', async () => {
+    const { allowed, write, lab, clock } = setup({ [`sparcd-next-ana/tags/${TWO}/vic.csv`]: HUMAN });
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    write(`sparcd-next-ana/tags/${TWO}/vic.csv`, `${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`);
+    lab.forget('sparcd-next-ana', `tags/${TWO}/vic.csv`);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+    write(`sparcd-next-ana/tags/${TWO}/vic.csv`, HUMAN);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+    clock.t += 30_000;
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+  });
+
+  test('in a file that can’t be read, withdraws that file’s whole upload', async () => {
+    const { allowed } = setup({ [`sparcd-next-ana/tags/${TWO}/vic.csv`]: 'nonsense' });
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true);
   });
 });
 
@@ -824,7 +919,7 @@ describe('the people endpoints check sites and dates', () => {
   test('real dates, the first not after the last, and null clears one', async () => {
     const { call } = setup();
     assert.equal((await call('eve', 'add', { body: { code: 'dee', name: 'Dee', dataFrom: '2026-11-02', dataTo: '2026-11-02' } })).status, 200);
-    for (const body of [{ dataFrom: '2026-02-30' }, { dataFrom: '2026-1-01' }, { dataTo: '11/02/2026' }, { dataTo: 20261102 }, { dataFrom: '' }]) {
+    for (const body of [{ dataFrom: '2026-02-30' }, { dataFrom: '2026-13-01' }, { dataTo: '2026-00-10' }, { dataFrom: '2026-1-01' }, { dataTo: '11/02/2026' }, { dataTo: 20261102 }, { dataFrom: '' }]) {
       const got = await call('eve', 'edit', { target: 'dee', body });
       assert.equal(got.status, 400, JSON.stringify(body));
       assert.match(got.json.error, /is a date written YYYY-MM-DD, or null/);

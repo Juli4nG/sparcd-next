@@ -42,9 +42,10 @@ describe('the three kinds', () => {
 describe('picking areas and sites', () => {
   const nothing: Given = { areas: [], sites: [] };
 
-  it('an area’s box is on for the whole area, mixed for some of its sites', () => {
+  it('an area’s box is on for the whole area, mixed for any of its sites one by one', () => {
     expect(areaState({ areas: ['Area 1'], sites: [] }, one)).toBe('on');
     expect(areaState({ areas: [], sites: ['north-wash'] }, one)).toBe('mixed');
+    expect(areaState({ areas: [], sites: ['north-wash', 'east-tank'] }, one)).toBe('mixed');
     expect(areaState(nothing, one)).toBe('off');
     expect(areaState({ areas: [], sites: ['plain-flat'] }, none)).toBe('mixed');
   });
@@ -59,14 +60,13 @@ describe('picking areas and sites', () => {
     expect(toggleSite({ areas: ['Area 1'], sites: [] }, one, 'north-wash')).toEqual({ areas: [], sites: ['east-tank'] });
   });
 
-  it('ticking sites gives them one by one, until the last of an area gives the whole area', () => {
+  it('ticking sites gives them one by one, the last of an area too, so a site added to it later isn’t given', () => {
     const first = toggleSite(nothing, one, 'north-wash');
     expect(first).toEqual({ areas: [], sites: ['north-wash'] });
-    expect(toggleSite(first, one, 'east-tank')).toEqual({ areas: ['Area 1'], sites: [] });
+    expect(toggleSite(first, one, 'east-tank')).toEqual({ areas: [], sites: ['north-wash', 'east-tank'] });
     expect(toggleSite(first, one, 'north-wash')).toEqual(nothing);
-    // A site with no area stays a site.
     expect(toggleSite(nothing, none, 'plain-flat')).toEqual({ areas: [], sites: ['plain-flat'] });
-    expect(toggleSite(nothing, two, 'south-mesa')).toEqual({ areas: ['Area 2'], sites: [] });
+    expect(toggleSite(nothing, two, 'south-mesa')).toEqual({ areas: [], sites: ['south-mesa'] });
   });
 
   it('finds what was given that the site list no longer has', () => {

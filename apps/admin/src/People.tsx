@@ -328,7 +328,8 @@ function AreaRow({ group: g, given, open, onOpen, onChange }: { group: SiteGroup
   const state = areaState(given, g);
   const on = g.sites.filter((s) => siteOn(given, g, s.id)).length;
   const name = g.area ?? 'No area';
-  const count = state === 'mixed' ? `${on.toLocaleString()} of ${plural(g.sites.length, 'site')}` : plural(g.sites.length, 'site');
+  const sites = plural(g.sites.length, 'site');
+  const count = state === 'on' ? `Whole area, ${sites}` : state === 'mixed' ? `${on.toLocaleString()} of ${sites}` : sites;
   const area = g.area;
   return (
     <li>

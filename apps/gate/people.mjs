@@ -119,8 +119,12 @@ export const access = ({ admin, canUpload, areas, sites, areaAccess, dataFrom, d
 });
 
 /** Whether `day` is a real calendar date written `YYYY-MM-DD`. */
-const isDay = (day) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)
-  && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+export function isDay(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  // A month past 12 doesn't parse, and a day past the month's end rolls into the next one.
+  const time = Date.parse(`${day}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
+}
 
 /** Refuses a record whose dates run backwards. */
 function checkDates({ dataFrom, dataTo }) {

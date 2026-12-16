@@ -3,6 +3,8 @@
 // any query parameter not on the known list (`?acl`, `?policy`, `?versioning`),
 // and `decide` denies whatever the table below does not allow.
 
+import { entityTag } from './upstream.mjs';
+
 export const BUCKET_PREFIX = 'sparcd-next-';
 export const ACCESS_PREFIX = 'access/';
 export const PERSON_CODE = /^[a-z][a-z0-9]{1,19}$/;
@@ -13,6 +15,10 @@ export const NOT_YOURS = 'not your bucket';
 
 /** `tags/<deploymentID>/<code>.csv`, with both as its groups. */
 export const LAB_TAGS_KEY = /^tags\/([a-z0-9]+(?:-[a-z0-9]+)*_\d{4}-\d{2}-\d{2})\/([a-z][a-z0-9]{1,19})\.csv$/;
+
+/** A Tagger's own keys, the one file it writes in its own bucket. */
+const TAGGER_KEYS = 'tagger-keys.json';
+const TAGGER_KEYS_MAX_BYTES = 64 * 1024;
 
 /** The rounded site list in the settings bucket. */
 export const SITES = 'sites.csv';
@@ -85,15 +91,21 @@ export const settingsReadable = (person, key) => !key.startsWith(ACCESS_PREFIX) 
 
 /**
  * @param person   { code, status, admin?, canUpload?, areas?, sites?, areaAccess? }
- * @param request  { op, bucket, key, settingsBucket, ifNoneMatch }
- *                 `ifNoneMatch` is the header's value only when it was signed.
+ * @param request  { op, bucket, key, settingsBucket, ifNoneMatch }, and for a
+ *                 PUT { query, forwards, bytes, contentType, ifMatch, body }.
+ *                 Header values are there only when they were signed.
  */
-export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch }) {
+export function decide(person, request) {
+  const { op, bucket, key, settingsBucket, ifNoneMatch } = request;
   if (!op) return deny('unknown operation');
   if (person.status !== 'active') return deny(`person is ${person.status}`);
   if (op === 'PutObject' && !mayUpload(person)) {
-    // A Tagger's one write is its own tags file in someone else's bucket, which only labtagging.mjs allows.
     if (!isTagger(person)) return deny('this login is for viewing data');
+    if (bucket === ownBucket(person.code) && key === TAGGER_KEYS) {
+      const refusal = refuseKeys(request);
+      return refusal ? deny(refusal) : { allow: true };
+    }
+    // Besides its keys, a Tagger writes only its own tags file in someone else's bucket, which only labtagging.mjs allows.
     if (bucket === ownBucket(person.code) || bucket === settingsBucket || !LAB_TAGS_KEY.test(key)) return deny('this login only tags');
   }
 
@@ -115,6 +127,24 @@ export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch })
   }
 
   return deny(NOT_YOURS);
+}
+
+/** Why this PUT is no Tagger keys file, or null. Like a tags file, it carries nothing upstream but its type and length. */
+function refuseKeys({ query, forwards, bytes, contentType, ifMatch, ifNoneMatch, body }) {
+  if (query.size) return `${TAGGER_KEYS} takes no query`;
+  const extra = forwards.find((name) => !['content-type', 'if-match', 'if-none-match'].includes(name));
+  if (extra) return `${TAGGER_KEYS} takes no ${extra} header`;
+  if (bytes > TAGGER_KEYS_MAX_BYTES) return `${TAGGER_KEYS} is at most 64 KiB`;
+  if (contentType !== 'application/json') return `${TAGGER_KEYS} is application/json`;
+  const replaces = ifNoneMatch === null && entityTag(ifMatch) !== null;
+  const creates = ifMatch === null && ifNoneMatch === '*';
+  if (!replaces && !creates) return `${TAGGER_KEYS} needs If-Match with its tag, or If-None-Match: *`;
+  try {
+    JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(body ?? [])));
+  } catch {
+    return `${TAGGER_KEYS} is JSON`;
+  }
+  return null;
 }
 
 export function deny(reason) {
