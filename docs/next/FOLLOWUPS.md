@@ -8,3 +8,6 @@
 - Lab tagging and admins get `media.csv` and `observations.csv` as stored; check them as area access does.
 - A photo read before access to it ends stays in that browser's private cache for up to 2 hours. Decided: the price of stable presigned links.
 - The gate strips Caddy's `-gzip`, `-zstd` or `-br` from any tag it's sent. Accepted: S3 ETags are hex, so a real tag never ends in one.
+- Area access builds a filtered `media.csv` from a read of its own, not the one that allowed the request, so a row moved into an allowed upload within the 30 s cache shows; the caller may see that upload anyway. Build it from the same read.
+- A settings listing steps over `access/` by starting after `access0`, so a key named exactly `access0` is never listed; start just before it.
+- A listing of one's own bucket goes upstream as asked, so it can list or group keys the gate's path guard refuses to GET; drop them from it.
