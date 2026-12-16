@@ -468,6 +468,9 @@ test('with lab tagging off, a person with an area reads and tags only that area,
     assert.match(etag, /^"[0-9a-f]{32}"$/, key);
     const again = await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': etag } });
     assert.deepEqual([again.status, again.headers.get('etag'), again.text], [304, etag, ''], key);
+    // The tag as read through Caddy's compression.
+    const gzip = await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': etag.replace(/"$/, '-gzip"') } });
+    assert.deepEqual([gzip.status, gzip.headers.get('etag')], [304, etag], key);
     assert.equal((await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': '"0123"' } })).status, 200, key);
     if (key === 'deployments.csv') continue;
     const head = await call('HEAD', `/sparcd-next-dee/${key}`, { who: 'ben' });
