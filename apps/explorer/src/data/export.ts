@@ -473,8 +473,8 @@ export const isoDate = (d: Date): string =>
 
 export type ExportKind = 'report.xlsx' | 'csv.zip' | 'camtrap-dp.zip';
 
-/** `alpha-basin-2026-10-19-report.xlsx`, or `combined-…` for several people. */
-export function exportFileName(people: string[], kind: ExportKind, today: Date): string {
-  const base = people.length === 1 ? slug(people[0]) || 'person' : 'combined';
+/** `alpha-basin-2026-10-19-report.xlsx` from one's own uploads (`own`), or `combined-…` from the lab's. */
+export function exportFileName(own: string | null, kind: ExportKind, today: Date): string {
+  const base = own === null ? 'combined' : slug(own) || 'person';
   return `${base}-${isoDate(today)}-${kind}`;
 }

@@ -478,12 +478,17 @@ describe('the page title', () => {
       .upload('u1', { deployments: [deployment('abq15', 'Arroyo', 31.5, -110.2)], media: [media('u1', file, 'abq15', '2024-01-10T08:00:00-07:00')] })
       .build();
   const old = oldData([collection(convert({ deployments: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2), media: oldMedia('ABQ15', [['IMG009.JPG', '2024-01-10T08:00:00']]), observations: '' }))]);
-  const title = (next: LoadedPerson[], data: OldData) => pageTitle(combined(next, data).people, 'Example Wildlife Lab');
+  const title = (next: LoadedPerson[], data: OldData, viewer = 'ana') => pageTitle(combined(next, data).people, 'Example Wildlife Lab', viewer);
 
   it('counts the people in Next, and says how many old collections are in', () => {
     expect(title([photo('Ana', 'a.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: null, old: '+ 1 old collection' });
     expect(title([photo('Ana', 'a.jpg'), photo('Ben', 'b.jpg')], old)).toEqual({ title: 'Example Wildlife Lab', more: '2 people', old: '+ 1 old collection' });
     expect(title([photo('Ana', 'a.jpg')], oldData([]))).toEqual({ title: 'Ana', more: null, old: null });
+  });
+
+  it('is the lab’s for a helper or partner with no uploads of their own, as for an admin', () => {
+    expect(title([photo('Ben', 'b.jpg')], oldData([]), 'pat')).toEqual({ title: 'Example Wildlife Lab', more: null, old: null });
+    expect(title([], old, 'pat')).toEqual({ title: 'Example Wildlife Lab', more: null, old: '+ 1 old collection' });
   });
 });
 

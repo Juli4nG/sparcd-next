@@ -90,7 +90,8 @@ function ByPerson() {
 export function TitleMenu() {
   const people = useStore((s) => s.model!.people);
   const lab = useStore((s) => s.settings!.lab.title);
-  const { title, more, old } = pageTitle(people, lab);
+  const viewer = useStore((s) => s.session!.code);
+  const { title, more, old } = pageTitle(people, lab, viewer);
   const menu = usePopover();
   const [checksOpen, setChecksOpen] = useState(false);
   const checks = useDataChecks();

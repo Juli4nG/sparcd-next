@@ -2,6 +2,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { parseTable } from '@sparcd/bucket';
 import { describe, expect, it } from 'vitest';
 import { camtrapPackage, peopleTable, csvFiles, detectionsTable, exportFileName, formulaSafe, locationsTable, onlySpecies, photosTable, precisionWords, toUtm, resultForTag, speciesTable, spreadsheetTables, summaryTable, tableCsv, xlsxBlob, zipBlob, type Display, type ExportOptions, type FilterResult, type LoadedPerson, type Model, type ReportFacts } from '../src/data';
+import { ownName } from '../src/lib/format';
 import { tableOrder } from '../src/lib/tables';
 import { built, person, deployment, filter, media, observation } from './support/fixtures';
 
@@ -307,11 +308,17 @@ describe('the Camtrap DP package', () => {
 
 describe('export file names', () => {
   const day = new Date(2026, 9, 9);
-  it('use the person name, or "combined" for several', () => {
-    expect(exportFileName(['Alpha Basin'], 'report.xlsx', day)).toBe('alpha-basin-2026-10-09-report.xlsx');
-    expect(exportFileName(['Ciénega del Río'], 'csv.zip', day)).toBe('cienega-del-rio-2026-10-09-csv.zip');
-    expect(exportFileName(['Alpha Basin', 'Bravo Flats'], 'camtrap-dp.zip', day)).toBe('combined-2026-10-09-camtrap-dp.zip');
-    expect(exportFileName(['***'], 'csv.zip', day)).toBe('person-2026-10-09-csv.zip');
+  it('use the viewer’s name over their own uploads, else "combined"', () => {
+    expect(exportFileName('Alpha Basin', 'report.xlsx', day)).toBe('alpha-basin-2026-10-09-report.xlsx');
+    expect(exportFileName('Ciénega del Río', 'csv.zip', day)).toBe('cienega-del-rio-2026-10-09-csv.zip');
+    expect(exportFileName(null, 'camtrap-dp.zip', day)).toBe('combined-2026-10-09-camtrap-dp.zip');
+    expect(exportFileName('***', 'csv.zip', day)).toBe('person-2026-10-09-csv.zip');
+  });
+
+  it('never name the one person a helper or partner sees', () => {
+    const maya = [{ key: 'maya', name: 'Maya', bucket: 'sparcd-next-maya', old: false }];
+    expect(exportFileName(ownName(maya, 'pat'), 'report.xlsx', day)).toBe('combined-2026-10-09-report.xlsx');
+    expect(exportFileName(ownName(maya, 'maya'), 'report.xlsx', day)).toBe('maya-2026-10-09-report.xlsx');
   });
 });
 
