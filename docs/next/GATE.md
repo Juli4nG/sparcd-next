@@ -244,10 +244,11 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - Photos: authorized as under lab tagging, and only in an allowed upload.
   - PutObject of their own `tags/<deploymentID>/<code>.csv`: only with
     `areaAccess` `tag`, for an allowed upload, under lab tagging's limits.
-  - A filtered file carries an ETag made from the stored file's and from the
-    allowed uploads, so it changes when either does, and a matching
-    `If-None-Match` gets a 304. The gate keeps each owner's tables for 30 s,
-    and forgets one at once when it carries a write of it.
+  - A filtered or rebuilt file carries the gate's own ETag, a hash of its key
+    and the exact bytes sent, the same for GET and HEAD. It changes only when
+    what the caller gets does, so an edit to rows they can't see never shows,
+    and a matching `If-None-Match` gets a 304. The gate keeps each owner's
+    tables for 30 s, and forgets one at once when it carries a write of it.
   - With no allowed upload in that bucket, or no areas, a request gets the
     same refusal as any other there. A `lab.json` that can't be read or
     checked shuts area access, as it does lab tagging. A `media.csv` or

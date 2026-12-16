@@ -242,16 +242,30 @@ describe('everyone else', () => {
 });
 
 describe('filtered answers', () => {
-  test('carry an ETag that changes with the stored file or the caller’s access, and nothing else', async () => {
-    const { read, write, lab } = setup();
+  test('carry an ETag of the bytes sent, by GET and HEAD alike, that an edit out of view leaves alone', async () => {
+    const tagsKey = `tags/${TWO}/vic.csv`;
+    const { ask, read, write, lab } = setup({ [`sparcd-next-ana/${tagsKey}`]: `${OBS_HEADER}v1,${TWO},${hex(2)},animal\n` });
     const tag = async (who, key, person) => (await read(who, key, { person })).etag;
-    for (const key of ['deployments.csv', 'media.csv', 'observations.csv']) {
+    // What changes for others only, then what Ben sees change.
+    const edits = {
+      'deployments.csv': [DEPLOYMENTS.replace('31.51234', '31.61234'), DEPLOYMENTS.replace('31.21234', '31.41234')],
+      'media.csv': [MEDIA + media(7, ONE) + media(8, TWO, 'false'), MEDIA + media(7, TWO)],
+      'observations.csv': [`${OBSERVATIONS}o9,${ONE},${hex(1)},animal\n`, `${OBSERVATIONS}o9,${TWO},${hex(2)},animal\n`],
+      [tagsKey]: [`${OBS_HEADER}v1,${TWO},${hex(2)},animal\nv2,${TWO},${hex(3)},animal\n`, `${OBS_HEADER}v1,${TWO},${hex(2)},blank\n`],
+    };
+    for (const [key, [unseen, seen]] of Object.entries(edits)) {
       const first = await tag('ben', key);
       assert.match(first, /^"[0-9a-f]{32}"$/);
       assert.equal(await tag('ben', key), first);
-      assert.notEqual(await tag('pat', key), first);
-      assert.notEqual(await tag('ben', key, { ...PEOPLE.ben, areas: ['Area 1', 'Area 2'] }), first);
-      write(`sparcd-next-ana/${key}`, { 'deployments.csv': DEPLOYMENTS, 'media.csv': MEDIA, 'observations.csv': OBSERVATIONS }[key]);
+      if (key !== 'deployments.csv') assert.equal((await lab.answer(await ask('ben', 'HeadObject', key), 'sparcd-next-ana', '')).etag, first, key);
+      if (key !== tagsKey) {
+        assert.notEqual(await tag('pat', key), first);
+        assert.notEqual(await tag('ben', key, { ...PEOPLE.ben, areas: ['Area 1', 'Area 2'] }), first);
+      }
+      write(`sparcd-next-ana/${key}`, unseen);
+      lab.forget('sparcd-next-ana', key);
+      assert.equal(await tag('ben', key), first, key);
+      write(`sparcd-next-ana/${key}`, seen);
       lab.forget('sparcd-next-ana', key);
       assert.notEqual(await tag('ben', key), first, key);
     }

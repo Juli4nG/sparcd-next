@@ -469,6 +469,10 @@ test('with lab tagging off, a person with an area reads and tags only that area,
     const again = await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': etag } });
     assert.deepEqual([again.status, again.headers.get('etag'), again.text], [304, etag, ''], key);
     assert.equal((await call('GET', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': '"0123"' } })).status, 200, key);
+    if (key === 'deployments.csv') continue;
+    const head = await call('HEAD', `/sparcd-next-dee/${key}`, { who: 'ben' });
+    assert.deepEqual([head.status, head.headers.get('etag'), head.headers.get('content-length')], [200, etag, String(Buffer.byteLength(got.text))], key);
+    assert.equal((await call('HEAD', `/sparcd-next-dee/${key}`, { who: 'ben', headers: { 'if-none-match': etag } })).status, 304, key);
   }
   const media = (await call('GET', '/sparcd-next-dee/media.csv', { who: 'ben' })).text;
   assert.equal(media, `mediaID,deploymentID,timestamp,filePath,filePublic\n${mediaRow(photos.open, true)}`);

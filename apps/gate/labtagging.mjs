@@ -83,9 +83,13 @@ function areasOf(person, lab) {
   return person.areas ?? [];
 }
 
-/** What a caller who sees only some uploads gets back: changes when the stored file, or what they may see, does. */
-function tagOf(...parts) {
-  return `"${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32)}"`;
+/**
+ * A file the gate answers itself, with an ETag of its name and the exact bytes
+ * sent, so an edit to rows the caller can't see never shows as a change.
+ */
+function csvFile(name, body) {
+  const etag = createHash('sha256').update(`${name}\n`).update(body).digest('hex').slice(0, 32);
+  return { body, contentType: 'text/csv; charset=utf-8', etag: `"${etag}"` };
 }
 
 export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now }) {
@@ -294,7 +298,6 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      */
     async answer({ rebuilt, uploads }, bucket, prefix) {
       const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
-      const access = uploads ? [...uploads].sort() : null;
       if (rebuilt === TAGS_PREFIX) {
         const keys = (await upstream.listAll(bucket, prefix)).filter(({ key }) => {
           const m = LAB_TAGS_KEY.exec(key);
@@ -310,8 +313,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         const { header, rows, at } = file;
         const shown = (cells) => cells[at.deploymentID] === tags[1] && /^[0-9a-f]{64}$/.test(cells[at.mediaID])
           && table.photos.get(packed(cells[at.mediaID]))?.deploymentID === tags[1];
-        const body = toCsv([header, ...rows.filter(shown)]);
-        return { body, contentType: 'text/csv; charset=utf-8', etag: tagOf(rebuilt, body) };
+        return csvFile(rebuilt, toCsv([header, ...rows.filter(shown)]));
       }
       const stored = await table(bucket, rebuilt);
       if (!stored) return stored;
@@ -322,15 +324,11 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         if (!usable || (uploads && stored.ambiguous)) return null;
         const rows = stored.rows.filter((row) => seen(row.deploymentID))
           .map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
-        return {
-          body: toCsv([DEPLOYMENT_COLUMNS, ...rows.map((row) => DEPLOYMENT_COLUMNS.map((c) => row[c] ?? ''))]),
-          contentType: 'text/csv; charset=utf-8',
-          etag: tagOf(DEPLOYMENTS, stored.etag, decimals ?? null, access),
-        };
+        return csvFile(DEPLOYMENTS, toCsv([DEPLOYMENT_COLUMNS, ...rows.map((row) => DEPLOYMENT_COLUMNS.map((c) => row[c] ?? ''))]));
       }
       const body = [stored.header];
       for (let i = 0; i < stored.lines.length; i += 1) if (seen(stored.deployments[i])) body.push(stored.lines[i]);
-      return { body: body.join(''), contentType: 'text/csv; charset=utf-8', etag: tagOf(rebuilt, stored.etag, access) };
+      return csvFile(rebuilt, body.join(''));
     },
   };
 }
@@ -394,22 +392,16 @@ export function rebuildDeployments(bytes, decimals) {
 }
 
 /**
- * `{ etag, rows, ambiguous }` of the owner's deployments.csv: the rows others
- * may read, and whether any two rows share a deploymentID. Null when unusable,
+ * `{ rows, ambiguous }` of the owner's deployments.csv: the rows others may
+ * read, and whether any two rows share a deploymentID. Null when unusable,
  * undefined when there is none.
  */
 async function readDeployments(upstream, bucket, name) {
-  const res = await upstream.send(upstream.url(bucket, name));
-  if (!res.ok) {
-    await discardBody(res);
-    if (res.status === 404) return undefined;
-    throw new Error(`GET ${bucket}/${name} → ${res.status}`);
-  }
-  const bytes = await readCapped(res, DEPLOYMENTS_MAX_BYTES);
+  const bytes = await readObject(upstream, bucket, name, DEPLOYMENTS_MAX_BYTES);
   const rows = bytes && deploymentRows(bytes);
-  if (!rows) return null;
+  if (!rows) return rows;
   const ambiguous = new Set(rows.map((row) => row.deploymentID)).size !== rows.length;
-  return { etag: res.headers.get('etag'), rows: rows.filter(offered), ambiguous };
+  return { rows: rows.filter(offered), ambiguous };
 }
 
 /**
@@ -470,7 +462,7 @@ const isPublic = (row, at, mediaID) => row[at.filePublic] === 'true' && MEDIA_KE
 
 /**
  * media.csv or observations.csv as the owner stored it, row by row, for
- * callers who see only some uploads: `{ etag, header, lines, deployments }`,
+ * callers who see only some uploads: `{ header, lines, deployments }`,
  * with each line's deploymentID at the same place. media.csv keeps only the
  * rows that authorize a photo (readMedia). Null for a file over the cap, one
  * that does not parse, or a media.csv with a photo in two public rows;
@@ -520,14 +512,9 @@ async function readRows(upstream, bucket, name) {
   if (!parsed || !header || new Set(photos).size !== photos.length) return null;
   if (hidden.size) {
     const keep = photos.map((id) => !hidden.has(id));
-    return {
-      etag: res.headers.get('etag'),
-      header,
-      lines: lines.filter((_, i) => keep[i]),
-      deployments: deployments.filter((_, i) => keep[i]),
-    };
+    return { header, lines: lines.filter((_, i) => keep[i]), deployments: deployments.filter((_, i) => keep[i]) };
   }
-  return { etag: res.headers.get('etag'), header, lines, deployments };
+  return { header, lines, deployments };
 }
 
 /**
