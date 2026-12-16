@@ -402,12 +402,14 @@ describe('share links', () => {
     assert.equal(await lab.mayShare(PEOPLE.ben), true);
   });
 
-  test('are never made by a login that can only view, nor are tags', async () => {
-    const { lab } = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true,"shareLinks":"everyone"}' });
+  test('are never made by a login that can only view, nor are tags, unless it is an admin’s', async () => {
+    const { lab } = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true,"shareLinks":"admins"}' });
     for (const admin of [false, true]) {
       const partner = { code: 'pat', status: 'active', admin, canUpload: false, areas: ['East'], areaAccess: 'tag' };
-      assert.equal(await lab.mayShare(partner), false, String(admin));
-      assert.equal(await lab.mayTag(partner), false, String(admin));
+      assert.equal(await lab.mayShare(partner), admin, String(admin));
+      assert.equal(await lab.mayTag(partner), admin, String(admin));
+      const own = { op: 'PutObject', bucket: 'sparcd-next-pat', key: 'media.csv', settingsBucket: 'sparcd-next-settings' };
+      assert.equal(decide(partner, own).allow, admin, String(admin));
     }
   });
 });

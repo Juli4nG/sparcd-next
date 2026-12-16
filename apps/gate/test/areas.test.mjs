@@ -123,8 +123,8 @@ function setup(objects = {}) {
     labTagging: lab,
     log: () => {},
   });
-  const call = (who, name, { target, body } = {}) =>
-    api({ name, target }, PEOPLE[who], { body: Buffer.from(body === undefined ? '' : JSON.stringify(body)), ifMatch: null, ifNoneMatch: null });
+  const call = (who, name, { target, body, person = PEOPLE[who] } = {}) =>
+    api({ name, target }, person, { body: Buffer.from(body === undefined ? '' : JSON.stringify(body)), ifMatch: null, ifNoneMatch: null });
   return { store, write, lab, ask, allowed, put, read, rows, call };
 }
 
@@ -431,6 +431,17 @@ describe('the endpoints', () => {
     }
     assert.equal((await call('eve', 'add', { body: { code: 'rex', name: 'Rex', areas: ['Nowhere'] } })).status, 400);
     assert.equal(store.has('sparcd-next-settings/access/people/rex.json'), false);
+  });
+
+  test('canUpload false has no effect on an admin, and the endpoints set it on none', async () => {
+    const ada = { code: 'ada', name: 'Ada', status: 'active', admin: true, canUpload: false };
+    const { call } = setup({ 'sparcd-next-settings/access/people/ada.json': JSON.stringify(ada) });
+    assert.equal((await call('ada', 'whoami', { person: ada })).json.canUpload, true);
+    assert.equal((await call('eve', 'list')).json.find((p) => p.code === 'ada').canUpload, true);
+    const self = await call('ada', 'edit', { target: 'ada', body: { canUpload: false }, person: ada });
+    assert.deepEqual([self.status, self.json.error], [400, 'an admin always uploads']);
+    assert.equal((await call('eve', 'edit', { target: 'ada', body: { canUpload: false } })).status, 403);
+    assert.equal((await call('ada', 'edit', { target: 'ada', body: { canUpload: true }, person: ada })).status, 200);
   });
 });
 

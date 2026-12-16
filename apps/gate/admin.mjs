@@ -104,6 +104,8 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
         const fields = fieldsOf(body, ['name', 'status', ...ACCESS_FIELDS]);
         await checkAreas(fields);
         if (route.target === person.code && fields.status === 'paused') throw refusal(400, 'you cannot pause yourself');
+        // canUpload has no effect on an admin, and another admin is the CLI's to change.
+        if (route.target === person.code && fields.canUpload === false) throw refusal(400, 'an admin always uploads');
         return { status: 200, json: await registry.edit(route.target, fields, allow) };
       }
       case 'password':

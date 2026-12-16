@@ -4,7 +4,7 @@
 
 import { randomBytes, randomInt, webcrypto } from 'node:crypto';
 
-import { ACCESS_PREFIX, PERSON_CODE, RESERVED_CODES, ownBucket } from './rules.mjs';
+import { ACCESS_PREFIX, PERSON_CODE, RESERVED_CODES, mayUpload, ownBucket } from './rules.mjs';
 import { WORDS } from './words.mjs';
 
 const PERSON_KEY = /^access\/people\/([a-z][a-z0-9]{1,19})\.json$/;
@@ -105,12 +105,12 @@ export function refusal(status, message) {
 }
 
 const record = ({ code, name, status, admin, canUpload, areas, areaAccess, createdAt }) => ({
-  code, name, status, admin: admin === true, ...access({ canUpload, areas, areaAccess }), createdAt,
+  code, name, status, admin: admin === true, ...access({ admin, canUpload, areas, areaAccess }), createdAt,
 });
 
 /** What a person record says about their access, with the defaults filled in. */
-export const access = ({ canUpload, areas, areaAccess }) => ({
-  canUpload: canUpload !== false, areas: areas ?? [], areaAccess: areaAccess ?? 'view',
+export const access = ({ admin, canUpload, areas, areaAccess }) => ({
+  canUpload: mayUpload({ admin, canUpload }), areas: areas ?? [], areaAccess: areaAccess ?? 'view',
 });
 
 /**

@@ -82,7 +82,7 @@ for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
   `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false, "canUpload": true, "areas": [], "areaAccess": "view", "canShare": true }`.
   The apps use this as their sign-in check. `canUpload`, `areas` and
   `areaAccess` are the person record's, with their defaults (People and
-  buckets). `canShare` is whether this person may make share links: false
+  buckets), and `canUpload` is always `true` for an admin. `canShare` is whether this person may make share links: false
   when `canUpload` is `false`, and for someone who isn't an admin while
   lab.json's `shareLinks` is `admins` (**Share links**, below).
 - `GET /-/lab` → `{ "tagging": true, "people": [{ "code", "name", "bucket" }] }`:
@@ -94,7 +94,8 @@ for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
 
   `tagging` says whether this person may tag what they read: `labTagging` is
   on, or they are an admin, or their `areas` aren't empty and their
-  `areaAccess` is `tag`, and in each case `canUpload` isn't `false`.
+  `areaAccess` is `tag`, and in each case `canUpload` isn't `false`, which an
+  admin's never is.
 
 Admin only; anyone else gets 403:
 
@@ -119,7 +120,9 @@ Admin only; anyone else gets 403:
 - `canUpload` is `true` or `false`, `areaAccess` is `view` or `tag`, and
   `areas` is a list of area names, each the `area:` group of a site in the
   lab's exact site list (`access/sites.csv`) as it is now. Anything else is a
-  400. Names are trimmed and kept once each.
+  400. Names are trimmed and kept once each. An admin's own `canUpload` can't
+  be set to `false` (400), and another admin's is the CLI's like the rest of
+  their record. The people list shows `canUpload` `true` for every admin.
 - **Settings PUT guard:** exactly one, signed: `If-None-Match: *` to create the
   file, or `If-Match` with the tag from the GET to replace it. Neither, both,
   `If-Match: *` or a list of tags is a 400.
@@ -272,6 +275,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `labTagging` says, and otherwise write only their own bucket.
 - **`canUpload: false`** refuses every PutObject, the person's own bucket
   included: no uploads, no tags files and no shares. Such a login only reads.
+  It has no effect on an admin, who writes as above whatever their record
+  says.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.
@@ -349,7 +354,8 @@ customer keys (SSE-C, AES-256), which Jetstream2's Ceph RGW supports over TLS.
   - Stored in the settings bucket at `access/people/<code>.json`:
     `{ schemaVersion: 1, code, name, status: "active"|"paused", admin?, canUpload?, areas?, areaAccess?, wrappedSecret, createdAt, updatedAt }`.
   - `admin: true` makes the person an admin. A record without it isn't one.
-  - `canUpload` defaults to `true`; `false` makes a login that only reads.
+  - `canUpload` defaults to `true`; `false` makes a login that only reads,
+    unless it is an admin's.
   - `areas` defaults to `[]`: the areas whose uploads this person also sees.
   - `areaAccess` defaults to `view`; `tag` lets them tag those uploads too.
   - `wrappedSecret` is AES-256-GCM under `ACCESS_MASTER_KEY`.

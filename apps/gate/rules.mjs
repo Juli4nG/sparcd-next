@@ -65,15 +65,18 @@ export function bucketOwner(bucket) {
   return PERSON_CODE.test(code) && !RESERVED_CODES.has(code) ? code : null;
 }
 
+/** Whether this person writes at all: `canUpload: false` makes a login that only reads, unless it is an admin's. */
+export const mayUpload = (person) => person.admin === true || person.canUpload !== false;
+
 /**
- * @param person   { code, status, canUpload? }
+ * @param person   { code, status, admin?, canUpload? }
  * @param request  { op, bucket, key, settingsBucket, ifNoneMatch }
  *                 `ifNoneMatch` is the header's value only when it was signed.
  */
 export function decide(person, { op, bucket, key, settingsBucket, ifNoneMatch }) {
   if (!op) return deny('unknown operation');
   if (person.status !== 'active') return deny(`person is ${person.status}`);
-  if (op === 'PutObject' && person.canUpload === false) return deny('this login is for viewing data');
+  if (op === 'PutObject' && !mayUpload(person)) return deny('this login is for viewing data');
 
   if (bucket === ownBucket(person.code)) {
     if (!OWN_OPS.has(op)) return deny(`${op} is not served`);

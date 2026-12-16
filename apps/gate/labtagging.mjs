@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { LAB_TAGS_KEY, LAB_TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
 import { csvLine, csvParser, csvRows, toCsv } from './csv.mjs';
 import { buildListing } from './listing.mjs';
-import { NOT_YOURS, bucketOwner, deny, ownBucket } from './rules.mjs';
+import { NOT_YOURS, bucketOwner, deny, mayUpload, ownBucket } from './rules.mjs';
 import { checkLab, isPosition, roundedPosition } from './settings.mjs';
 import { discardBody, entityTag, readCapped } from './upstream.mjs';
 
@@ -201,7 +201,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      * areas. A login that can't upload writes no tags file, whatever else it may do.
      */
     async mayTag(person) {
-      if (person.canUpload === false) return false;
+      if (!mayUpload(person)) return false;
       if (person.admin === true) return true;
       const lab = await settings();
       return lab.tagging || (lab.usable && (person.areas ?? []).length > 0 && person.areaAccess === 'tag');
@@ -209,7 +209,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
 
     /** Whether this person may make share links: `shares.json` and `shared/` in their own bucket. */
     async mayShare(person) {
-      if (person.canUpload === false) return false;
+      if (!mayUpload(person)) return false;
       return person.admin === true || (await settings()).shareLinks !== 'admins';
     },
 
