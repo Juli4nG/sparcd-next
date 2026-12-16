@@ -222,6 +222,12 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   refuse, counts as lab tagging off and share links for admins only; a
   `media.csv` over 64 MiB or that doesn't parse refuses every photo of that
   bucket.
+- **Strict CSV.** The owner's `deployments.csv`, `media.csv` and
+  `observations.csv` and every tags file the gate reads under Lab tagging and
+  Area access count as not parsing when any row has another number of fields
+  than the header, or a quote anywhere but around a whole field (`a"b`,
+  `"a"b`), since such a row could be counted in an upload it isn't in.
+  Files the apps write never have either.
 - **Area access.** While `labTagging` is off, a person whose record has
   `areas` may read another active person's uploads in those areas, and with
   `areaAccess` `tag` tag them. Nothing is copied: the gate answers filtered

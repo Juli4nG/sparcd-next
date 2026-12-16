@@ -7,11 +7,16 @@ const MAX_CELLS = 1000;
 // Quote, comma, LF or CR.
 const special = (c) => c === 34 || c === 44 || c === 10 || c === 13;
 
-/** Feeds text in pieces: `push(text)` as it comes, then `end()`. `onRow` gets each row's cells. */
-export function csvParser(onRow) {
+/**
+ * Feeds text in pieces: `push(text)` as it comes, then `end()`. `onRow` gets
+ * each row's cells. `strict` throws for a row with another number of fields
+ * than the first, and for a quote anywhere but around a whole field.
+ */
+export function csvParser(onRow, { strict = false } = {}) {
   let row = [];
   let field = '';
   let quoted = false;
+  let width = null;
   // What the last character of a piece leaves open for the first of the next.
   let afterQuote = false;
   let afterCr = false;
@@ -23,6 +28,7 @@ export function csvParser(onRow) {
   const endRow = () => {
     if (field === '' && row.length === 0) return;
     endField();
+    if (strict && row.length !== (width ??= row.length)) throw new Error('a row with another number of fields than the header');
     onRow(row);
     row = [];
   };
@@ -38,6 +44,8 @@ export function csvParser(onRow) {
           if (text[i] === '"') {
             field += '"';
             i += 1;
+          } else if (strict && !special(text.charCodeAt(i))) {
+            throw new Error('text after a closing quote');
           } else quoted = false;
         } else if (quoted) {
           const at = text.indexOf('"', i);
@@ -51,7 +59,10 @@ export function csvParser(onRow) {
           field += text.slice(i, to);
           i = to + 1;
           const c = text[to];
-          if (c === '"') quoted = true;
+          if (c === '"') {
+            if (strict && field !== '') throw new Error('a quote inside a field');
+            quoted = true;
+          }
           else if (c === ',') endField();
           else if (c === '\n') endRow();
           else if (c === '\r') {
@@ -70,9 +81,9 @@ export function csvParser(onRow) {
 }
 
 /** Every row of a whole file, with a leading BOM dropped since spreadsheets add one. */
-export function csvRows(text) {
+export function csvRows(text, options) {
   const rows = [];
-  const parser = csvParser((row) => rows.push(row));
+  const parser = csvParser((row) => rows.push(row), options);
   parser.push(text.startsWith('﻿') ? text.slice(1) : text);
   parser.end();
   return rows;

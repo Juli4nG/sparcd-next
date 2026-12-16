@@ -25,6 +25,9 @@ const SETTINGS_MAX_BYTES = 1024 * 1024;
 const DEPLOYMENTS_MAX_BYTES = 8 * 1024 * 1024;
 export const MEDIA_MAX_BYTES = 64 * 1024 * 1024;
 const TTL_MS = 30_000;
+// The owner writes the files the gate filters by row. A row whose fields don't
+// line up with the header could be counted in an upload it isn't in.
+const STRICT = { strict: true };
 // How old a cached copy must be before a photo missing from it is looked for again.
 const REREAD_MS = 2000;
 // FORMAT.md's deployments.csv. Others get these columns and no more.
@@ -373,7 +376,7 @@ const offered = (row) => !row.deploymentGroups.split('|').some((group) => group.
 function deploymentRows(bytes) {
   let rows;
   try {
-    rows = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    rows = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes), STRICT);
   } catch {
     return null;
   }
@@ -415,7 +418,7 @@ async function readTags(upstream, bucket, key) {
   let header;
   let rows;
   try {
-    [header = [], ...rows] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    [header = [], ...rows] = csvRows(new TextDecoder('utf-8', { fatal: true }).decode(bytes), STRICT);
   } catch {
     return null;
   }
@@ -439,7 +442,7 @@ const flat = (text) => Buffer.from(text).toString();
 
 /** Streams a capped CSV body into `onRow`. False for a file over the cap or one that does not parse. */
 async function parseBody(res, onRow) {
-  const parser = csvParser(onRow);
+  const parser = csvParser(onRow, STRICT);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let size = 0;
   try {

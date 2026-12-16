@@ -288,6 +288,20 @@ describe('filtered answers', () => {
     write('sparcd-next-ana/observations.csv', 'no,deployment\n');
     assert.equal(await read('ben', 'observations.csv'), null);
   });
+
+  test('a row of another width, or a quote inside a field, makes a table or tags file unusable', async () => {
+    // A last row of one field, and a quote inside the field of an upload in view.
+    for (const [name, broken] of [['short', (text) => `${text}x\n`], ['quoted', (text) => text.replace(TWO, `${TWO}"x"`)]]) {
+      const { ask } = setup({ 'sparcd-next-ana/deployments.csv': broken(DEPLOYMENTS) });
+      assert.equal((await ask('ben', 'GetObject', 'media.csv')).reason, 'deployments.csv in that bucket is unusable', name);
+      const { read, allowed } = setup({
+        'sparcd-next-ana/media.csv': broken(MEDIA), 'sparcd-next-ana/observations.csv': broken(OBSERVATIONS),
+        [`sparcd-next-ana/tags/${TWO}/vic.csv`]: broken(`${OBS_HEADER}o2,${TWO},${hex(2)},animal\n`),
+      });
+      for (const key of ['media.csv', 'observations.csv', `tags/${TWO}/vic.csv`]) assert.equal(await read('ben', key), null, `${name} ${key}`);
+      assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false, name);
+    }
+  });
 });
 
 describe("other people's tags files", () => {

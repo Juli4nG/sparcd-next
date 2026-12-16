@@ -470,7 +470,8 @@ describe('the rebuilt deployments.csv', () => {
   });
 
   test('a file that does not parse, or lacks a column it depends on, is unusable', () => {
-    for (const text of [`${FILE}"x`, FILE.replace('deploymentGroups', 'groups'), FILE.replace('locationID', 'latitude'), '']) {
+    for (const text of [`${FILE}"x`, FILE.replace('deploymentGroups', 'groups'), FILE.replace('locationID', 'latitude'), '',
+      `${FILE}c_2026-11-17,c\n`, FILE.replace('secret spot', 'secret "spot"')]) {
       assert.equal(rebuildDeployments(Buffer.from(text), 1), null);
     }
     assert.equal(rebuildDeployments(Buffer.from([0xff]), 1), null);
@@ -504,6 +505,23 @@ test('CSV in pieces reads as it does whole', () => {
     assert.deepEqual(rows, whole, `pieces of ${size}`);
   }
   assert.throws(() => csvRows('a,"b'), /unclosed quote/);
+});
+
+test('strict CSV refuses a row of another width and a quote anywhere but around a whole field, in pieces too', () => {
+  const good = 'a,b\r\n"x,""1""",\n\n"",""\n';
+  assert.deepEqual(csvRows(good, { strict: true }), [['a', 'b'], ['x,"1"', ''], ['', '']]);
+  for (const [text, why] of [['a,b\n1\n', /number of fields/], ['a,b\n1,2,3\n', /number of fields/], ['a,b\n1,x"y"\n', /quote inside/],
+    ['a,b\n"1"x,2\n', /after a closing quote/], ['a,b\n1,"2" \n', /after a closing quote/]]) {
+    assert.doesNotThrow(() => csvRows(text), text);
+    assert.throws(() => csvRows(text, { strict: true }), why, text);
+    for (let size = 1; size < 5; size += 1) {
+      const parser = csvParser(() => {}, { strict: true });
+      assert.throws(() => {
+        for (let i = 0; i < text.length; i += size) parser.push(text.slice(i, i + size));
+        parser.end();
+      }, why, `${text} in pieces of ${size}`);
+    }
+  }
 });
 
 test('one entity tag, or nothing', () => {
