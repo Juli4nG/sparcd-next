@@ -163,12 +163,12 @@ describe('openShards put', () => {
   describe('on 443 alone', () => {
     beforeEach(() => vi.spyOn(Math, 'random').mockReturnValue(0));
 
-    it('retries a 5xx, a 429 or a network error and succeeds once it answers', async () => {
-      const answers: Answer[] = [503, 429, 'network', 200];
+    it('retries a 5xx, a 429, a 408 or a network error and succeeds once it answers', async () => {
+      const answers: Answer[] = [503, 429, 408, 'network', 200];
       page(onlyExtra([], () => answers.shift()!));
       const shards = await openShards(session);
       await shards.put('Media/a/view.jpg', bytes, SHA, JPEG);
-      expect(puts()).toHaveLength(4);
+      expect(puts()).toHaveLength(5);
     });
 
     it('gives up after five attempts with the last status', async () => {

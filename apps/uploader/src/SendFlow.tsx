@@ -8,6 +8,7 @@ import { PhotoError, sendCard, type Details, type Outcome, type Progress } from 
 import { daysAgo, folderOf, guessFromFolder } from './send/folder';
 import { newPaceMemo, paceTick, type PaceMemo } from './send/pace';
 import { newSiteId, ownSites, readSiteForm, splitPosition, type SiteForm } from './send/sites';
+import { newStalls } from './send/stalls';
 import { files, tally } from './send/words';
 import type { ReadResult } from './workers/photo.worker';
 
@@ -50,8 +51,8 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
       () => setSettings('failed'),
     );
   }, [session]);
-  // Once signed out nothing more can upload, so leaving or logging out loses nothing.
-  const busy = started && !upload.outcome && !upload.error?.signIn;
+  // Once signed out or stopped nothing more uploads by itself, so leaving or logging out loses nothing.
+  const busy = started && !upload.outcome && !upload.error?.signIn && !upload.stopped;
   useEffect(() => {
     onSending(busy);
   }, [busy, onSending]);
@@ -154,6 +155,7 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
         card={card}
         site={site!.locationName}
         line={(count) => cardLine({ range: rangeOf(site!.deploymentGroups), name: site!.locationName, id: site!.locationID, count, date })}
+        onRetry={upload.retry}
       />
     );
   return (
@@ -464,13 +466,23 @@ function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: Ca
   );
 }
 
-type Problem = { message: string; signIn?: boolean };
+/** `message` shows while uploading starts again by itself, `stopped` once it has stopped trying. */
+type Problem = { message: string; stopped?: string; signIn?: boolean };
+
+const PAUSED: Problem = {
+  message: 'Uploading paused for a moment. It will carry on by itself.',
+  stopped: 'Uploading stopped because the connection dropped. Check your internet connection, then try again.',
+};
 
 function explain(err: unknown): Problem {
   const cause = err instanceof PhotoError ? err.cause : err;
   if (cause instanceof S3Error && cause.status === 403) return { message: 'You were signed out. Sign in again, then upload the same folder. Photos already uploaded are not uploaded twice.', signIn: true };
-  if (cause instanceof Error && cause.name === 'NotFoundError') return { message: 'The photos couldn’t be read. Check the folder is still there. Uploading will try again by itself.' };
-  return { message: 'Uploading paused for a moment. It will carry on by itself.' };
+  if (cause instanceof Error && cause.name === 'NotFoundError')
+    return {
+      message: 'The photos couldn’t be read. Check the folder is still there. Uploading will try again by itself.',
+      stopped: 'Uploading stopped because the photos couldn’t be read. Check the folder is still there, then try again.',
+    };
+  return PAUSED;
 }
 
 function useWakeLock(active: boolean) {
@@ -517,36 +529,69 @@ function useLeaveWarning(active: boolean) {
 const READING_SHARE = 0.15;
 const RETRY_MS = 8000;
 
-type Upload = { progress?: Progress; error?: Problem; online: boolean; outcome?: Outcome };
+type Upload = {
+  progress?: Progress;
+  error?: Problem;
+  /** What to say once uploading has stopped starting again by itself. */
+  stopped?: string;
+  online: boolean;
+  outcome?: Outcome;
+  /** Starts the folder again; only what isn't stored yet goes up. */
+  retry: () => void;
+};
 
-/** Uploads the folder from the moment it's chosen; the rows wait for `details`. Carries on by itself after a pause. */
+/**
+ * Uploads the folder from the moment it's chosen; the rows wait for `details`.
+ * Carries on by itself after a pause, until that keeps getting nowhere.
+ */
 function useUpload(session: Session, lab: Lab | undefined, card: CardFile[], started: boolean, details: Promise<Details>): Upload {
   const [progress, setProgress] = useState<Progress>();
   const [error, setError] = useState<Problem>();
+  const [stopped, setStopped] = useState<string>();
   const [outcome, setOutcome] = useState<Outcome>();
   const [attempt, setAttempt] = useState(0);
   const reads = useRef(new Map<File, ReadResult>());
+  const folder = useRef({ card, mine: new Set<string>(), stalls: newStalls(), sending: false });
+  if (folder.current.card !== card) folder.current = { card, mine: new Set(), stalls: newStalls(), sending: false };
   const online = useOnline();
 
   useEffect(() => {
     if (!started || !lab) return;
     const stop = new AbortController();
+    const f = folder.current;
     setError(undefined);
-    setProgress(undefined);
+    setStopped(undefined);
+    if (!f.sending) setProgress(undefined);
     sendCard({
       session,
       lab,
       details,
       card,
       reads: reads.current,
-      onProgress: (p) => !stop.signal.aborted && setProgress(p),
+      mine: f.mine,
+      onProgress: (p) => {
+        if (stop.signal.aborted) return;
+        // A run that starts again reads from `reads` at once, then waits on storage; the count stays where it was meanwhile.
+        if (p.phase === 'reading' && f.sending) return;
+        if (p.phase !== 'reading') {
+          f.sending = true;
+          f.stalls.uploaded(p.done - p.failed);
+        }
+        setProgress(p);
+      },
       signal: stop.signal,
     }).then(
-      (o) => !stop.signal.aborted && setOutcome(o),
+      (o) => {
+        if (stop.signal.aborted) return;
+        if (o.failed.some((x) => x.reason === 'connection') && !f.stalls.stalled(navigator.onLine)) return setError(PAUSED);
+        setOutcome(o);
+      },
       (err) => {
         if (stop.signal.aborted) return;
         console.error(err);
-        setError(explain(err));
+        const problem = explain(err);
+        setError(problem);
+        if (problem.stopped && f.stalls.stalled(navigator.onLine)) setStopped(problem.stopped);
       },
     );
     return () => stop.abort();
@@ -554,12 +599,17 @@ function useUpload(session: Session, lab: Lab | undefined, card: CardFile[], sta
   }, [attempt, started, !!lab]);
 
   useEffect(() => {
-    if (!error || error.signIn || !online) return;
+    if (!error || error.signIn || stopped || !online) return;
     const timer = setTimeout(() => setAttempt((a) => a + 1), RETRY_MS);
     return () => clearTimeout(timer);
-  }, [error, online]);
+  }, [error, stopped, online]);
 
-  return { progress, error, online, outcome };
+  const retry = () => {
+    folder.current.stalls.reset();
+    setOutcome(undefined);
+    setAttempt((a) => a + 1);
+  };
+  return { progress, error, stopped, online, outcome, retry };
 }
 
 /**
@@ -600,11 +650,34 @@ function counts(upload: Upload, card: CardFile[]) {
   const p = upload.progress;
   const total = p?.total ?? card.length;
   const done = p?.done ?? 0;
-  const uploading = p?.phase === 'sending' || p?.phase === 'waiting';
-  const already = p && p.phase !== 'reading' ? p.sentBefore : 0;
+  const sending = p && p.phase !== 'reading' ? p : undefined;
   const share = total ? done / total : 0;
-  const pct = (uploading ? READING_SHARE + (1 - READING_SHARE) * share : READING_SHARE * share) * 100;
-  return { total, done, uploading, already, pct, waiting: p?.phase === 'waiting' };
+  const pct = (sending ? READING_SHARE + (1 - READING_SHARE) * share : READING_SHARE * share) * 100;
+  return {
+    total,
+    uploaded: sending ? done - sending.failed : 0,
+    failed: sending?.failed ?? 0,
+    already: sending?.already ?? 0,
+    uploading: !!sending,
+    pct,
+    waiting: p?.phase === 'waiting',
+  };
+}
+
+const uploadedCount = (c: { uploaded: number; total: number }) => `${c.uploaded.toLocaleString()} of ${c.total.toLocaleString()} uploaded`;
+
+/** Uploading stopped and won't start again by itself. */
+function Stopped({ message, onRetry, big }: { message: string; onRetry: () => void; big?: boolean }) {
+  return (
+    <div className="flex flex-col items-start gap-4">
+      <p role="alert" className={`${big ? 'text-lead' : 'text-body'} text-warn`}>
+        {message}
+      </p>
+      <button onClick={onRetry} className={`${bigPrimary} px-8`}>
+        Try again
+      </button>
+    </div>
+  );
 }
 
 function Bar({ pct, thick }: { pct: number; thick?: boolean }) {
@@ -636,6 +709,13 @@ function UploadBar({ upload, card, onSignIn }: { upload: Upload; card: CardFile[
         </button>
       </div>
     );
+  if (upload.stopped)
+    return (
+      <div className="mb-6 flex flex-col gap-3 px-4 py-4 border border-ruleSoft bg-panel" data-testid="upload-bar">
+        <p className="text-detail text-inkSoft tabular-nums">{uploadedCount(c)}</p>
+        <Stopped message={upload.stopped} onRetry={upload.retry} />
+      </div>
+    );
   return (
     <div className="min-h-16 mb-6 flex flex-col justify-center gap-2 px-4 py-3 border border-ruleSoft bg-panel" data-testid="upload-bar">
       <Bar pct={c.pct} />
@@ -643,9 +723,9 @@ function UploadBar({ upload, card, onSignIn }: { upload: Upload; card: CardFile[
         {!upload.online
           ? 'No internet. Uploading will carry on when it’s back.'
           : c.waiting
-            ? `All ${counted(namesOf(card))} uploaded. Answer the questions to finish.`
+            ? `${c.failed ? uploadedCount(c) : `All ${counted(namesOf(card))} uploaded`}. Answer the questions to finish.`
             : c.uploading
-              ? [`${c.done.toLocaleString()} of ${c.total.toLocaleString()} uploaded`, speed, left].filter(Boolean).join(' · ')
+              ? [uploadedCount(c), speed, left].filter(Boolean).join(' · ')
               : 'Getting the photos ready…'}
       </p>
     </div>
@@ -661,13 +741,17 @@ function BigProgress({ upload, card, line, onSignIn }: { upload: Upload; card: C
       <p className="text-lead text-inkSoft">{line}</p>
       <Bar pct={c.pct} thick />
       <p className="h-12 font-display text-title font-[600] text-ink tabular-nums" data-testid="sent-count">
-        {c.uploading ? `${c.done.toLocaleString()} of ${c.total.toLocaleString()} uploaded` : 'Getting the photos ready…'}
+        {c.uploading || upload.stopped ? uploadedCount(c) : 'Getting the photos ready…'}
       </p>
       <p className="h-8 text-lead text-ink tabular-nums" data-testid="pace">
         {[speed, left].filter(Boolean).join(' · ')}
       </p>
-      <p className="h-8 text-body text-inkSoft">{c.already > 0 && `${c.already.toLocaleString()} already saved`}</p>
-      {error?.signIn ? (
+      <p className="h-8 text-body text-inkSoft">
+        {[c.already > 0 && `${c.already.toLocaleString()} already saved`, c.failed > 0 && `${c.failed.toLocaleString()} couldn’t be uploaded`].filter(Boolean).join(' · ')}
+      </p>
+      {upload.stopped ? (
+        <Stopped message={upload.stopped} onRetry={upload.retry} big />
+      ) : error?.signIn ? (
         <div className="flex flex-col items-start gap-4">
           <p role="alert" className="text-lead text-warn">
             {error.message}
@@ -707,13 +791,13 @@ function Names({ names }: { names: string[] }) {
   );
 }
 
-function Done({ outcome, card, site, line }: { outcome: Outcome; card: CardFile[]; site: string; line: (count: string) => string }) {
+function Done({ outcome, card, site, line, onRetry }: { outcome: Outcome; card: CardFile[]; site: string; line: (count: string) => string; onRetry: () => void }) {
   const words = doneWords(outcome, card.map((c) => c.path), site);
   const heading = useFocusHeading(words.heading);
   return (
     <main className="relative h-full overflow-y-auto">
       <div className="max-w-[760px] mx-auto px-6 pt-[72px] pb-10 flex flex-col items-start gap-6">
-        {words.ok && (
+        {words.ok && !words.failed.length && (
           <p aria-hidden className="w-16 h-16 grid place-items-center rounded-full bg-ok text-paper text-hero">
             ✓
           </p>
@@ -722,6 +806,12 @@ function Done({ outcome, card, site, line }: { outcome: Outcome; card: CardFile[
           {words.heading}
         </h1>
         {words.here && <p className="-mt-2 text-lead text-inkSoft">{line(words.here)}</p>}
+        {words.failed.map((n) => (
+          <div key={n.text} className="contents">
+            <p className="text-lead text-ink">{n.text}</p>
+            <Names names={n.names} />
+          </div>
+        ))}
         {words.notes.map((n) => (
           <div key={n.text} className="contents">
             <p className="text-lead text-inkSoft">{n.text}</p>
@@ -729,8 +819,13 @@ function Done({ outcome, card, site, line }: { outcome: Outcome; card: CardFile[
           </div>
         ))}
         <div className="mt-4 flex flex-wrap gap-4">
+          {words.retry && (
+            <button onClick={onRetry} className={`${bigPrimary} px-8`}>
+              Try again
+            </button>
+          )}
           {words.tagID && (
-            <a href={`${TAG_URL}#card=${encodeURIComponent(words.tagID)}`} className={`${bigPrimary} px-8`}>
+            <a href={`${TAG_URL}#card=${encodeURIComponent(words.tagID)}`} className={words.retry ? bigSecondary : `${bigPrimary} px-8`}>
               Tag them now
             </a>
           )}

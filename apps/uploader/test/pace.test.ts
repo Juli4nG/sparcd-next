@@ -4,7 +4,7 @@ import type { Progress } from '../src/send/send';
 
 type Sending = Exclude<Progress, { phase: 'reading' }>;
 const AVG = 2_000_000;
-const at = (done: number, over: Partial<Sending> = {}): Sending => ({ phase: 'sending', done, total: 1000, startedAt: 0, sentBefore: 0, ...over });
+const at = (done: number, over: Partial<Sending> = {}): Sending => ({ phase: 'sending', done, failed: 0, already: 0, total: 1000, startedAt: 0, sentBefore: 0, ...over });
 
 describe('paceTick speed', () => {
   it('only notes the start on the first look', () => {

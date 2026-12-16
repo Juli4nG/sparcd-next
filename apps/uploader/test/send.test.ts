@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@sparcd/bucket';
-import { FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard } from '../src/send/send';
+import { S3Error, type Session } from '@sparcd/bucket';
+import { FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard, type Failure, type Progress } from '../src/send/send';
 
 const sha = (name: string) => createHash('sha256').update(name).digest('hex');
 const MiB = 2 ** 20;
@@ -11,10 +11,16 @@ const busy = { now: 0, max: 0, files: 0, maxFiles: 0 };
 const frames: string[] = [];
 /** Files the worker was given to read. */
 const read: string[] = [];
+/** Files the browser can't read right now. */
+const locked = new Set<string>();
 
 vi.mock('../src/send/pool', () => ({
   createPool: () => ({
-    read: async (file: File) => (read.push(file.name), { sha256: sha(file.name), dateTimeOriginal: '2026:11:17 10:00:00' }),
+    read: async (file: File) => {
+      if (locked.has(file.name)) throw Object.assign(new Error('The file could not be read'), { name: 'NotReadableError' });
+      read.push(file.name);
+      return { sha256: sha(file.name), dateTimeOriginal: '2026:11:17 10:00:00' };
+    },
     derive: async (file: File, frame?: unknown) => {
       if (file.name === 'BAD.JPG') throw Object.assign(new Error('The source image could not be decoded.'), { name: 'InvalidStateError' });
       if (file.name === 'PACKED.MOV') throw Object.assign(new Error('MP4 movie header is compressed'), { name: 'CameraDataError' });
@@ -33,15 +39,23 @@ vi.mock('../src/send/pool', () => ({
 
 vi.mock('../src/send/still', () => ({ stillFrame: async () => ({ still: true }) }));
 
-// Photos go through the shards, not the bucket; keep what they were given.
+// Photos go through the shards, not the bucket; keep what they were given. `stored` is what listing Media/ shows.
 const puts: string[] = [];
+const stored = new Set<string>();
 const types = new Map<string, string>();
+/** What a put of `key` throws, and whether the file was stored before the answer got lost. */
+let fault: (key: string) => { error: unknown; stored?: boolean } | undefined;
 vi.mock('../src/send/shards', () => ({
   openShards: async () => ({
     live: () => 1,
     put: async (key: string, _body: unknown, _sha: string, contentType: string) => {
-      puts.push(key);
-      types.set(key, contentType);
+      const f = fault(key);
+      if (!f || f.stored) {
+        puts.push(key);
+        stored.add(key);
+        types.set(key, contentType);
+      }
+      if (f) throw f.error;
     },
   }),
 }));
@@ -61,7 +75,7 @@ function fakeSession() {
     putText: async (key: string, text: string) => void store.set(key, text),
     getCached: async <T,>(key: string, parse: (text: string) => T) => (store.has(key) ? parse(store.get(key)!) : null),
     putCached: async (key: string, text: string) => void store.set(key, text),
-    listKeys: async (prefix: string) => [...store.keys()].filter((k) => k.startsWith(prefix)),
+    listKeys: async (prefix: string) => [...store.keys(), ...stored].filter((k) => k.startsWith(prefix)),
   };
   return { store, session: { name: 'Ben', bucket } as unknown as Session };
 }
@@ -77,6 +91,7 @@ const send = (session: Session, deploymentID = 'x_2026-11-17', files = card) =>
     details: Promise.resolve({ site, deploymentID, comments: '' }),
     card: files,
     reads: new Map(),
+    mine: new Set(),
     onProgress: () => {},
     signal: new AbortController().signal,
   });
@@ -93,6 +108,7 @@ function sendLater(session: Session, files = card) {
     details: new Promise((r) => (answer = (deploymentID) => r({ site, deploymentID, comments: '' }))),
     card: files,
     reads: new Map(),
+    mine: new Set(),
     onProgress: (p) => p.phase === 'waiting' && uploaded(),
     signal: stop.signal,
   });
@@ -100,11 +116,16 @@ function sendLater(session: Session, files = card) {
 }
 
 const at = (path: string, name = path.split('/').pop()!) => ({ path, file: new File([name], name) });
+const rows = (store: Map<string, string>) => store.get('media.csv')!.trim().split('\n').slice(1);
+const byName = (failed: Failure[]) => [...failed].sort((a, b) => a.name.localeCompare(b.name));
 
 beforeEach(() => {
   puts.length = 0;
+  stored.clear();
   frames.length = 0;
   read.length = 0;
+  locked.clear();
+  fault = () => undefined;
   Object.assign(busy, { now: 0, max: 0, files: 0, maxFiles: 0 });
 });
 
@@ -112,7 +133,7 @@ describe('sendCard', () => {
   it('leaves out a photo that cannot be decoded, without storing its original', async () => {
     const { store, session } = fakeSession();
     const outcome = await send(session);
-    expect(outcome.leftOut).toEqual(['BAD.JPG']);
+    expect(outcome.failed).toEqual([{ name: 'BAD.JPG', reason: 'damaged' }]);
     expect(outcome.cardHasPhotos).toBe(true);
     expect(puts.some((k) => k.startsWith(`Media/${sha('BAD.JPG')}/`))).toBe(false);
     expect(puts.filter((k) => k.startsWith(`Media/${sha('IMG_1.JPG')}/`))).toHaveLength(3);
@@ -141,13 +162,13 @@ describe('sendCard', () => {
     const outcome = await send(session, 'x_2026-11-17', [same('CARD/IMG_1.JPG'), same('CARD/MISC/IMG_1.JPG'), { path: 'CARD/MISC/BAD.JPG', file: new File(['BAD.JPG'], 'BAD.JPG') }]);
     expect(outcome.alreadySaved).toEqual([]);
     expect(outcome.copies).toEqual(['MISC/IMG_1.JPG']);
-    expect(outcome.leftOut).toEqual(['MISC/BAD.JPG']);
+    expect(outcome.failed).toEqual([{ name: 'MISC/BAD.JPG', reason: 'damaged' }]);
   });
 
   it('finishes without writing a package when a fresh bucket gets no usable photo', async () => {
     const { store, session } = fakeSession();
     const outcome = await send(session, 'x_2026-11-17', card.filter((c) => c.file.name === 'BAD.JPG'));
-    expect(outcome.leftOut).toEqual(['BAD.JPG']);
+    expect(outcome.failed).toEqual([{ name: 'BAD.JPG', reason: 'damaged' }]);
     expect(outcome.cardHasPhotos).toBe(false);
     expect([...store.keys()]).toEqual([]);
   });
@@ -156,7 +177,7 @@ describe('sendCard', () => {
     const { store, session } = fakeSession();
     const files = [...card.filter((c) => c.file.name !== 'BAD.JPG'), sized('CLIP_1.MP4', 10), sized('CLIP_2.MOV', 10)];
     const outcome = await send(session, 'x_2026-11-17', files);
-    expect(outcome.leftOut).toEqual([]);
+    expect(outcome.failed).toEqual([]);
     expect(frames.sort()).toEqual(['CLIP_1.MP4', 'CLIP_2.MOV']);
     const mp4 = `Media/${sha('CLIP_1.MP4')}`;
     expect(types.get(`${mp4}/CLIP_1.MP4`)).toBe('video/mp4');
@@ -172,17 +193,22 @@ describe('sendCard', () => {
   it('never uploads a video whose camera data could not be removed, and names it apart', async () => {
     const { store, session } = fakeSession();
     const outcome = await send(session, 'x_2026-11-17', [...card, sized('PACKED.MOV', 10)]);
-    expect(outcome.notCleaned).toEqual(['PACKED.MOV']);
-    expect(outcome.leftOut).toEqual(['BAD.JPG']);
+    expect(byName(outcome.failed)).toEqual([
+      { name: 'BAD.JPG', reason: 'damaged' },
+      { name: 'PACKED.MOV', reason: 'notCleaned' },
+    ]);
     expect(puts.some((k) => k.includes(sha('PACKED.MOV')))).toBe(false);
     expect(store.get('media.csv')).not.toContain('PACKED.MOV');
   });
 
-  it('leaves out an empty file as unreadable, video or photo, without reading or storing it', async () => {
+  it('leaves out an empty file as damaged, video or photo, without reading or storing it', async () => {
     const { store, session } = fakeSession();
     const empty = (name: string) => ({ path: `DCIM/${name}`, file: new File([], name) });
     const outcome = await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), empty('EMPTY.MP4'), empty('EMPTY.JPG')]);
-    expect(outcome.leftOut.sort()).toEqual(['EMPTY.JPG', 'EMPTY.MP4']);
+    expect(byName(outcome.failed)).toEqual([
+      { name: 'EMPTY.JPG', reason: 'damaged' },
+      { name: 'EMPTY.MP4', reason: 'damaged' },
+    ]);
     expect(read).toEqual(['IMG_1.JPG']);
     const img = `Media/${sha('IMG_1.JPG')}`;
     expect(puts.sort()).toEqual([`${img}/IMG_1.JPG`, `${img}/thumb.jpg`, `${img}/view.jpg`]);
@@ -205,7 +231,10 @@ describe('sendCard', () => {
     const outcome = await send(session, 'x_2026-11-17', [at('CARD/IMG_1.JPG'), at('CARD/MISC/IMG_1.JPG'), at('CARD/BAD.JPG'), at('CARD/MISC/BAD.JPG'), at('CARD/IMG_2.JPG')]);
     expect(outcome.alreadySaved).toEqual([{ deploymentID: 'x_2026-11-17', site: 'X', names: ['IMG_1.JPG'] }]);
     expect(outcome.copies).toEqual(['MISC/IMG_1.JPG']);
-    expect(outcome.leftOut).toEqual(['BAD.JPG', 'MISC/BAD.JPG']);
+    expect(outcome.failed).toEqual([
+      { name: 'BAD.JPG', reason: 'damaged' },
+      { name: 'MISC/BAD.JPG', reason: 'damaged' },
+    ]);
   });
 
   it('keeps rows another tab wrote meanwhile, adds no deployment for them, and says where they are', async () => {
@@ -229,11 +258,11 @@ describe('sendCard', () => {
       details: Promise.resolve({ site, deploymentID: 'x_2026-11-17', comments: '' }),
       card: [sized('BIG.MP4', MAX_FILE_BYTES + 1), sized('OK.MP4', MAX_FILE_BYTES)],
       reads: new Map(),
+      mine: new Set(),
       onProgress: (p) => p.phase === 'sending' && done.push(p.done),
       signal: new AbortController().signal,
     });
-    expect(outcome.tooBig).toEqual(['BIG.MP4']);
-    expect(outcome.leftOut).toEqual([]);
+    expect(outcome.failed).toEqual([{ name: 'BIG.MP4', reason: 'tooBig' }]);
     expect(puts.some((k) => k.includes(sha('BIG.MP4')))).toBe(false);
     expect(store.get('media.csv')).toContain(',OK.MP4,video/mp4,');
     expect(done.at(-1)).toBe(2);
@@ -264,5 +293,85 @@ describe('sendCard', () => {
     await send(session, 'x_2026-11-18', [sized('A.MP4', 200 * MiB), sized('B.MP4', 1 * MiB), sized('C.MP4', 250 * MiB)]);
     expect(busy.maxFiles).toBe(1);
     expect(busy.max).toBe(250 * MiB);
+  });
+
+  it('gives each file that didn’t upload its reason, and counts them apart from the uploaded ones', async () => {
+    const { store, session } = fakeSession();
+    locked.add('LOCKED.JPG');
+    let last: Progress | undefined;
+    const outcome = await sendCard({
+      session,
+      lab,
+      details: Promise.resolve({ site, deploymentID: 'x_2026-11-17', comments: '' }),
+      card: [at('DCIM/IMG_1.JPG'), at('DCIM/BAD.JPG'), at('DCIM/LOCKED.JPG'), sized('BIG.MP4', MAX_FILE_BYTES + 1), sized('PACKED.MOV', 10)],
+      reads: new Map(),
+      mine: new Set(),
+      onProgress: (p) => (last = p),
+      signal: new AbortController().signal,
+    });
+    expect(byName(outcome.failed)).toEqual([
+      { name: 'BAD.JPG', reason: 'damaged' },
+      { name: 'BIG.MP4', reason: 'tooBig' },
+      { name: 'LOCKED.JPG', reason: 'unreadable' },
+      { name: 'PACKED.MOV', reason: 'notCleaned' },
+    ]);
+    expect(last).toMatchObject({ phase: 'waiting', done: 5, failed: 4, already: 0, total: 5 });
+    expect(rows(store)).toHaveLength(1);
+  });
+
+  it('lists the photos storage didn’t answer for, and those not tried after, and saves rows only for the photos stored', async () => {
+    const { store, session } = fakeSession();
+    // One photo at a time fits in flight, so which photos had started when storage stopped answering is fixed.
+    const files = Array.from({ length: 10 }, (_, i) => sized(`IMG_${i}.JPG`, 100 * MiB));
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_1.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined);
+    const outcome = await send(session, 'x_2026-11-17', files);
+    expect(byName(outcome.failed)).toEqual(['IMG_1.JPG', 'IMG_7.JPG', 'IMG_8.JPG', 'IMG_9.JPG'].map((name) => ({ name, reason: 'connection' })));
+    expect(rows(store).map((r) => r.split(',')[6]).sort()).toEqual(['IMG_0.JPG', 'IMG_2.JPG', 'IMG_3.JPG', 'IMG_4.JPG', 'IMG_5.JPG', 'IMG_6.JPG']);
+    expect(puts.some((k) => k.includes(sha('IMG_7.JPG')))).toBe(false);
+  });
+
+  it('starts again from the top when storage stops answering before the answers are in, writing no rows', async () => {
+    const { store, session } = fakeSession();
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_2.JPG')}/`) ? { error: new TypeError('Failed to fetch') } : undefined);
+    const later = sendLater(session);
+    await expect(later.run).rejects.toThrow('DCIM/IMG_2.JPG');
+    expect([...store.keys()]).toEqual([]);
+  });
+
+  it('on a second run sends only what is missing, counts a photo already stored as uploaded, and doesn’t call this folder’s rows uploaded before', async () => {
+    const { store, session } = fakeSession();
+    const files = [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG'), at('DCIM/IMG_3.JPG')];
+    const reads = new Map();
+    const mine = new Set<string>();
+    const run = () =>
+      sendCard({
+        session,
+        lab,
+        details: Promise.resolve({ site, deploymentID: 'x_2026-11-17', comments: '' }),
+        card: files,
+        reads,
+        mine,
+        onProgress: () => {},
+        signal: new AbortController().signal,
+      });
+    const img2 = `Media/${sha('IMG_2.JPG')}`;
+    const img3 = `Media/${sha('IMG_3.JPG')}`;
+    // IMG_2's original was stored but its answer got lost; IMG_3's original never arrived.
+    fault = (key) => (key === `${img2}/IMG_2.JPG` ? { error: new TypeError('Failed to fetch'), stored: true } : key === `${img3}/IMG_3.JPG` ? { error: new S3Error(502, 'S3 502') } : undefined);
+    const first = await run();
+    expect(byName(first.failed)).toEqual([
+      { name: 'IMG_2.JPG', reason: 'connection' },
+      { name: 'IMG_3.JPG', reason: 'connection' },
+    ]);
+    expect(rows(store)).toHaveLength(1);
+
+    fault = () => undefined;
+    puts.length = 0;
+    const second = await run();
+    expect(puts).toEqual([`${img3}/IMG_3.JPG`]);
+    expect(second.failed).toEqual([]);
+    expect(second.alreadySaved).toEqual([]);
+    expect(second.cardHasPhotos).toBe(true);
+    expect(rows(store)).toHaveLength(3);
   });
 });

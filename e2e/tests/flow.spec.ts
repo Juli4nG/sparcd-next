@@ -168,7 +168,7 @@ test('uploads videos with the photos: a still for each, the video type, and no l
   await chooseFolder(withVideos, '2 photos and 2 videos found');
   await answerQuestions(withVideos);
   await expect(page.getByTestId('saved')).toHaveText('All 2 photos and 2 videos are uploaded', { timeout: 30_000 });
-  await expect(page.getByText(/left out|too big/)).toHaveCount(0);
+  await expect(page.getByText(/didn’t upload|couldn’t be|can’t be opened|too big/)).toHaveCount(0);
   videoCardHref = (await page.getByRole('link', { name: 'Tag them now' }).getAttribute('href'))!;
 
   // Straight to storage, as the person, to see what was stored.

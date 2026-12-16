@@ -82,7 +82,8 @@ export async function openShards(session: Session): Promise<Shards> {
           status = res.status;
           if (res.ok || res.status === 412) return void (await res.body?.cancel());
           // A photo too big, or any refusal on 443, is the photo's or the login's problem; any other refusal on a shard drops the shard.
-          if (res.status === 413 || (shard.primary && res.status < 500 && res.status !== 429))
+          // A 408 is the gate saying the body stalled on the way, so like a 429 it is worth another try.
+          if (res.status === 413 || (shard.primary && res.status < 500 && res.status !== 429 && res.status !== 408))
             throw new S3Error(res.status, `S3 ${res.status}: ${(await res.text()).slice(0, 300)}`);
           await res.body?.cancel();
         } catch (err) {
