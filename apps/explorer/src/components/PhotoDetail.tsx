@@ -1,32 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { VideoPlayer } from '@sparcd/auth-ui';
 import { formatTimestamp24, type Model } from '@/data';
 import { fmtN, formatPosition } from '@/lib/format';
 import { originalOf, thumbJob, useFreshUrl, useThumb, viewJob } from '@/lib/thumbs';
 import { useStore } from '@/store';
 
-const FOCUSABLE = 'button:not([disabled]), a[href], video, [tabindex]:not([tabindex="-1"])';
-
-/** A video whose link is signed again while it plays keeps its place and keeps playing. */
-function Clip({ url, name }: { url: string; name: string }) {
-  const resume = useRef({ time: 0, playing: false });
-  const note = (v: HTMLVideoElement) => (resume.current = { time: v.currentTime, playing: !v.paused });
-  return (
-    <video
-      src={url}
-      controls
-      preload="metadata"
-      aria-label={`Video ${name}`}
-      onTimeUpdate={(e) => note(e.currentTarget)}
-      onPause={(e) => note(e.currentTarget)}
-      onLoadedMetadata={(e) => {
-        const { time, playing } = resume.current;
-        if (time > 0) e.currentTarget.currentTime = time;
-        if (playing) void e.currentTarget.play().catch(() => {});
-      }}
-    />
-  );
-}
+const FOCUSABLE = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+/** The video's seek bar takes the arrows. */
+const onSeekBar = (t: EventTarget | null) => t instanceof Element && !!t.closest('[role=slider]');
 
 /**
  * One photo over the page, which stays where it was underneath. Prev and next
@@ -80,9 +62,10 @@ export function PhotoDetail({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeRef.current();
-      else if (e.key === 'ArrowLeft' && !(e.target instanceof HTMLVideoElement)) stepRef.current(-1);
-      else if (e.key === 'ArrowRight' && !(e.target instanceof HTMLVideoElement)) stepRef.current(1);
+      // Esc in full screen leaves full screen, and the photo stays open.
+      if (e.key === 'Escape' && !document.fullscreenElement) closeRef.current();
+      else if (e.key === 'ArrowLeft' && !onSeekBar(e.target)) stepRef.current(-1);
+      else if (e.key === 'ArrowRight' && !onSeekBar(e.target)) stepRef.current(1);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -133,7 +116,8 @@ export function PhotoDetail({
       <div ref={card} className="detail-card" onKeyDown={trap}>
         <div className="detail-img" data-photo={i}>
           {photo.video ? (
-            link && <Clip key={key} url={link} name={photo.fileName} />
+            // A link signed again while it plays keeps its place: the player carries on where it was.
+            link && <VideoPlayer key={key} src={link} label={`Video ${photo.fileName}`} />
           ) : (
             <>
               {thumb && <img className="under" src={thumb.url} alt="" />}

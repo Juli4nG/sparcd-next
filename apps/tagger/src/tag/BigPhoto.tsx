@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@sparcd/bucket';
-import { PawTrail, focusRing } from '@sparcd/auth-ui';
+import { PawTrail, VideoPlayer, focusRing } from '@sparcd/auth-ui';
 import type { Card } from '../data/card';
 import { BrightenFilters, useImageUrl } from './Photo';
 import { DOUBLE_TAP_ZOOM, NO_ZOOM, ORIGINAL_AT, clampZoom, contained, isVideo, zoomAt, type Size, type Zoom } from './view';
@@ -160,8 +160,9 @@ export function BigPhoto({ card, photo, alt, filter, onShown }: { card: Card; ph
             />
           )}
           {big && image && <Original card={card} mediaID={photo.mediaID} aspect={image.w / image.h} />}
-          {video && url && !cantPlay && <Playback card={card} mediaID={photo.mediaID} poster={url} onError={() => setCantPlay(true)} />}
         </div>
+        {/* Beside the photo layer, not in it, so Brighten and Adjust reach the picture and not its controls. */}
+        {video && url && !cantPlay && <Playback card={card} mediaID={photo.mediaID} poster={url} alt={alt} filter={filter} onError={() => setCantPlay(true)} />}
       </div>
       {video && cantPlay && (card.own || card.lab) && (
         <p className="absolute bottom-3 inset-x-3 mx-auto w-fit max-w-full px-3 py-1.5 bg-frame/85 border border-frameInk/30 text-center text-detail text-frameInk">
@@ -181,20 +182,10 @@ export function BigPhoto({ card, photo, alt, filter, onShown }: { card: Card; ph
 }
 
 /** The stored video, streamed: preload="metadata" and the gate's Range support mean seeking fetches only what it needs. */
-function Playback({ card, mediaID, poster, onError }: { card: Card; mediaID: string; poster: string; onError: () => void }) {
+function Playback({ card, mediaID, poster, alt, filter, onError }: { card: Card; mediaID: string; poster: string; alt: string; filter: string | undefined; onError: () => void }) {
   const { url } = useImageUrl(card, mediaID, 'original');
   if (!url) return null;
-  return (
-    <video
-      src={url}
-      poster={poster}
-      controls
-      playsInline
-      preload="metadata"
-      onError={onError}
-      className="absolute inset-0 w-full h-full object-contain"
-    />
-  );
+  return <VideoPlayer src={url} poster={poster} label={alt} filter={filter} onError={onError} />;
 }
 
 /** The full-size photo, shown over view.jpg once it has loaded. */

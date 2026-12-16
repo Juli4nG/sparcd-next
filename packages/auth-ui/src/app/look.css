@@ -14,6 +14,9 @@
   --warn: #8a3818;
   --ok: #33602e;
   --mark: #ead8a3;
+  /* Around photos and videos, and on them: dark in both themes, so .dark leaves them be. */
+  --frame: #1c1a14;
+  --frameInk: #f4ecd8;
 }
 
 /* Field Notebook v2 — walnut dark (warm, low-glare; first-pass values,

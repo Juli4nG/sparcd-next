@@ -11,6 +11,7 @@ The Uploader, the Tagger and the sign-in share it through `packages/auth-ui`:
 - `src/app/look.ts`: shared class strings: `bigPrimary`, `bigSecondary`,
   `quietLink`, `focusRing`, `press`.
 - `src/app/Shell.tsx`, `src/app/Dialog.tsx`: the header and the dialog.
+- `src/app/VideoPlayer.tsx`: a video with its controls drawn on the picture.
 
 The start page, `apps/sparcd-home`, is plain HTML with no build step. It keeps its own
 copy of the token values it uses, so update that copy whenever `look.css` changes.
@@ -32,14 +33,15 @@ fails on anything that breaks the rules marked **(checked)**.
 | `accent`, `accentSoft`   | links, focus ring, selected backgrounds           |
 | `warn`, `ok`             | problems, success                                 |
 | `mark`                   | the highlight on the active row, never under text |
+| `frame`, `frameInk`      | around photos and videos, and drawn on them       |
 
 - Dark mode swaps the values under `.dark` and keeps the names. Write
   `text-ink`, never a light or dark value.
 - No hex colours in TS or TSX **(checked)**. A new colour is a new token in
   `look.css` (both themes) and the preset. Web workers are the exception: they
   have no DOM, so they write colour values directly into the image pixels they draw.
-- The Tagger adds `frame` and `frameInk`, which stay dark in both themes, for the
-  space around photos and for badges and labels drawn on photos.
+- `frame` and `frameInk` keep one value in both themes, so the space around a photo
+  never shows as light edges.
 
 ## Type
 
@@ -86,7 +88,8 @@ The type scale is the only set of sizes **(checked)**. A size written as
   are 48px. Species and answer buttons stay at least 44px for touch.
 - Hit targets are at least 32px tall.
 - Every interactive element gets `focusRing`, which shows on `:focus-visible`
-  only.
+  only. Controls drawn on a video ring in `frameInk` instead, since the accent
+  ring disappears against dark footage.
 - Use hairline `rule` borders rather than filled dividers.
 - Motion is short and stops when the system asks for reduced motion (`press`,
   `motion-reduce:`).
