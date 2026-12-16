@@ -3,9 +3,13 @@ import { join } from 'node:path';
 
 export const PERSON_FILE = join(import.meta.dirname, '..', '.auth', 'person.json');
 
+/** What the gate's people record grants a login that doesn't upload (GATE.md, Area access). */
+type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly string[]; sites?: readonly string[] };
+
 /**
  * `tester` runs the main flow; `owner` shares an upload with `helper`; `labOwner` and `labHelper` tag together in the lab,
- * and `labAdmin` tags there with lab tagging off; `oldReader` adds old SPARC'd data in the Explorer.
+ * and `labAdmin` tags there with lab tagging off; `oldReader` adds old SPARC'd data in the Explorer. `areaOwner` uploads at
+ * two sites in different areas, where `tagger` is given one site and `partner` the other's area.
  */
 export const PEOPLE = {
   tester: ['e2e', 'E2E Tester'],
@@ -20,7 +24,10 @@ export const PEOPLE = {
   keyer: ['kay', 'Kay'],
   stayer: ['sty', 'Sty'],
   newcomer: ['new', 'Nia'],
-} as const;
+  areaOwner: ['oda', 'Oda'],
+  tagger: ['tam', 'Tam', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
+  partner: ['pat', 'Pat', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
+} as const satisfies Record<string, readonly [string, string, Grant?]>;
 
 export type Role = keyof typeof PEOPLE;
 
