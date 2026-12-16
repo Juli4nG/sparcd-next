@@ -1,78 +1,67 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { fmtN } from '@/lib/format';
-import { datesOffered, enterDate, toggleYear } from '@/lib/months';
-import { inViewOf, useView } from '@/lib/useView';
+import { MONTHS, datesOffered, datesWords, enterDate, toggleYear, yearOf } from '@/lib/months';
+import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
-import { ClearRow, useWithout } from './shared';
+import { ClearRow } from './shared';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/**
- * A month field. A year typed digit by digit reads 0002, then 0020: it stays
- * in the field until it is a whole month, so a From after To only swaps on
- * what was meant.
- */
-function MonthField({ label, value, min, max, onEnter }: { label: string; value: string; min?: string; max?: string; onEnter: (month: string) => void }) {
-  const [typing, setTyping] = useState<string | null>(null);
+/** A month and its year, each picked from a list. */
+export function MonthYear({ label, month, years, onPick }: { label: string; month: number; years: number[]; onPick: (month: number) => void }) {
+  const year = yearOf(month);
   return (
-    <label>
-      {label}
-      <input
-        className="field"
-        type="month"
-        min={min}
-        max={max}
-        value={typing ?? value}
-        onChange={(e) => {
-          const month = e.target.value;
-          if (month && !/^[1-9]\d{3}-\d{2}$/.test(month)) return setTyping(month);
-          setTyping(null);
-          onEnter(month);
-        }}
-        onBlur={() => setTyping(null)}
-      />
-    </label>
+    <fieldset className="monthyear">
+      <legend>{label}</legend>
+      <select className="field" aria-label={`${label} month`} value={month % 12} onChange={(e) => onPick(year * 12 + Number(e.target.value))}>
+        {MONTHS.map((name, i) => (
+          <option key={name} value={i}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <select className="field" aria-label={`${label} year`} value={year} onChange={(e) => onPick(Number(e.target.value) * 12 + (month % 12))}>
+        {years.map((y) => (
+          <option key={y} value={y}>
+            {y}
+          </option>
+        ))}
+      </select>
+    </fieldset>
   );
 }
 
 export function DatesPicker() {
   const { model, filters } = useView();
   const setFilters = useStore((s) => s.setFilters);
-  const without = useWithout('dates');
-  const perYear = useMemo(() => {
-    const n = new Map<number, [number, number]>();
-    for (const i of without.photos) {
-      const p = model.photos[i];
-      if (p.year === null) continue;
-      const c = n.get(p.year) ?? [0, 0];
-      c[0]++;
-      if (!p.tagged) c[1]++;
-      n.set(p.year, c);
-    }
-    return n;
-  }, [model, without]);
-  if (!model.dateSpan) return <p className="fine">No photo here has a readable date.</p>;
-  const { years: offered, min, max } = datesOffered(inViewOf(model, filters).dates, filters);
+  const offer = useMemo(() => model.dateSpan && datesOffered(model, filters), [model, filters]);
+  if (!model.dateSpan || !offer) return <p className="fine">No photo here has a readable date.</p>;
   const years: number[] = [];
   for (let y = Number(model.dateSpan.first.slice(0, 4)); y <= Number(model.dateSpan.last.slice(0, 4)); y++) years.push(y);
+  // A range carried over from data no longer open can reach past it.
+  const rangeYears: number[] = [];
+  for (let y = Math.min(years[0], yearOf(offer.from)); y <= Math.max(years[years.length - 1], yearOf(offer.to)); y++) rangeYears.push(y);
   return (
     <>
       <div className="sect">
         <h2 className="pk-title">Dates</h2>
+        <p className="text-small text-inkSoft" aria-live="polite">
+          {datesWords(filters, offer)}
+        </p>
       </div>
       <div className="sect">
         <h3>Years</h3>
-        {offered.length === 0 && <p className="fine">No dated photos in view.</p>}
+        {offer.years.length === 0 && <p className="fine">No dated photos in view.</p>}
         {/* Every year keeps its place; one with no photos under the other filters can't be picked. */}
         <div className="yearchips" role="group" aria-label="Years">
           {years.map((y) => {
-            const [photos, untagged] = perYear.get(y) ?? [0, 0];
+            const [photos, untagged] = offer.perYear.get(y) ?? [0, 0];
             return (
               <button
                 key={y}
                 type="button"
                 aria-pressed={filters.years.includes(y)}
-                disabled={!offered.includes(y)}
+                disabled={!offer.years.includes(y)}
                 onClick={() => setFilters((f) => toggleYear(f, y))}
               >
                 <b>{y}</b>
@@ -87,8 +76,8 @@ export function DatesPicker() {
       <div className="sect">
         <h3>Range</h3>
         <div className="two">
-          <MonthField label="From" min={min} max={max} value={filters.dateFrom?.slice(0, 7) ?? ''} onEnter={(month) => setFilters((f) => enterDate(f, 'from', month))} />
-          <MonthField label="To" min={min} max={max} value={filters.dateTo?.slice(0, 7) ?? ''} onEnter={(month) => setFilters((f) => enterDate(f, 'to', month))} />
+          <MonthYear label="From" month={offer.from} years={rangeYears} onPick={(m) => setFilters((f) => enterDate(f, 'from', m))} />
+          <MonthYear label="To" month={offer.to} years={rangeYears} onPick={(m) => setFilters((f) => enterDate(f, 'to', m))} />
         </div>
       </div>
       {filters.hours && (
