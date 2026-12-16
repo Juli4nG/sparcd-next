@@ -20,7 +20,7 @@ const storedKey = (name) => (name === 'sites.csv' ? EXACT_SITES : name);
  * 8000 m as in a share.
  */
 const UNCERTAINTY_M = [80000, 8000, 800, 80, 8, 1];
-const LOCATION_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const LOCATION_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const OBSERVATION_TYPES = ['animal', 'human', 'unknown', 'blank'];
 const SHARE_LINKS = ['everyone', 'admins'];
 

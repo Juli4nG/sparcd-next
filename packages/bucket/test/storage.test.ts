@@ -32,6 +32,19 @@ describe('storage', () => {
     expect((await signIn(gate, 'ana', 'pw')).canShare).toBe(false);
   });
 
+  it('knows a Tagger, and whether it was given anything to tag', async () => {
+    const who = { name: 'Tia', code: 'tia', bucket: 'sparcd-next-tia', settingsBucket: 'sparcd-next-settings', admin: false, canUpload: false, canShare: false };
+    const as = async (more: object) => {
+      vi.stubGlobal('fetch', async (req: Request) => (new URL(req.url).pathname === '/-/whoami' ? Response.json({ ...who, ...more }) : s3.fetch(req)));
+      const session = await signIn(gate, 'tia', 'pw');
+      return [session.canUpload, session.tagger, session.granted];
+    };
+    expect(await as({ areaAccess: 'tag', areas: [], sites: ['north-wash'] })).toEqual([false, true, true]);
+    expect(await as({ areaAccess: 'tag', areas: [], sites: [] })).toEqual([false, true, false]);
+    expect(await as({ areaAccess: 'view', areas: ['Area 1'], sites: [] })).toEqual([false, false, true]);
+    expect(await as({ canUpload: true, areaAccess: 'tag', areas: ['Area 1'] })).toEqual([true, false, true]);
+  });
+
   it('reports a wrong password as a 403', async () => {
     s3.failures.push(403);
     await expect(signIn(gate, 'ana', 'nope')).rejects.toMatchObject({ name: 'S3Error', status: 403 });

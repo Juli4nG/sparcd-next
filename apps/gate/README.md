@@ -5,9 +5,10 @@ project. Each person signs in with their own login and password, and reaches
 only their own bucket `sparcd-next-<code>` plus the readable part of
 `sparcd-next-settings`. Into another person's bucket it lets through a helper's
 tags file for a live share and, with lab tagging on for someone who uploads,
-the reads and the tags file that takes. A person given areas gets the same,
-filtered to the uploads in those areas, and a login that can't upload gets
-only that; an admin may read every person's bucket and tag anyone's uploads.
+the reads and the tags file that takes. A person given areas or sites gets the
+same, filtered to the uploads there and the photos taken in the dates they were
+given, and a login that can't upload gets only that, a Tagger its tags file
+too; an admin may read every person's bucket and tag anyone's uploads.
 A lab may keep share links to its admins. The gate checks each request's
 signature against the person's password, checks it against the rules, and
 signs it again with the project key, which never leaves the process.

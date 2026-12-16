@@ -1,7 +1,7 @@
 import type { Session } from '@sparcd/bucket';
 
-/** What a person may do besides their own uploads (GATE.md, Area access). */
-export type Access = { canUpload: boolean; areas: string[]; areaAccess: 'view' | 'tag' };
+/** What a person may do besides their own uploads (GATE.md, Area access). Dates are `YYYY-MM-DD`, null for no limit. */
+export type Access = { canUpload: boolean; areas: string[]; sites: string[]; areaAccess: 'view' | 'tag'; dataFrom: string | null; dataTo: string | null };
 
 export type Person = { code: string; name: string; status: 'active' | 'paused'; admin: boolean; createdAt: string } & Access;
 

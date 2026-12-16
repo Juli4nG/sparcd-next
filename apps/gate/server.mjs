@@ -437,7 +437,7 @@ export async function createGate(input) {
             after: decodeListingToken(url.searchParams.get('continuation-token')) ?? startAfter,
           })
           : await listNamed({ upstream, bucket, prefix, delimiter, maxKeys, startAfter, signal, names: [...VIEWER_SETTINGS] });
-      // The stored list's size and tag are the whole list's, which a login that only views doesn't read.
+      // The stored list's size and tag are the whole list's, which a login that can't upload doesn't read.
       if (!mayUpload(person)) page.keys = page.keys.map((entry) => (entry.key === SITES ? { key: SITES } : entry));
       const xml = buildListing({ bucket, prefix, delimiter, maxKeys, ...page });
       res.writeHead(200, {

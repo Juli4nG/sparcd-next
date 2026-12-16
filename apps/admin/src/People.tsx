@@ -1,9 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Dialog, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
 import { isPersonCode, parseLab, type Session } from '@sparcd/bucket';
-import { accessSummary, labAreas, type Area } from './access';
+import {
+  KINDS,
+  accessSummary,
+  areaState,
+  goneFrom,
+  kindOf,
+  labSites,
+  recordOf,
+  siteOn,
+  toggleArea,
+  toggleSite,
+  type Given,
+  type Kind,
+  type SiteGroup,
+} from './access';
 import { GateError, addPerson, changePerson, listPeople, newPassword, readSettings, reason, type Access, type Person, type SettingsFile } from './gate';
-import { Check, ConfirmDialog, EditDialog, Page, Problem, TextField, Waiting, kicker, mainButton, plural, smallButton } from './ui';
+import { ConfirmDialog, EditDialog, Page, Problem, TextField, Waiting, inputClass, kicker, mainButton, plural, smallButton } from './ui';
 
 type Open = { what: 'add' } | { what: 'rename' | 'password' | 'pause' | 'access'; person: Person };
 type Shown = { code: string; name: string; password: string };
@@ -18,13 +32,13 @@ async function readParsed<T>(session: Session, file: SettingsFile, what: string,
   }
 }
 
-export const readAreas = (session: Session) => readParsed(session, 'sites.csv', 'site list', labAreas);
+export const readSiteGroups = (session: Session) => readParsed(session, 'sites.csv', 'site list', labSites);
 export const readLabTagging = (session: Session) =>
   readParsed(session, 'lab.json', 'lab settings', (text) => text !== null && parseLab(text).labTagging === true);
 
 export function People({ session, signOut }: { session: Session; signOut: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null);
-  const [areas, setAreas] = useState<Area[] | null>(null);
+  const [groups, setGroups] = useState<SiteGroup[] | null>(null);
   const [labTagging, setLabTagging] = useState<boolean | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   // Apart from the people's, so a list of people that loads later never hides a settings file that didn't.
@@ -44,19 +58,19 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
   useEffect(() => {
     void load();
     const failed = (err: unknown) => setSettingsFailed(reason(err));
-    readAreas(session).then(setAreas, failed);
+    readSiteGroups(session).then(setGroups, failed);
     readLabTagging(session).then(setLabTagging, failed);
   }, [load, session]);
 
-  return <PeopleView session={session} signOut={signOut} people={people} areas={areas} labTagging={labTagging} failed={settingsFailed ?? failed} reload={load} />;
+  return <PeopleView session={session} signOut={signOut} people={people} groups={groups} labTagging={labTagging} failed={settingsFailed ?? failed} reload={load} />;
 }
 
-/** The page with what has loaded so far. Adding a person and changing access wait for the people, the lab's areas and lab.json. */
-export function PeopleView({ session, signOut, people, areas, labTagging, failed, reload }: {
+/** The page with what has loaded so far. Adding a person and changing access wait for the people, the lab's sites and lab.json. */
+export function PeopleView({ session, signOut, people, groups, labTagging, failed, reload }: {
   session: Session;
   signOut: () => void;
   people: Person[] | null;
-  areas: Area[] | null;
+  groups: SiteGroup[] | null;
   labTagging: boolean | null;
   failed: string | null;
   reload: () => Promise<void>;
@@ -64,7 +78,8 @@ export function PeopleView({ session, signOut, people, areas, labTagging, failed
   const [open, setOpen] = useState<Open | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const close = () => setOpen(null);
-  const ready = people !== null && areas !== null && labTagging !== null;
+  const ready = people !== null && groups !== null && labTagging !== null;
+  const names = useMemo(() => new Map((groups ?? []).flatMap((g) => g.sites.map((s) => [s.id, s.name]))), [groups]);
 
   const change = async (code: string, fields: Parameters<typeof changePerson>[2]) => {
     await changePerson(session, code, fields);
@@ -91,7 +106,7 @@ export function PeopleView({ session, signOut, people, areas, labTagging, failed
           {failed && <Problem>{failed}</Problem>}
           <ul className="bg-panel border border-rule divide-y divide-rule">
             {people.map((p) => (
-              <PersonRow key={p.code} person={p} self={p.code === session.code} labTagging={labTagging} onOpen={(what) => setOpen({ what, person: p })} />
+              <PersonRow key={p.code} person={p} self={p.code === session.code} summary={accessSummary(p, labTagging, names)} onOpen={(what) => setOpen({ what, person: p })} />
             ))}
           </ul>
         </>
@@ -100,7 +115,7 @@ export function PeopleView({ session, signOut, people, areas, labTagging, failed
       {open?.what === 'add' && ready && (
         <AddPerson
           people={people}
-          areas={areas}
+          groups={groups}
           onAdd={async (code, name, access) => {
             setShown({ code, name, password: await addPerson(session, code, name, access) });
             void reload();
@@ -123,17 +138,17 @@ export function PeopleView({ session, signOut, people, areas, labTagging, failed
           {open.person.code === session.code && <p>This is your own password. You'll be signed out, then sign in again with the new one.</p>}
         </ConfirmDialog>
       )}
-      {open?.what === 'access' && ready && <AccessDialog person={open.person} areas={areas} onSave={(access) => change(open.person.code, access)} onClose={close} />}
+      {open?.what === 'access' && ready && <AccessDialog person={open.person} groups={groups} onSave={(access) => change(open.person.code, access)} onClose={close} />}
       {open?.what === 'pause' && <PauseOrResume person={open.person} onChange={(status) => change(open.person.code, { status })} onClose={close} />}
       {shown && !open && <ShownOnce {...shown} own={ownPassword} onDone={ownPassword ? signOut : () => setShown(null)} />}
     </Page>
   );
 }
 
-function PersonRow({ person: p, self, labTagging, onOpen }: {
+function PersonRow({ person: p, self, summary, onOpen }: {
   person: Person;
   self: boolean;
-  labTagging: boolean;
+  summary: string;
   onOpen: (what: 'rename' | 'password' | 'pause' | 'access') => void;
 }) {
   const locked = p.admin && !self;
@@ -146,7 +161,7 @@ function PersonRow({ person: p, self, labTagging, onOpen }: {
           {p.admin && ` · Admin${self ? ' (you)' : ''}`}
           {p.status === 'paused' && <span className="text-warn"> · Paused</span>}
         </p>
-        <p data-testid="access" className="text-detail text-ink">{accessSummary(p, labTagging)}</p>
+        <p data-testid="access" className="text-detail text-ink">{summary}</p>
         {locked && <p className="text-small text-inkSoft">Other admins can be changed only with the server command.</p>}
       </div>
       <div className="flex flex-wrap gap-2">
@@ -182,21 +197,28 @@ function PauseOrResume({ person: p, onChange, onClose }: { person: Person; onCha
   );
 }
 
-const KINDS = [
-  { partner: false, label: 'Volunteer', hint: 'Uploads photos, and sees and tags their own.' },
-  { partner: true, label: 'Partner', hint: 'Sees the areas you pick in the Explorer. Uploads nothing.' },
-];
+type Dates = Pick<Access, 'dataFrom' | 'dataTo'>;
 
-function AddPerson({ people, areas, onAdd, onClose }: { people: Person[]; areas: Area[]; onAdd: (code: string, name: string, access: Partial<Access>) => Promise<void>; onClose: () => void }) {
+/** What stops access being saved: something given the site list no longer has, or dates that run backwards. */
+function accessProblem(given: Given, dates: Dates, groups: SiteGroup[]): string | null {
+  const gone = goneFrom(given, groups);
+  const names = [...gone.areas, ...gone.sites];
+  if (names.length) return `${names.join(', ')} ${names.length === 1 ? "isn't" : "aren't"} in the site list any more. Clear ${names.length === 1 ? 'it' : 'them'} to save.`;
+  if (dates.dataFrom && dates.dataTo && dates.dataFrom > dates.dataTo) return 'The first date is after the last one.';
+  return null;
+}
+
+function AddPerson({ people, groups, onAdd, onClose }: { people: Person[]; groups: SiteGroup[]; onAdd: (code: string, name: string, access: Access) => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
-  const [partner, setPartner] = useState(false);
-  const [seen, setSeen] = useState<string[]>([]);
+  const [kind, setKind] = useState<Kind>('volunteer');
+  const [given, setGiven] = useState<Given>({ areas: [], sites: [] });
+  const [dates, setDates] = useState<Dates>({ dataFrom: null, dataTo: null });
   const problem = () => {
     if (!name.trim()) return 'Give the person a name.';
     if (people.some((p) => p.code === code)) return `${code} is already someone's login name.`;
     if (!isPersonCode(code)) return "A login name is 2 to 20 lowercase letters and digits and starts with a letter. It can't be settings, gate or admin.";
-    return null;
+    return accessProblem(given, dates, groups);
   };
   return (
     <EditDialog
@@ -204,88 +226,180 @@ function AddPerson({ people, areas, onAdd, onClose }: { people: Person[]; areas:
       saveLabel="Add"
       dirty={!!(name || code)}
       problem={problem}
-      onSave={() => onAdd(code, name.trim(), partner ? { canUpload: false, areas: seen } : {})}
+      onSave={() => onAdd(code, name.trim(), { ...recordOf(kind), ...given, ...dates })}
       onClose={onClose}
     >
       <TextField label="Name" hint="As the rest of the lab knows them." value={name} onText={setName} data-autofocus />
       <TextField label="Login name" hint="Short and easy to type, such as ana. It can't be changed later." value={code} onText={(t) => setCode(t.trim().toLowerCase())} autoCapitalize="none" />
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className={`${kicker} mb-1.5`}>Kind</legend>
-        <div className="border border-rule bg-panel divide-y divide-ruleSoft">
-          {KINDS.map((k) => (
-            <label key={k.label} className="flex items-start gap-3 px-3.5 py-3 cursor-pointer">
-              <input type="radio" name="kind" checked={partner === k.partner} onChange={() => setPartner(k.partner)} className={`mt-0.5 shrink-0 w-5 h-5 accent-accent ${focusRing}`} />
-              <span className="flex flex-col gap-0.5">
-                <span className="text-body font-[600] text-ink">{k.label}</span>
-                <span className="text-small text-inkSoft">{k.hint}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      {partner && <AreaPicker label="Sees these areas" areas={areas} chosen={seen} onChange={setSeen} />}
+      <KindChoice kind={kind} onChange={setKind} />
+      <SitePicker kind={kind} groups={groups} given={given} onChange={setGiven} />
+      <DateRange dates={dates} onChange={setDates} />
     </EditDialog>
   );
 }
 
 /** A person's access, besides their own uploads (GATE.md, Area access). Admins have everything and never get here. */
-function AccessDialog({ person: p, areas, onSave, onClose }: { person: Person; areas: Area[]; onSave: (access: Access) => Promise<void>; onClose: () => void }) {
-  const [canUpload, setCanUpload] = useState(p.canUpload);
-  const [seen, setSeen] = useState(p.areas);
-  const [tags, setTags] = useState(p.areaAccess === 'tag');
-  // A login that only views writes no tags, so tagging needs uploads on as well as an area.
-  const canTag = canUpload && seen.length > 0;
-  const areaAccess = tags && canTag ? 'tag' : 'view';
-  const dirty = canUpload !== p.canUpload || areaAccess !== p.areaAccess || seen.join('\n') !== p.areas.join('\n');
-  const gone = seen.filter((a) => !areas.some((x) => x.name === a));
+export function AccessDialog({ person: p, groups, onSave, onClose }: { person: Person; groups: SiteGroup[]; onSave: (access: Access) => Promise<void>; onClose: () => void }) {
+  const [kind, setKind] = useState(kindOf(p));
+  const [given, setGiven] = useState<Given>({ areas: p.areas, sites: p.sites });
+  const [dates, setDates] = useState<Dates>({ dataFrom: p.dataFrom, dataTo: p.dataTo });
+  const same = (a: string[], b: string[]) => a.join('\n') === b.join('\n');
+  const dirty =
+    kind !== kindOf(p) || !same(given.areas, p.areas) || !same(given.sites, p.sites) || dates.dataFrom !== p.dataFrom || dates.dataTo !== p.dataTo;
   return (
     <EditDialog
       title={`Access for ${p.name}`}
       dirty={dirty}
-      problem={() => (gone.length ? `${gone.join(', ')} ${gone.length === 1 ? "isn't an area" : "aren't areas"} in the site list any more. Clear ${gone.length === 1 ? 'it' : 'them'} to save.` : null)}
-      onSave={() => onSave({ canUpload, areas: seen, areaAccess })}
+      problem={() => accessProblem(given, dates, groups)}
+      onSave={() => onSave({ ...recordOf(kind), ...given, ...dates })}
       onClose={onClose}
     >
-      <Check label="Uploads photos" checked={canUpload} onChange={setCanUpload}>
-        With this off, the login only views data in the Explorer.
-      </Check>
-      <AreaPicker label="Also sees these areas" areas={areas} chosen={seen} onChange={setSeen} />
-      <Check label="Can tag them" checked={areaAccess === 'tag'} disabled={!canTag} onChange={setTags}>
-        Tags photos in other people's uploads in these areas, except photos marked as having people.
-      </Check>
+      <KindChoice kind={kind} onChange={setKind} />
+      <SitePicker kind={kind} groups={groups} given={given} onChange={setGiven} />
+      <DateRange dates={dates} onChange={setDates} />
     </EditDialog>
   );
 }
 
-/** The lab's areas to tick, with any chosen one the site list no longer has, so it can be cleared. */
-function AreaPicker({ label, areas, chosen, onChange }: { label: string; areas: Area[]; chosen: string[]; onChange: (areas: string[]) => void }) {
-  const all = [...areas, ...chosen.filter((a) => !areas.some((x) => x.name === a)).map((name) => ({ name, sites: 0 }))];
+function KindChoice({ kind, onChange }: { kind: Kind; onChange: (kind: Kind) => void }) {
   return (
     <fieldset className="flex flex-col gap-1.5">
-      <legend className={`${kicker} mb-1.5`}>{label}</legend>
-      {all.length ? (
+      <legend className={`${kicker} mb-1.5`}>Kind</legend>
+      <div className="border border-rule bg-panel divide-y divide-ruleSoft">
+        {KINDS.map((k) => (
+          <label key={k.kind} className="flex items-start gap-3 px-3.5 py-3 cursor-pointer">
+            <input type="radio" name="kind" checked={kind === k.kind} onChange={() => onChange(k.kind)} className={`mt-0.5 shrink-0 w-5 h-5 accent-accent ${focusRing}`} />
+            <span className="flex flex-col gap-0.5">
+              <span className="text-body font-[600] text-ink">{k.label}</span>
+              <span className="text-small text-inkSoft">{k.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+const PICKER_LABEL: Record<Kind, string> = { volunteer: 'Also sees and tags these sites', tagger: 'Tags these sites', partner: 'Sees these sites' };
+const box = `shrink-0 w-5 h-5 accent-accent ${focusRing}`;
+
+/**
+ * The lab's sites by area, each area opening to its sites. An area's box gives the whole area, sites added to it later
+ * too; a site's box gives that site alone. Anything given that the site list no longer has is listed last, to clear.
+ */
+export function SitePicker({ kind, groups, given, onChange }: { kind: Kind; groups: SiteGroup[]; given: Given; onChange: (given: Given) => void }) {
+  // Areas with only some sites given open, so it shows which.
+  const [open, setOpen] = useState(() => new Set(groups.filter((g) => groups.length === 1 || areaState(given, g) === 'mixed').map((g) => g.area)));
+  const gone = goneFrom(given, groups);
+  const flip = (area: string | null) => setOpen((o) => new Set(o.has(area) ? [...o].filter((a) => a !== area) : [...o, area]));
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className={`${kicker} mb-1.5`}>{PICKER_LABEL[kind]}</legend>
+      {groups.length ? (
         <ul className="border border-rule bg-panel divide-y divide-ruleSoft">
-          {all.map((a) => {
-            const on = chosen.includes(a.name);
-            return (
-              <li key={a.name}>
+          {groups.map((g) => (
+            <AreaRow key={g.area ?? ''} group={g} given={given} open={open.has(g.area)} onOpen={() => flip(g.area)} onChange={onChange} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-small text-inkSoft">The lab has no sites yet. Add them on the Sites page.</p>
+      )}
+      {gone.areas.length + gone.sites.length > 0 && (
+        <ul aria-label="Not in the site list" className="border border-rule bg-panel divide-y divide-ruleSoft">
+          {[...gone.areas.map((a) => ({ key: a, clear: () => onChange({ ...given, areas: given.areas.filter((x) => x !== a) }) })), ...gone.sites.map((id) => ({ key: id, clear: () => onChange({ ...given, sites: given.sites.filter((x) => x !== id) }) }))].map(
+            ({ key, clear }) => (
+              <li key={key}>
                 <label className="flex items-center gap-3 min-h-12 px-3.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    onChange={() => onChange(on ? chosen.filter((c) => c !== a.name) : [...chosen, a.name])}
-                    className={`shrink-0 w-5 h-5 accent-accent ${focusRing}`}
-                  />
-                  <span className={`flex-1 text-body text-ink ${on ? 'font-[600]' : ''}`}>{a.name}</span>
-                  <span className={`text-detail ${a.sites ? 'text-inkSoft' : 'text-warn'}`}>{a.sites ? plural(a.sites, 'site') : 'Not in the site list'}</span>
+                  <input type="checkbox" checked onChange={clear} className={box} />
+                  <span className="flex-1 text-body font-[600] text-ink">{key}</span>
+                  <span className="text-detail text-warn">Not in the site list</span>
+                </label>
+              </li>
+            ),
+          )}
+        </ul>
+      )}
+    </fieldset>
+  );
+}
+
+function AreaRow({ group: g, given, open, onOpen, onChange }: { group: SiteGroup; given: Given; open: boolean; onOpen: () => void; onChange: (given: Given) => void }) {
+  const id = useId();
+  const state = areaState(given, g);
+  const on = g.sites.filter((s) => siteOn(given, g, s.id)).length;
+  const name = g.area ?? 'No area';
+  const count = state === 'mixed' ? `${on.toLocaleString()} of ${plural(g.sites.length, 'site')}` : plural(g.sites.length, 'site');
+  const area = g.area;
+  return (
+    <li>
+      <div className="flex items-center gap-3 min-h-12 px-3.5">
+        {area === null ? (
+          <span className={`flex-1 text-body text-ink ${on ? 'font-[600]' : ''}`}>{name}</span>
+        ) : (
+          <label className="flex flex-1 items-center gap-3 min-h-12 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={state === 'on'}
+              ref={(el) => {
+                if (el) el.indeterminate = state === 'mixed';
+              }}
+              onChange={() => onChange(toggleArea(given, { ...g, area }))}
+              className={box}
+            />
+            <span className={`flex-1 text-body text-ink ${state === 'off' ? '' : 'font-[600]'}`}>{name}</span>
+          </label>
+        )}
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={onOpen}
+          className={`shrink-0 inline-flex items-center gap-2 h-10 px-2 text-detail text-inkSoft hover:text-ink ${focusRing}`}
+        >
+          {count}
+          <span className="sr-only"> in {name}</span>
+          <span aria-hidden>{open ? '▴' : '▾'}</span>
+        </button>
+      </div>
+      {open && (
+        <ul id={id} className="border-t border-ruleSoft pb-1">
+          {g.sites.map((s) => {
+            const checked = siteOn(given, g, s.id);
+            return (
+              <li key={s.id}>
+                <label className="flex items-center gap-3 min-h-11 pl-11 pr-3.5 cursor-pointer">
+                  <input type="checkbox" checked={checked} onChange={() => onChange(toggleSite(given, g, s.id))} className={box} />
+                  <span className={`flex-1 min-w-0 text-body text-ink ${checked ? 'font-[600]' : ''}`}>{s.name}</span>
+                  <span className="font-mono text-small text-inkSoft">{s.id}</span>
                 </label>
               </li>
             );
           })}
         </ul>
-      ) : (
-        <p className="text-small text-inkSoft">The lab's sites have no areas yet. Give sites a range or area on the Sites page.</p>
       )}
+    </li>
+  );
+}
+
+/** Photos taken from one day to another, both optional. */
+function DateRange({ dates, onChange }: { dates: Dates; onChange: (dates: Dates) => void }) {
+  const id = useId();
+  const day = (field: keyof Dates, label: string) => (
+    <label className="flex flex-1 basis-44 items-center gap-2 text-body text-ink">
+      {label}
+      <input type="date" value={dates[field] ?? ''} aria-describedby={`${id}-hint`} onChange={(e) => onChange({ ...dates, [field]: e.target.value || null })} className={inputClass} />
+    </label>
+  );
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className={`${kicker} mb-1.5`}>Photos taken</legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+        {day('dataFrom', 'from')}
+        {day('dataTo', 'to')}
+      </div>
+      <span id={`${id}-hint`} className="text-small text-inkSoft">
+        Optional. Of others' uploads, they see only photos taken on these days. Leave a date empty for no limit.
+      </span>
     </fieldset>
   );
 }

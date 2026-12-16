@@ -104,14 +104,28 @@ export function refusal(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
-const record = ({ code, name, status, admin, canUpload, areas, areaAccess, createdAt }) => ({
-  code, name, status, admin: admin === true, ...access({ admin, canUpload, areas, areaAccess }), createdAt,
+const record = ({ code, name, status, admin, createdAt, ...rest }) => ({
+  code, name, status, admin: admin === true, ...access({ admin, ...rest }), createdAt,
 });
 
 /** What a person record says about their access, with the defaults filled in. */
-export const access = ({ admin, canUpload, areas, areaAccess }) => ({
-  canUpload: mayUpload({ admin, canUpload }), areas: areas ?? [], areaAccess: areaAccess ?? 'view',
+export const access = ({ admin, canUpload, areas, sites, areaAccess, dataFrom, dataTo }) => ({
+  canUpload: mayUpload({ admin, canUpload }),
+  areas: areas ?? [],
+  sites: sites ?? [],
+  areaAccess: areaAccess ?? 'view',
+  dataFrom: dataFrom ?? null,
+  dataTo: dataTo ?? null,
 });
+
+/** Whether `day` is a real calendar date written `YYYY-MM-DD`. */
+const isDay = (day) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)
+  && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+
+/** Refuses a record whose dates run backwards. */
+function checkDates({ dataFrom, dataTo }) {
+  if (dataFrom && dataTo && dataFrom > dataTo) throw refusal(400, 'dataFrom is after dataTo');
+}
 
 /**
  * Creating and changing people, for the CLI and the gate's admin endpoints.
@@ -131,7 +145,7 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
     return code;
   };
 
-  function checkFields({ name, status, admin, canUpload, areas, areaAccess }) {
+  function checkFields({ name, status, admin, canUpload, areas, sites, areaAccess, dataFrom, dataTo }) {
     const out = {};
     if (name !== undefined) {
       if (typeof name !== 'string' || !name.trim()) throw refusal(400, 'a name is required');
@@ -153,9 +167,18 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
       if (!Array.isArray(areas) || !areas.every((a) => typeof a === 'string' && a.trim())) throw refusal(400, 'areas is a list of area names');
       out.areas = [...new Set(areas.map((a) => a.trim()))];
     }
+    if (sites !== undefined) {
+      if (!Array.isArray(sites) || !sites.every((s) => typeof s === 'string' && s.trim())) throw refusal(400, 'sites is a list of site IDs');
+      out.sites = [...new Set(sites.map((s) => s.trim()))];
+    }
     if (areaAccess !== undefined) {
       if (areaAccess !== 'view' && areaAccess !== 'tag') throw refusal(400, 'areaAccess is view or tag');
       out.areaAccess = areaAccess;
+    }
+    for (const [field, day] of [['dataFrom', dataFrom], ['dataTo', dataTo]]) {
+      if (day === undefined) continue;
+      if (day !== null && !isDay(day)) throw refusal(400, `${field} is a date written YYYY-MM-DD, or null`);
+      out[field] = day;
     }
     return out;
   }
@@ -166,6 +189,7 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
     if (got.status === 404) throw refusal(404, `no person ${code}`);
     allow(got.value);
     const next = { ...got.value, ...change, updatedAt: new Date().toISOString() };
+    checkDates(next);
     if (!await upstream.put(settingsBucket, personKey(code), JSON.stringify(next), { ifMatch: got.etag })) {
       throw refusal(409, `${code} changed underneath this edit; try again`);
     }
@@ -174,10 +198,11 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
 
   return {
     /** A bucket that is there already may hold someone's photos, so only `adoptBucket` takes it over. */
-    /** more is any of canUpload, areas and areaAccess. */
+    /** more is any of canUpload, areas, sites, areaAccess, dataFrom and dataTo. */
     async add(code, name, { adoptBucket = false, more = {} } = {}) {
       checkCode(code);
       const fields = checkFields({ ...more, name: name ?? '' });
+      checkDates(fields);
       const bucket = guarded(ownBucket(code));
       const taken = () => refusal(409, `${code} already exists; set a new password instead`);
       if ((await upstream.getJson(guarded(settingsBucket), personKey(code))).status !== 404) throw taken();
@@ -208,7 +233,7 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
       return password;
     },
 
-    /** `fields` is any of name, status, admin, canUpload, areas and areaAccess. */
+    /** `fields` is any of name, status, admin, canUpload, areas, sites, areaAccess, dataFrom and dataTo. */
     edit: async (code, fields, allow) => update(code, checkFields(fields), allow),
 
     async list() {

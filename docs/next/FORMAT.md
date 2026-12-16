@@ -66,9 +66,9 @@ access/         gate only: people, their wrapped passwords and the exact site li
   new site" in the Uploader.
 - `labTagging` is optional and defaults to `false`. `true` lets everyone in the
   lab who can upload see and tag everyone's uploads (Lab tagging, below). With
-  it off, admins still see and tag everything, and a person given areas sees,
-  and may tag, the uploads in those areas (Area access, below). A login that
-  can't upload sees only its areas either way.
+  it off, admins still see and tag everything, and a person given areas or
+  sites sees, and may tag, the uploads there (Area access, below). A Tagger or
+  a partner, who can't upload, sees only what it was given either way.
 - `shareLinks` is optional: `everyone`, the default, or `admins`, which lets
   only the lab's admins make share links (Sharing, below). A login that can't
   upload makes none either way.
@@ -91,15 +91,16 @@ juniper-draw,Juniper Draw,31.84213,-110.61942,area:East Range
   180. The CLI refuses a list with any other position.
 - `deploymentGroups` uses the Camtrap form: `key:value` pairs joined by ` | `.
   It may be empty. Its `area:` entry is the site's area, which Admin offers
-  when it gives a person areas (Area access, below).
+  when it gives a person areas or sites (Area access, below).
 
 The CLI keeps the list exactly as given at `access/sites.csv` and publishes
 `sites.csv` from it (see GATE.md). Without `sitePositionDecimals` the two are
 the same. With it, `sites.csv` has `latitude` and `longitude` rounded to that
 many decimals and a `coordinateUncertainty` column after `longitude`, in
 meters: half a rounding step each way at the equator, rounded up, as for a
-share. A login that can't upload reads only the sites in its areas, and of
-the rest of the settings bucket only `lab.json` and `species.json` (GATE.md).
+share. A login that can't upload reads only the sites in its areas and the
+sites given it, and of the rest of the settings bucket only `lab.json` and
+`species.json` (GATE.md).
 
 | `sitePositionDecimals` | 0 | 1 | 2 | 3 | 4 | 5 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -541,7 +542,7 @@ The owner's bucket holds one drop box file per helper per share:
 
 With lab.json's `labTagging` on, everyone who can upload can tag everyone's
 uploads, with nothing to share first. The lab's admins can tag them either
-way. A login that can't upload still sees only its areas (Area access, below).
+way. A login that can't upload still sees only what it was given (Area access, below).
 An upload appears for the others as soon as its rows are in the owner's
 package.
 
@@ -584,22 +585,36 @@ rows. The Explorer and the Admin app count them without adopting.
 
 ## Area access
 
-Most people see only their own uploads. An admin sees and tags everyone's,
-and two kinds of person see some of the others' by area:
+Most people see only their own uploads. An admin sees and tags everyone's.
+Admin gives the others one of three kinds, and picks the areas and sites of
+others' uploads each sees:
 
-- A volunteer who helps tag certain areas: `areas` with `areaAccess` `tag`.
-- A partner with an Explorer-only login: `canUpload` `false`, `areas`, and
-  `areaAccess` `view`.
+- A **volunteer** uploads and tags their own, and also sees and tags others'
+  uploads at the sites picked: `canUpload` `true`, `areaAccess` `tag`.
+- A **Tagger** tags others' uploads at the sites picked and uploads nothing:
+  `canUpload` `false`, `areaAccess` `tag`.
+- A **partner** is read-only, an Explorer login that sees the sites picked:
+  `canUpload` `false`, `areaAccess` `view`.
 
 These are fields of the person's record (GATE.md, People and buckets), set in
-Admin. An upload's area is its site's `area:` group in the lab's exact site
-list; for a site a volunteer added, the `area:` group the upload was made
-with. The gate serves the owner's files filtered to the uploads in the
-person's areas, in the same layout lab tagging uses (GATE.md, Area access):
-`deployments.csv` rebuilt with rounded positions, the allowed uploads' rows of
-`media.csv` and `observations.csv`, their public photos and their
-`tags/<deploymentID>/` files. A helper who tags writes their own
-`tags/<deploymentID>/<helper code>.csv` exactly as under lab tagging, and is
-read back the same way. Nothing is copied, and the bucket layout is the same.
-While lab tagging is on, everyone who can upload sees everything it offers,
-areas or not. A partner sees only their areas with it on or off.
+Admin. An upload is given when its area is in the person's `areas`, or its
+site's `locationID` is in their `sites`. An upload's area is its site's
+`area:` group in the lab's exact site list; for a site a volunteer added, the
+`area:` group the upload was made with. A whole area given covers sites added
+to it later.
+
+`dataFrom` and `dataTo`, both optional, limit what is given to photos taken
+on those days and between, by the date a photo's `timestamp` is written with.
+They don't limit the login itself, nor anyone's own uploads.
+
+The gate serves the owner's files filtered to the uploads given and the
+photos in those dates, in the same layout lab tagging uses (GATE.md, Area
+access): `deployments.csv` rebuilt with rounded positions, the allowed rows
+of `media.csv` and `observations.csv`, their public photos and their
+`tags/<deploymentID>/` files. A volunteer or Tagger who tags writes their own
+`tags/<deploymentID>/<code>.csv` exactly as under lab tagging, and is read
+back the same way; a Tagger writes nothing else, its own bucket included.
+Nothing is copied, and the bucket layout is the same. While lab tagging is
+on, everyone who can upload sees everything it offers, whatever they were
+given and on any day. Taggers and partners see only what they were given with
+it on or off.

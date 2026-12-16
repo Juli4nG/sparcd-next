@@ -92,7 +92,7 @@ function LabFormView({ settings }: { settings: Settings }) {
           </Check>
 
           <Check label="Tag together as a lab" checked={form.labTagging} onChange={(labTagging) => set({ labTagging })}>
-            With this on, everyone who uploads can see and tag everyone's photos, except photos marked as having people. Those stay with their owner and the lab's admins. Partners still see only their areas. Admins see and tag everyone's uploads either way.{' '}
+            With this on, everyone who uploads can see and tag everyone's photos, except photos marked as having people. Those stay with their owner and the lab's admins. Taggers and partners still see only the sites picked for them. Admins see and tag everyone's uploads either way.{' '}
             {form.decimals === null ? (
               <strong className="font-[600] text-warn">Site rounding is off, so they also see the exact position of every upload, including sites volunteers added.</strong>
             ) : (
