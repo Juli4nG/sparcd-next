@@ -90,6 +90,27 @@ it('a first read that fails leaves the old keys to the first change, which start
   expect(writes()[0].headers.get('if-none-match')).toBe('*');
 });
 
+it('old keys read to start the file still show when writing it fails, and the first change writes it', async () => {
+  put('keys.json', { numbers: [], letters: { x: 'Badger' } });
+  let failed = false;
+  vi.stubGlobal('fetch', async (req: Request) => {
+    if (req.method === 'PUT' && req.url.endsWith('/tagger-keys.json') && !failed) {
+      failed = true;
+      return new Response('fail', { status: 403 });
+    }
+    return s3.fetch(req);
+  });
+  const { result } = await mount();
+  expect(failed).toBe(true);
+  expect(shown(result.current.all)).toEqual({ b: 'Bear', x: 'Badger', 1: 'Deer', 3: 'Badger' });
+  expect(s3.objects.has(FILE)).toBe(false);
+  act(() => result.current.set(deer, '2'));
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  await waitFor(() => expect(result.current.problem).toBeNull());
+  expect(stored()).toEqual({ numbers: [null, 'Deer', 'Badger'], letters: { x: 'Badger' } });
+  expect(writes()[0].headers.get('if-none-match')).toBe('*');
+});
+
 it('two uploads opening at once share one set of keys', async () => {
   const [a, b] = await Promise.all([loadKeys(session), loadKeys(session)]);
   expect(a).toBe(b);
