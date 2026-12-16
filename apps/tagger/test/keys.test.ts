@@ -97,11 +97,11 @@ describe('the keys file', () => {
   it('two tabs changing keys at once both land: each change goes onto the latest file', async () => {
     const { s3, session, stored } = await signedIn();
     const lab = letterKeys([bear, bobcat]);
-    await updateKeys(session.bucket, (k) => withKey(k, lab, none, '1'));
+    await updateKeys(session, (k) => withKey(k, lab, none, '1'));
     await Promise.all([
-      updateKeys(session.bucket, (k) => withKey(k, lab, badger, 'x')),
-      updateKeys(session.bucket, (k) => withKey(k, lab, bear, '2')),
-      updateKeys(session.bucket, (k) => withoutKeys(k, lab, bobcat)),
+      updateKeys(session, (k) => withKey(k, lab, badger, 'x')),
+      updateKeys(session, (k) => withKey(k, lab, bear, '2')),
+      updateKeys(session, (k) => withoutKeys(k, lab, bobcat)),
     ]);
     expect(stored()).toEqual({ numbers: ['Deer', 'Bear'], letters: { x: 'Badger', b: null, l: null } });
     expect(s3.requests.filter((r) => r.method === 'PUT' && r.headers.get('if-match')).length).toBeGreaterThan(0);
@@ -181,7 +181,7 @@ describe('saving keys', () => {
     const { session, stored } = await signedIn();
     // This tab saw Badger on 1; another window has since moved Badger to 2 and put Deer on 1.
     await session.bucket.putText('tagger-keys.json', JSON.stringify({ numbers: ['Deer', 'Badger'], letters: {} }));
-    await updateKeys(session.bucket, (k) => withKey(k, lab, bear, '1'));
+    await updateKeys(session, (k) => withKey(k, lab, bear, '1'));
     expect(stored().numbers).toEqual(['Bear', 'Badger']);
     vi.unstubAllGlobals();
   });

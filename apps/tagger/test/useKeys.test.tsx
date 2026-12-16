@@ -77,6 +77,25 @@ it('a tab that starts tagger-keys.json first wins over this one', async () => {
   expect(stored()).toEqual({ numbers: [], letters: { x: 'Deer' } });
 });
 
+it('a first read that fails leaves the old keys to the first change, which starts the file from them', async () => {
+  put('keys.json', { numbers: [], letters: { x: 'Badger' } });
+  s3.failures.push(403);
+  const { result } = await mount();
+  expect(shown(result.current.all)).toEqual({ b: 'Bear' });
+  expect(writes()).toHaveLength(0);
+  act(() => result.current.set(deer, '2'));
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  await waitFor(() => expect(shown(result.current.all)).toEqual({ b: 'Bear', x: 'Badger', 2: 'Deer', 3: 'Badger' }));
+  expect(stored()).toEqual({ numbers: [null, 'Deer', 'Badger'], letters: { x: 'Badger' } });
+  expect(writes()[0].headers.get('if-none-match')).toBe('*');
+});
+
+it('two uploads opening at once share one set of keys', async () => {
+  const [a, b] = await Promise.all([loadKeys(session), loadKeys(session)]);
+  expect(a).toBe(b);
+  expect(stored()).toEqual({ numbers: ['Deer', null, 'Badger'], letters: {} });
+});
+
 it('a change that failed to save still shows on the next upload, and goes again with the next change there', async () => {
   const first = await mount();
   s3.failures.push(403);

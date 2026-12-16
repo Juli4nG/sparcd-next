@@ -12,3 +12,7 @@
 - A settings listing steps over `access/` by starting after `access0`, so a key named exactly `access0` is never listed; start just before it.
 - A view-only login's settings listing names `sites.csv` even while `access/sites.csv` can't be read and its GET is refused; leave it out then.
 - A listing of one's own bucket goes upstream as asked, so it can list or group keys the gate's path guard refuses to GET; drop them from it.
+
+## Deferred from the species-first keys
+
+- Opening the Tagger first in a new browser starts `tagger-keys.json` without the number keys another browser still keeps only in its local storage; bring them in when that browser next opens the Tagger and the file has no number keys.
