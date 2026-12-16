@@ -3,7 +3,7 @@ import type { Species } from '@sparcd/bucket';
 import { Dialog, DialogHeader, focusRing, quietLink } from '@sparcd/auth-ui';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { byUse } from './favorites';
-import { isKey, keysOf } from './keys';
+import { keyPressed, keysOf } from './keys';
 import { Picture, SpeciesFilter } from './speciesParts';
 import type { Keys } from './useKeys';
 
@@ -41,8 +41,8 @@ export function KeysDialog({ keys, pickable, uses, blankName, onClose }: {
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     if (!waiting || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target instanceof HTMLInputElement) return;
-    const key = e.key.toLowerCase();
-    if (key !== '0' && !isKey(key)) return;
+    const key = keyPressed(e);
+    if (!key) return;
     e.preventDefault();
     e.stopPropagation();
     if (key === '0') setWaiting({ ...waiting, zero: true });
@@ -54,8 +54,16 @@ export function KeysDialog({ keys, pickable, uses, blankName, onClose }: {
     return () => window.removeEventListener('keydown', handler, true);
   }, []);
 
-  const list = (species: Species[]) => (
+  // 0 marks a photo blank even in a lab whose list has no blank entry to show it on.
+  const blankRow = !pickable.some((s) => s.observationType === 'blank') && (
+    <li className="min-h-14 flex items-center gap-3 py-1.5">
+      <span className="flex-1 min-w-40 text-body font-[600] text-ink">{blankName}</span>
+      <Cap>0</Cap>
+    </li>
+  );
+  const list = (species: Species[], first?: ReactNode) => (
     <ul className="border-y border-rule divide-y divide-ruleSoft">
+      {first}
       {species.map((s) => {
         const own = keysOf(s, keys.all);
         const lab = labOf.get(s);
@@ -120,7 +128,7 @@ export function KeysDialog({ keys, pickable, uses, blankName, onClose }: {
             )}
             <section aria-label={often.length ? 'Other species' : 'All species'} className="flex flex-col gap-1.5">
               <Heading>{often.length ? 'Other species' : 'All species'}</Heading>
-              {list(rest)}
+              {list(rest, blankRow)}
             </section>
           </>
         )}
@@ -157,6 +165,11 @@ function Row({ species: s, caps, waiting, onSet, onCancel, onClear, back }: {
     else if (was.current && document.activeElement === document.body) setButton.current?.focus();
     was.current = !!waiting;
   }, [!!waiting]);
+  // Remove and Back go away once used, so focus stays on the row.
+  const after = (change: () => void) => {
+    change();
+    setButton.current?.focus();
+  };
 
   return (
     <li className="min-h-14 flex flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5">
@@ -178,11 +191,7 @@ function Row({ species: s, caps, waiting, onSet, onCancel, onClear, back }: {
         <>
           <span className="flex gap-1">
             {caps.length ? (
-              caps.map((cap) => (
-                <kbd key={cap} className="w-10 h-10 grid place-items-center border border-rule bg-panel font-mono text-lead text-ink">
-                  {cap}
-                </kbd>
-              ))
+              caps.map((cap) => <Cap key={cap}>{cap}</Cap>)
             ) : (
               <span className="text-body text-inkSoft">No key</span>
             )}
@@ -192,12 +201,12 @@ function Row({ species: s, caps, waiting, onSet, onCancel, onClear, back }: {
               Set key
             </button>
             {onClear && (
-              <button onClick={onClear} aria-label={`Remove key from ${s.name}`} className={button}>
+              <button onClick={() => after(onClear)} aria-label={`Remove key from ${s.name}`} className={button}>
                 Remove
               </button>
             )}
             {back && (
-              <button onClick={back.go} className={button}>
+              <button onClick={() => after(back.go)} className={button}>
                 Back to the lab's key, {back.key}
               </button>
             )}
@@ -206,6 +215,10 @@ function Row({ species: s, caps, waiting, onSet, onCancel, onClear, back }: {
       )}
     </li>
   );
+}
+
+function Cap({ children }: { children: ReactNode }) {
+  return <kbd className="w-10 h-10 grid place-items-center border border-rule bg-panel font-mono text-lead text-ink">{children}</kbd>;
 }
 
 const button = `shrink-0 h-10 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`;

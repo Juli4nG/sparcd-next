@@ -3,7 +3,7 @@ import type { Species } from '@sparcd/bucket';
 import { Dialog, DialogHeader, focusRing, press } from '@sparcd/auth-ui';
 import { NOTHING, speciesKey, speciesTag, type PhotoTag } from '../data/tags';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
-import { keyOf } from './keys';
+import { keyOf, keyPressed } from './keys';
 import type { BatchCounts } from './select';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 
@@ -38,8 +38,9 @@ export function BatchDialog({ what, counts, oneBurst, pickable, common, keys, bl
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target instanceof HTMLInputElement) return;
-    const keyed = e.key.length === 1 ? keys.get(e.key.toLowerCase()) : undefined;
-    if (e.key === '0' && !noBlank) onPick(NOTHING);
+    const key = keyPressed(e);
+    const keyed = key && keys.get(key);
+    if (key === '0' && !noBlank) onPick(NOTHING);
     else if (keyed) pick(keyed);
     else if (e.key === '/') filterInput.current?.focus();
     else return;

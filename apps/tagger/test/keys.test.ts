@@ -3,7 +3,7 @@ import type { Species } from '@sparcd/bucket';
 import { signIn } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import {
-  allKeys, fromStart, keyOf, keysOf, keysSaver, letterKeys, loadKeys, parseKeys, readKeys, updateKeys, withKey, withoutKeys, type SavedKeys,
+  allKeys, keyOf, keyPressed, keysOf, letterKeys, loadKeys, parseKeys, updateKeys, withKey, withoutKeys, type SavedKeys,
 } from '../src/tag/keys';
 
 const sp = (name: string, keyBinding: string | null, observationType: Species['observationType'] = 'animal'): Species => ({
@@ -18,6 +18,12 @@ const slash = sp('Slash', '/');
 const shift = sp('Shifty', 'Shift');
 const none = sp('Deer', null);
 const gate = { gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' };
+const FILE = 'sparcd-next-ana/tagger-keys.json';
+async function signedIn() {
+  const s3 = fakeS3();
+  vi.stubGlobal('fetch', s3.fetch);
+  return { s3, session: await signIn(gate, 'ana', 'pw'), stored: () => JSON.parse(s3.text(FILE)) as SavedKeys };
+}
 
 describe('letterKeys', () => {
   const keys = letterKeys([bear, bobcat, badger, ghost, seven, slash, shift, none]);
@@ -61,7 +67,7 @@ describe("the person's own keys", () => {
   });
 });
 
-describe('keys.json', () => {
+describe('the keys file', () => {
   it('reads only its own shape; anything else counts as no keys of their own', () => {
     const good = { numbers: ['Lynx rufus', null], letters: { x: 'Panthera onca', l: null } };
     expect(parseKeys(JSON.stringify(good))).toEqual(good);
@@ -78,31 +84,37 @@ describe('keys.json', () => {
     expect(keys.get('x')).toBe(bobcat);
   });
 
-  it('a malformed file reads as none, and the next change replaces it', async () => {
-    const s3 = fakeS3();
-    vi.stubGlobal('fetch', s3.fetch);
-    const { bucket } = await signIn(gate, 'ana', 'pw');
-    await bucket.putText('keys.json', '{"numbers": oops');
-    expect(await readKeys(bucket)).toBeNull();
-    await updateKeys(bucket, (k) => withKey(k, new Map(), none, 'x'));
-    expect(await readKeys(bucket)).toEqual({ numbers: [], letters: { x: 'Deer' } });
+  it('a malformed file counts as no keys of their own, and the next change replaces it', async () => {
+    const { session, stored } = await signedIn();
+    await session.bucket.putText('tagger-keys.json', '{"numbers": oops');
+    const store = await loadKeys(session);
+    expect(store.get().keys).toEqual({ numbers: [], letters: {} });
+    await store.save((k) => withKey(k, new Map(), none, 'x'));
+    expect(stored()).toEqual({ numbers: [], letters: { x: 'Deer' } });
     vi.unstubAllGlobals();
   });
 
   it('two tabs changing keys at once both land: each change goes onto the latest file', async () => {
-    const s3 = fakeS3();
-    vi.stubGlobal('fetch', s3.fetch);
-    const { bucket } = await signIn(gate, 'ana', 'pw');
+    const { s3, session, stored } = await signedIn();
     const lab = letterKeys([bear, bobcat]);
-    await updateKeys(bucket, (k) => withKey(k, lab, none, '1'));
+    await updateKeys(session.bucket, (k) => withKey(k, lab, none, '1'));
     await Promise.all([
-      updateKeys(bucket, (k) => withKey(k, lab, badger, 'x')),
-      updateKeys(bucket, (k) => withKey(k, lab, bear, '2')),
-      updateKeys(bucket, (k) => withoutKeys(k, lab, bobcat)),
+      updateKeys(session.bucket, (k) => withKey(k, lab, badger, 'x')),
+      updateKeys(session.bucket, (k) => withKey(k, lab, bear, '2')),
+      updateKeys(session.bucket, (k) => withoutKeys(k, lab, bobcat)),
     ]);
-    expect(await readKeys(bucket)).toEqual({ numbers: ['Deer', 'Bear'], letters: { x: 'Badger', b: null, l: null } });
+    expect(stored()).toEqual({ numbers: ['Deer', 'Bear'], letters: { x: 'Badger', b: null, l: null } });
     expect(s3.requests.filter((r) => r.method === 'PUT' && r.headers.get('if-match')).length).toBeGreaterThan(0);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('keyPressed', () => {
+  const press = (key: string) => keyPressed({ key } as KeyboardEvent);
+
+  it('reads a digit or one letter, lower-cased, and nothing else', () => {
+    expect(['B', 'b', '7', '0', 'é', '𠀀'].map(press)).toEqual(['b', 'b', '7', '0', 'é', '𠀀']);
+    for (const key of ['Enter', 'Escape', '/', ' ', 'Shift', 'ArrowLeft', '!']) expect(press(key)).toBeNull();
   });
 });
 
@@ -162,63 +174,39 @@ describe('setting a key from the species', () => {
   });
 });
 
-describe('saving keys from a tab that is behind', () => {
+describe('saving keys', () => {
   const lab = letterKeys([bear]);
 
   it('a key set from a stale tab goes onto the keys as saved', async () => {
-    const s3 = fakeS3();
-    vi.stubGlobal('fetch', s3.fetch);
-    const { bucket } = await signIn(gate, 'ana', 'pw');
+    const { session, stored } = await signedIn();
     // This tab saw Badger on 1; another window has since moved Badger to 2 and put Deer on 1.
-    await bucket.putText('keys.json', JSON.stringify({ numbers: ['Deer', 'Badger'], letters: {} }));
-    await updateKeys(bucket, (k) => withKey(k, lab, bear, '1'));
-    expect((await readKeys(bucket))!.numbers).toEqual(['Bear', 'Badger']);
+    await session.bucket.putText('tagger-keys.json', JSON.stringify({ numbers: ['Deer', 'Badger'], letters: {} }));
+    await updateKeys(session.bucket, (k) => withKey(k, lab, bear, '1'));
+    expect(stored().numbers).toEqual(['Bear', 'Badger']);
     vi.unstubAllGlobals();
   });
 
-  it('a save that failed goes again with the next one, and both land', async () => {
-    const s3 = fakeS3();
-    vi.stubGlobal('fetch', s3.fetch);
-    const { bucket } = await signIn(gate, 'ana', 'pw');
-    const done = vi.fn();
-    const save = keysSaver(bucket, done);
+  it('an edit shows at once; one that failed goes again with the next one, and both land', async () => {
+    const { s3, session, stored } = await signedIn();
+    const store = await loadKeys(session);
     s3.failures.push(403);
-    await save((k) => withKey(k, lab, badger, 'x'));
-    expect(done).toHaveBeenLastCalledWith(null, 'failed');
-    await save((k) => withKey(k, lab, none, '3'));
+    const saving = store.save((k) => withKey(k, lab, badger, 'x'));
+    expect(store.get().keys.letters).toEqual({ x: 'Badger' });
+    await saving;
+    expect(store.get()).toEqual({ keys: { numbers: [], letters: { x: 'Badger' } }, problem: 'failed' });
+    await store.save((k) => withKey(k, lab, none, '3'));
     const both = { numbers: [null, null, 'Deer'], letters: { x: 'Badger' } };
-    expect(done).toHaveBeenLastCalledWith(both, null);
-    expect(await readKeys(bucket)).toEqual(both);
+    expect(store.get()).toEqual({ keys: both, problem: null });
+    expect(stored()).toEqual(both);
     vi.unstubAllGlobals();
   });
 
   it("an edit that can't make a valid file writes nothing and says the keys changed", async () => {
-    const s3 = fakeS3();
-    vi.stubGlobal('fetch', s3.fetch);
-    const { bucket } = await signIn(gate, 'ana', 'pw');
-    const done = vi.fn();
-    await keysSaver(bucket, done)((k) => ({ ...k, numbers: ['Bear', 'Bear'] }));
-    expect(done).toHaveBeenLastCalledWith({ numbers: [], letters: {} }, 'changed');
-    expect(await readKeys(bucket)).toBeNull();
-    vi.unstubAllGlobals();
-  });
-});
-
-describe('number keys kept only on this computer', () => {
-  it('carry over into the file with no keys yet, as the person\'s own', async () => {
-    const s3 = fakeS3();
-    vi.stubGlobal('fetch', s3.fetch);
-    const old = new Map([['sparcd-tagger-number-keys.ana.owl-canyon', JSON.stringify(['Deer', null, 'Badger'])]]);
-    vi.stubGlobal('localStorage', { length: old.size, key: (i: number) => [...old.keys()][i] ?? null, getItem: (k: string) => old.get(k) ?? null });
-    const session = await signIn(gate, 'ana', 'pw');
-    const loaded = await loadKeys(session);
-    expect(loaded).toEqual({ saved: null, start: ['Deer', null, 'Badger'] });
-    // What the Tagger saves as it opens.
-    await updateKeys(session.bucket, fromStart(loaded.start, (k) => k));
-    expect(await readKeys(session.bucket)).toEqual({ numbers: ['Deer', null, 'Badger'], letters: {} });
-    // Once the file has number keys, it's what counts.
-    await updateKeys(session.bucket, fromStart(loaded.start, (k) => withKey(k, new Map(), bear, '2')));
-    expect((await readKeys(session.bucket))!.numbers).toEqual(['Deer', 'Bear', 'Badger']);
+    const { session, stored } = await signedIn();
+    const store = await loadKeys(session);
+    await store.save((k) => ({ ...k, numbers: ['Bear', 'Bear'] }));
+    expect(store.get()).toEqual({ keys: { numbers: [], letters: {} }, problem: 'changed' });
+    expect(stored()).toEqual({ numbers: [], letters: {} });
     vi.unstubAllGlobals();
   });
 });

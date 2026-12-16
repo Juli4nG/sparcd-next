@@ -17,7 +17,7 @@ import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
 import { commonSpecies, tagUses } from './favorites';
-import { keyOf, type LoadedKeys } from './keys';
+import { keyOf, keyPressed, type LoadedKeys } from './keys';
 import { useKeys, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, storedAdjust, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
@@ -72,7 +72,7 @@ type Props = {
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const keys = useKeys(props.session, props.species, props.savedKeys);
+  const keys = useKeys(props.species, props.savedKeys);
   return <Screen {...props} keys={keys} />;
 }
 
@@ -345,9 +345,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       return undo();
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const key = e.key.length === 1 && !e.repeat ? e.key.toLowerCase() : '';
+    const key = e.repeat ? null : keyPressed(e);
     if (key === '0') apply(NOTHING);
-    else if (keyed.has(key)) pressKey(keyed.get(key));
+    else if (key && keyed.has(key)) pressKey(keyed.get(key));
     // On a video the arrows seek.
     else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
     else if (e.key === 'ArrowRight') go(focus + 1);

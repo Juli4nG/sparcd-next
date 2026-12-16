@@ -2,7 +2,7 @@ import { readPackageCached, type Bucket, type Session, type Species } from '@spa
 import { speciesKey } from '../data/tags';
 
 /**
- * A person's own keys, `keys.json` in their bucket (FORMAT.md), so they follow them to any computer.
+ * A person's own keys, `tagger-keys.json` in their bucket (FORMAT.md), so they follow them to any computer.
  * Species are named by species key. `numbers[i]` is the species on key i + 1; null is a key with none.
  * `letters` are their own letter keys over the lab's; null turns one of the lab's off.
  */
@@ -10,16 +10,27 @@ export type SavedKeys = { numbers: (string | null)[]; letters: Record<string, st
 
 export const NO_KEYS: SavedKeys = { numbers: [], letters: {} };
 
-const KEYS_FILE = 'keys.json';
+const KEYS_FILE = 'tagger-keys.json';
+/**
+ * Where Taggers before 2026-12-16 kept the keys, in the same shape, with number keys that moved by themselves.
+ * A tab still open from then keeps writing it, so it's read only once, to start KEYS_FILE.
+ */
+const OLD_FILE = 'keys.json';
 /** Where this computer kept each site's number keys before they were saved with the person's uploads. */
-const OLD_KEYS = 'sparcd-tagger-number-keys';
+const OLD_LAYOUT = 'sparcd-tagger-number-keys';
 const ATTEMPTS = 5;
 
 /** One letter, lower-cased. Digits and / are left out: digits are `numbers`, and / opens the filter. */
 const isLetter = (key: string) => /^\p{L}$/u.test(key) && key === key.toLowerCase();
 const isName = (v: unknown): v is string | null => v === null || (typeof v === 'string' && v.length > 0);
 
-/** The file's keys, or null when it isn't keys.json's shape: the Tagger then works from the lab's defaults. */
+/** The key a key press means, lower-cased: 0 to 9 or one letter. Null for any other key. */
+export const keyPressed = (e: KeyboardEvent): string | null => {
+  const key = e.key.toLowerCase();
+  return /^[0-9]$/.test(key) || isLetter(key) ? key : null;
+};
+
+/** The file's keys, or null when it isn't the keys' shape: the Tagger then works from the lab's defaults. */
 export function parseKeys(text: string): SavedKeys | null {
   let v: Partial<SavedKeys> | null;
   try {
@@ -34,82 +45,139 @@ export function parseKeys(text: string): SavedKeys | null {
   return { numbers: v.numbers, letters: v.letters };
 }
 
-/** Null when the person has no keys of their own yet, or the file can't be used. */
-export const readKeys = (bucket: Bucket): Promise<SavedKeys | null> => bucket.getCached(KEYS_FILE, parseKeys);
-
 /** A change to the keys, such as "put this species on key 2", made to whatever the keys are when it's saved. */
 export type KeysEdit = (keys: SavedKeys) => SavedKeys;
 
 /** An edit that no longer makes a valid layout of the keys as they are now. `latest` is how they are. */
 export class KeysChanged extends Error {
   constructor(readonly latest: SavedKeys) {
-    super('keys.json changed');
+    super('tagger-keys.json changed');
   }
 }
 
 /**
- * Applies `edit` to the latest keys.json and writes it only if no one else wrote it since (If-Match), so two
- * open tabs don't erase each other's changes. On a clash it reads again and reapplies the same edit.
+ * Applies `edit` to the latest keys and writes them only if no one else wrote them since (If-Match), so two
+ * open tabs don't erase each other's changes. On a clash it reads again and reapplies the same edit. While
+ * there's no file yet, the edit goes onto `start`.
  */
-export async function updateKeys(bucket: Bucket, edit: KeysEdit): Promise<SavedKeys> {
+export async function updateKeys(bucket: Bucket, edit: KeysEdit, start = NO_KEYS): Promise<SavedKeys> {
   for (let attempt = 1; ; attempt++) {
     const got = await bucket.getTagged(KEYS_FILE);
-    const latest = (got && parseKeys(got.text)) ?? NO_KEYS;
+    const latest = got ? (parseKeys(got.text) ?? NO_KEYS) : start;
     const text = JSON.stringify(edit(latest));
     const next = parseKeys(text);
     if (!next) throw new KeysChanged(latest);
     if (await bucket.putTextIf(KEYS_FILE, text, got?.etag ?? null)) return next;
-    if (attempt === ATTEMPTS) throw new Error('keys.json kept changing');
+    if (attempt === ATTEMPTS) throw new Error('tagger-keys.json kept changing');
   }
 }
 
-/** `edit` made to `start`, the number keys carried over from this computer, while the file has none yet. */
-export const fromStart =
-  (start: (string | null)[], edit: KeysEdit): KeysEdit =>
-  (keys) =>
-    edit(keys.numbers.length ? keys : { ...keys, numbers: start });
-
 export type SaveProblem = 'failed' | 'changed' | null;
 
+/** What the screens show: the keys with every edit made, saved or not, and what went wrong saving them. */
+type KeysState = { keys: SavedKeys; problem: SaveProblem };
+
 /**
- * Saves edits one at a time, in order. One that fails stays queued with those after it, and they all go again,
- * first, with the next edit. One that no longer applies is dropped. `done` gets the keys as stored once the
- * queue is empty, and what went wrong on the way.
+ * The person's keys while they're signed in, whichever upload is open. An edit shows at once; edits are saved
+ * one at a time, in order. One that fails stays queued with those after it, and they all go again, first, with
+ * the next edit, from this upload or another. One that no longer applies is dropped.
  */
-export function keysSaver(bucket: Bucket, done: (latest: SavedKeys | null, problem: SaveProblem) => void): (edit: KeysEdit) => Promise<void> {
-  const queue: KeysEdit[] = [];
-  let running: Promise<void> | null = null;
-  const run = async () => {
-    let latest: SavedKeys | null = null;
+class KeysStore {
+  private state: KeysState;
+  private queue: KeysEdit[] = [];
+  private running: Promise<void> | null = null;
+  private problem: SaveProblem = null;
+  private readonly listeners = new Set<() => void>();
+  /** Goes up with each file this store learns of by saving, so a read that started before can't undo it. */
+  version = 0;
+
+  constructor(
+    private readonly bucket: Bucket,
+    private file: SavedKeys,
+    private readonly start: SavedKeys,
+  ) {
+    this.state = { keys: file, problem: null };
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  readonly get = () => this.state;
+
+  /** The file as read when this store was at `version`. */
+  read(file: SavedKeys, version: number) {
+    if (version !== this.version) return;
+    this.file = file;
+    this.publish();
+  }
+
+  save(edit: KeysEdit): Promise<void> {
+    this.queue.push(edit);
+    if (this.problem === 'changed') this.problem = null;
+    this.publish();
+    return (this.running ??= this.run());
+  }
+
+  private async run() {
     let problem: SaveProblem = null;
-    while (queue.length) {
+    while (this.queue.length) {
       try {
-        latest = await updateKeys(bucket, queue[0]);
+        this.file = await updateKeys(this.bucket, this.queue[0], this.start);
       } catch (err) {
         if (!(err instanceof KeysChanged)) {
-          running = null;
-          return done(null, 'failed');
+          problem = 'failed';
+          break;
         }
-        latest = err.latest;
+        this.file = err.latest;
         problem = 'changed';
       }
-      queue.shift();
+      this.version++;
+      this.queue.shift();
     }
-    running = null;
-    done(latest, problem);
-  };
-  return (edit) => {
-    queue.push(edit);
-    return (running ??= run());
-  };
+    this.running = null;
+    this.problem = problem;
+    this.publish();
+  }
+
+  private publish() {
+    this.state = { keys: this.queue.reduce((keys, edit) => edit(keys), this.file), problem: this.problem };
+    for (const listener of this.listeners) listener();
+  }
 }
 
-/** What keys.json and this computer give to start from; reading them never stops tagging. */
-export type LoadedKeys = { saved: SavedKeys | null; start: (string | null)[] };
+/** The keys a tagging screen works from. */
+export type LoadedKeys = KeysStore;
 
+const stores = new WeakMap<Bucket, KeysStore>();
+
+/** The person's keys for this sign-in, read again as each upload opens. Reading them never stops tagging. */
 export async function loadKeys(session: Session): Promise<LoadedKeys> {
-  const saved = await readKeys(session.bucket).catch(() => null);
-  return { saved, start: saved ? [] : await oldLayout(session) };
+  const had = stores.get(session.bucket);
+  const version = had?.version ?? 0;
+  const got = await stored(session).catch(() => null);
+  if (had) {
+    if (got) had.read(got.file, version);
+    return had;
+  }
+  const store = new KeysStore(session.bucket, got?.file ?? NO_KEYS, got?.start ?? NO_KEYS);
+  stores.set(session.bucket, store);
+  return store;
+}
+
+/**
+ * tagger-keys.json, or, the first time, what starts it: keys.json's keys, with this computer's old number
+ * keys when keys.json has none. The start is written only where there's still no file (If-None-Match).
+ */
+async function stored(session: Session): Promise<{ file: SavedKeys; start: SavedKeys }> {
+  const text = await session.bucket.getText(KEYS_FILE);
+  if (text !== null) return { file: parseKeys(text) ?? NO_KEYS, start: NO_KEYS };
+  const old = parseKeys((await session.bucket.getText(OLD_FILE)) ?? '');
+  const start = { numbers: old?.numbers.length ? old.numbers : await oldLayout(session), letters: old?.letters ?? {} };
+  // Another tab may have started the file first, and then that's the one. A write that fails leaves no file,
+  // and the next change starts it from `start`.
+  const beaten = await session.bucket.putTextIf(KEYS_FILE, JSON.stringify(start), null).then((wrote) => !wrote, () => false);
+  return beaten ? stored(session) : { file: start, start };
 }
 
 /**
@@ -118,7 +186,7 @@ export async function loadKeys(session: Session): Promise<LoadedKeys> {
  * None at all means the keys start from the site opened.
  */
 async function oldLayout(session: Session): Promise<(string | null)[]> {
-  const prefix = `${OLD_KEYS}.${session.code}.`;
+  const prefix = `${OLD_LAYOUT}.${session.code}.`;
   const layouts = new Map<string, (string | null)[]>();
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -183,9 +251,6 @@ export const keysOf = (s: Species, keys: Map<string, Species>): string[] =>
 /** The key to show for a species: its first, or null when no key tags it. */
 export const keyOf = (s: Species, keys: Map<string, Species>): string | null => keysOf(s, keys)[0] ?? null;
 
-/** A key the person can give a species: a letter, lower-cased, or a number from 1 to 9. */
-export const isKey = (key: string) => /^[1-9]$/.test(key) || isLetter(key);
-
 /**
  * `own` with species `s` on no key. A letter the lab gives it is turned off. `lab` is the lab's letters,
  * from `letterKeys(species)`.
@@ -203,7 +268,7 @@ export function withoutKeys(own: SavedKeys, lab: Map<string, Species>, s: Specie
 }
 
 /**
- * `own` with species `s` on `key` (from `isKey`) and on no other key. The species that had the key loses it;
+ * `own` with species `s` on `key`, from `keyPressed` but not 0, and on no other key. The species that had the key loses it;
  * a lab letter given back to its own species is the lab's again.
  */
 export function withKey(own: SavedKeys, lab: Map<string, Species>, s: Species, key: string): SavedKeys {
