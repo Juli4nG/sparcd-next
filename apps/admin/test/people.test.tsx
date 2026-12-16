@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@sparcd/bucket';
-import type { Person } from '../src/gate';
-import { PeopleView } from '../src/People';
+import { reason, type Person } from '../src/gate';
+import { PeopleView, readAreas, readLabTagging } from '../src/People';
 
 const pia: Person = { code: 'pia', name: 'Pia', status: 'active', admin: false, createdAt: '', canUpload: true, areas: [], areaAccess: 'view' };
 
@@ -38,5 +38,21 @@ describe('People', () => {
     expect(html).toContain('The server answered with an error (500).');
     expect(html).toContain('Reload the page');
     expect(button(html, 'Add a person')).toContain('disabled=""');
+  });
+
+  it('fails as a failed load does when lab.json or the site list loads but does not parse, so the page offers a reload', async () => {
+    const stored = (body: string) => ({ gate: async () => new Response(body) }) as unknown as Session;
+    const reads = [
+      () => readLabTagging(stored('{"labTagging":')),
+      () => readLabTagging(stored('null')),
+      () => readAreas(stored('locationID,locationID\nx,y\n')),
+    ];
+    for (const read of reads) {
+      const failed = reason(await read().then(() => null, (err: unknown) => err));
+      expect(failed).toMatch(/^The (lab settings|site list) on the server can't be read\.$/);
+      expect(page({ areas: null, failed })).toContain('Reload the page');
+    }
+    expect(await readLabTagging(stored('{"labTagging":true}'))).toBe(true);
+    expect(await readAreas(stored('locationID,deploymentGroups\nx,area:East\n'))).toEqual([{ name: 'East', sites: 1 }]);
   });
 });

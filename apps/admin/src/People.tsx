@@ -2,11 +2,25 @@ import { useCallback, useEffect, useState } from 'react';
 import { Dialog, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
 import { isPersonCode, parseLab, type Session } from '@sparcd/bucket';
 import { accessSummary, labAreas, type Area } from './access';
-import { addPerson, changePerson, listPeople, newPassword, readSettings, reason, type Access, type Person } from './gate';
+import { GateError, addPerson, changePerson, listPeople, newPassword, readSettings, reason, type Access, type Person, type SettingsFile } from './gate';
 import { Check, ConfirmDialog, EditDialog, Page, Problem, TextField, Waiting, kicker, mainButton, plural, smallButton } from './ui';
 
 type Open = { what: 'add' } | { what: 'rename' | 'password' | 'pause' | 'access'; person: Person };
 type Shown = { code: string; name: string; password: string };
+
+/** A settings file as this page needs it. One that loads but doesn't parse fails as a failed load does. */
+async function readParsed<T>(session: Session, file: SettingsFile, what: string, parse: (text: string | null) => T): Promise<T> {
+  const { text } = await readSettings(session, file);
+  try {
+    return parse(text);
+  } catch {
+    throw new GateError(200, `The ${what} on the server can't be read.`);
+  }
+}
+
+export const readAreas = (session: Session) => readParsed(session, 'sites.csv', 'site list', labAreas);
+export const readLabTagging = (session: Session) =>
+  readParsed(session, 'lab.json', 'lab settings', (text) => text !== null && parseLab(text).labTagging === true);
 
 export function People({ session, signOut }: { session: Session; signOut: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null);
@@ -29,14 +43,9 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
   );
   useEffect(() => {
     void load();
-    readSettings(session, 'sites.csv').then(
-      ({ text }) => setAreas(labAreas(text)),
-      (err) => setSettingsFailed(reason(err)),
-    );
-    readSettings(session, 'lab.json').then(
-      ({ text }) => setLabTagging(text !== null && parseLab(text).labTagging === true),
-      (err) => setSettingsFailed(reason(err)),
-    );
+    const failed = (err: unknown) => setSettingsFailed(reason(err));
+    readAreas(session).then(setAreas, failed);
+    readLabTagging(session).then(setLabTagging, failed);
   }, [load, session]);
 
   return <PeopleView session={session} signOut={signOut} people={people} areas={areas} labTagging={labTagging} failed={settingsFailed ?? failed} reload={load} />;
