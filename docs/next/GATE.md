@@ -246,6 +246,12 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     `observations.csv` over 64 MiB, one that doesn't parse, or one without the
     columns this reads (`deploymentID`, and for `media.csv` those lab tagging
     reads) is refused.
+  - **Ambiguous files shut the bucket.** A `deployments.csv` that gives one
+    `deploymentID` two rows, or a `media.csv` with two rows that each
+    authorize the same photo, could put one upload or photo in two areas. A
+    person who sees by area is then refused everything of that bucket: its
+    filtered files, tags files and photos, as for an unusable file. Lab
+    tagging and admins read it as before.
 - **An admin** reads every person's bucket as stored, photos with people
   included. They tag any active person's uploads as lab tagging does, whatever
   `labTagging` says, and otherwise write only their own bucket.

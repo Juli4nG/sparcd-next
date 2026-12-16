@@ -130,14 +130,20 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     return entry.next.read;
   }
 
-  /** Whether the owner's media.csv passes `test`, with one newer look when a copy a while old does not. */
-  async function inMedia(bucket, test) {
+  /** The owner's copy of media.csv, read again once 30 s old. */
+  function mediaEntry(bucket) {
     let entry = media.get(bucket);
     if (!entry || now() - entry.at >= TTL_MS) {
       for (const [name, old] of media) if (now() - old.at >= TTL_MS) media.delete(name);
       entry = load(bucket);
       media.set(bucket, entry);
     }
+    return entry;
+  }
+
+  /** Whether the owner's media.csv passes `test`, with one newer look when a copy a while old does not. */
+  async function inMedia(bucket, test) {
+    const entry = mediaEntry(bucket);
     const age = now() - entry.at;
     const table = await entry.read;
     if (!table) return false;
@@ -164,10 +170,14 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     return entry.read;
   }
 
-  /** The owner's uploads in `areas`, by deploymentID. Null for a deployments.csv that is unusable. */
+  /**
+   * The owner's uploads in `areas`, by deploymentID. Null for a deployments.csv
+   * that is unusable, or that gives one deploymentID two rows, which could each
+   * put it in a different area.
+   */
   async function uploadsIn(bucket, areas, sites) {
     const stored = await table(bucket, DEPLOYMENTS);
-    if (stored === null) return null;
+    if (stored === null || stored?.ambiguous) return null;
     const wanted = new Set(areas);
     return new Set((stored?.rows ?? []).filter((row) => wanted.has(areaOf(row, sites))).map((row) => row.deploymentID));
   }
@@ -253,10 +263,12 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       const uploads = areas ? await uploadsIn(bucket, areas, lab.sites) : undefined;
       if (uploads === null) return deny('deployments.csv in that bucket is unusable');
       if (uploads && !uploads.size) return deny(NOT_YOURS);
+      // A photo in two public rows could be in an upload outside the caller's areas as well.
+      if (uploads && (await mediaEntry(bucket).read)?.ambiguous) return deny('media.csv in that bucket is unusable');
       const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
       if (want.kind === 'photo') {
         const id = packed(want.mediaID);
-        const ok = await inMedia(bucket, ({ photos }) => photos.has(id)
+        const ok = await inMedia(bucket, ({ photos, ambiguous }) => !(uploads && ambiguous) && photos.has(id)
           && (DERIVED.has(want.name) || photos.get(id).name === want.name) && seen(photos.get(id).deploymentID));
         if (!ok) return deny('that photo is not public');
       }
@@ -294,7 +306,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (rebuilt === DEPLOYMENTS) {
         // Turned off, or unreadable, since the verdict.
         if (!uploads && !tagging) return null;
-        if (!usable) return null;
+        if (!usable || (uploads && stored.ambiguous)) return null;
         const rows = stored.rows.filter((row) => seen(row.deploymentID))
           .map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
         return {
@@ -344,9 +356,9 @@ function siteAreas(bytes) {
   return new Map(body.map((cells) => [(cells[id] ?? '').trim(), areaGroup(groups < 0 ? '' : cells[groups])]));
 }
 
-const isShareCopy = (groups) => groups.split('|').some((group) => group.trim().startsWith('share:'));
+const offered = (row) => !row.deploymentGroups.split('|').some((group) => group.trim().startsWith('share:'));
 
-/** The rows others may read, before rounding, or null for a file that does not parse or lacks a column this depends on. */
+/** Every row, share copies too, or null for a file that does not parse or lacks a column this depends on. */
 function deploymentRows(bytes) {
   let rows;
   try {
@@ -359,18 +371,20 @@ function deploymentRows(bytes) {
   if (header.length > 200) return null;
   if (new Set(header).size !== header.length
       || ['deploymentID', 'latitude', 'longitude', 'deploymentGroups'].some((c) => !header.includes(c))) return null;
-  return body
-    .map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ''])))
-    .filter((row) => !isShareCopy(row.deploymentGroups));
+  return body.map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ''])));
 }
 
 /** Null for a file that does not parse or lacks a column this depends on. */
 export function rebuildDeployments(bytes, decimals) {
-  const kept = deploymentRows(bytes)?.map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
+  const kept = deploymentRows(bytes)?.filter(offered).map((row) => (decimals === undefined ? row : { ...row, ...coarser(row, decimals) }));
   return kept ? toCsv([DEPLOYMENT_COLUMNS, ...kept.map((row) => DEPLOYMENT_COLUMNS.map((c) => row[c] ?? ''))]) : null;
 }
 
-/** `{ etag, rows }` of the owner's deployments.csv, null when unusable, undefined when there is none. */
+/**
+ * `{ etag, rows, ambiguous }` of the owner's deployments.csv: the rows others
+ * may read, and whether any two rows share a deploymentID. Null when unusable,
+ * undefined when there is none.
+ */
 async function readDeployments(upstream, bucket, name) {
   const res = await upstream.send(upstream.url(bucket, name));
   if (!res.ok) {
@@ -380,7 +394,9 @@ async function readDeployments(upstream, bucket, name) {
   }
   const bytes = await readCapped(res, DEPLOYMENTS_MAX_BYTES);
   const rows = bytes && deploymentRows(bytes);
-  return rows ? { etag: res.headers.get('etag'), rows } : null;
+  if (!rows) return null;
+  const ambiguous = new Set(rows.map((row) => row.deploymentID)).size !== rows.length;
+  return { etag: res.headers.get('etag'), rows: rows.filter(offered), ambiguous };
 }
 
 /** A row's position rounded, never claiming to be closer than it already did. What is no position is left out. */
@@ -423,8 +439,9 @@ const isPublic = (row, at, mediaID) => row[at.filePublic] === 'true' && MEDIA_KE
  * media.csv or observations.csv as the owner stored it, row by row, for
  * callers who see only some uploads: `{ etag, header, lines, deployments }`,
  * with each line's deploymentID at the same place. media.csv keeps only the
- * rows that authorize a photo (readMedia). Null for a file over the cap or one
- * that does not parse, undefined when there is none.
+ * rows that authorize a photo (readMedia). Null for a file over the cap, one
+ * that does not parse, or a media.csv with a photo in two public rows;
+ * undefined when there is none.
  */
 async function readRows(upstream, bucket, name) {
   const res = await upstream.send(upstream.url(bucket, name));
@@ -467,7 +484,7 @@ async function readRows(upstream, bucket, name) {
     lines.push(csvLine(row));
     deployments.push(ids.get(deploymentID));
   });
-  if (!parsed || !header) return null;
+  if (!parsed || !header || new Set(photos).size !== photos.length) return null;
   if (hidden.size) {
     const keep = photos.map((id) => !hidden.has(id));
     return {
@@ -482,9 +499,10 @@ async function readRows(upstream, bucket, name) {
 
 /**
  * The photos others may see: `{ photos: mediaID → { name, deploymentID },
- * deployments }`, with `deployments` those that hold one. Null, a refusal of
- * every photo in that bucket, stands for a file over the cap or one that does
- * not parse. Only a public row stored under its own `Media/<mediaID>/` counts,
+ * deployments, ambiguous }`, with `deployments` those that hold one, and
+ * `ambiguous` whether any photo has two public rows. Null, a refusal of every
+ * photo in that bucket, stands for a file over the cap or one that does not
+ * parse. Only a public row stored under its own `Media/<mediaID>/` counts,
  * never a copy from a share, and not when any other row of that photo doesn't.
  */
 async function readMedia(upstream, bucket) {
@@ -499,6 +517,7 @@ async function readMedia(upstream, bucket) {
   // One string per deployment, however many photos it has.
   const ids = new Map();
   let at = null;
+  let ambiguous = false;
   const parsed = await parseBody(res, (row) => {
     if (!at) {
       at = Object.fromEntries(['mediaID', 'deploymentID', 'filePath', 'filePublic'].map((c) => [c, row.indexOf(c)]));
@@ -517,9 +536,10 @@ async function readMedia(upstream, bucket) {
       const copy = flat(deploymentID);
       ids.set(copy, copy);
     }
+    if (photos.has(id)) ambiguous = true;
     photos.set(id, { name: flat(MEDIA_KEY.exec(row[at.filePath])[2]), deploymentID: ids.get(deploymentID) });
   });
   if (!parsed) return null;
   for (const id of hidden) photos.delete(id);
-  return { photos, deployments: new Set([...photos.values()].map((photo) => photo.deploymentID)) };
+  return { photos, deployments: new Set([...photos.values()].map((photo) => photo.deploymentID)), ambiguous };
 }

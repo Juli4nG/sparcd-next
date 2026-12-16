@@ -276,6 +276,44 @@ describe('filtered answers', () => {
   });
 });
 
+describe('ambiguous owner data', () => {
+  // ONE again, in Area 2 this time: ben would get Area 1's row of it as well.
+  const TWICE = `${DEPLOYMENTS}${ONE},south-mesa,South Mesa,31.2,-110.2,,area:Area 2\n`;
+  // Photo 2, in Area 2, in a second public row in Area 1's upload.
+  const TWO_ROWS = MEDIA + media(2, ONE);
+
+  test('a deploymentID in two rows closes that bucket to area callers, and only to them', async () => {
+    const { ask, put, call } = setup({ 'sparcd-next-ana/deployments.csv': TWICE });
+    for (const key of ['deployments.csv', 'media.csv', 'observations.csv', `tags/${TWO}/vic.csv`, `Media/${hex(2)}/thumb.jpg`]) {
+      assert.equal((await ask('ben', 'GetObject', key)).reason, 'deployments.csv in that bucket is unusable', key);
+    }
+    assert.equal((await ask('ben', 'ListObjectsV2', '', { query: 'list-type=2&prefix=tags/' })).allow, false);
+    assert.equal((await put('ben', `tags/${TWO}/ben.csv`)).allow, false);
+    assert.deepEqual((await call('ben', 'lab')).json.people, []);
+    assert.deepEqual(await ask('eve', 'GetObject', 'deployments.csv'), { allow: true });
+    const on = setup({ 'sparcd-next-ana/deployments.csv': TWICE, 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
+    assert.equal((await on.rows('pat', 'deployments.csv')).length, 5);
+  });
+
+  test('a photo in two public rows closes that bucket to area callers, and only to them', async () => {
+    const { ask, lab } = setup({ 'sparcd-next-ana/media.csv': TWO_ROWS });
+    for (const key of ['deployments.csv', 'media.csv', 'observations.csv', `Media/${hex(2)}/thumb.jpg`, `Media/${hex(4)}/thumb.jpg`]) {
+      assert.equal((await ask('ben', 'GetObject', key)).reason, 'media.csv in that bucket is unusable', key);
+    }
+    assert.equal((await ask('pat', 'GetObject', `Media/${hex(1)}/thumb.jpg`)).allow, false);
+    // The filtered media.csv refuses itself as well, whatever the photo copy says.
+    assert.equal(await lab.answer({ rebuilt: 'media.csv', uploads: new Set([ONE]) }, 'sparcd-next-ana', ''), null);
+    const on = setup({ 'sparcd-next-ana/media.csv': TWO_ROWS, 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
+    assert.equal(await on.allowed('pat', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+  });
+
+  test('a photo with a public row and a private one is only private', async () => {
+    const { allowed } = setup({ 'sparcd-next-ana/media.csv': MEDIA + media(2, TWO, 'false') });
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+  });
+});
+
 describe('the endpoints', () => {
   test('whoami says what the login may do', async () => {
     const { call } = setup();
