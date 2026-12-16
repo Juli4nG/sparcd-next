@@ -211,10 +211,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
       `tags/<deploymentID>/<code>.csv`, when the row's `deploymentID` is the
       file's and the photo is in that upload. A tags file the gate can't
       read withdraws every photo of its upload the same way: one storage
-      refuses, one over 20 MiB or that doesn't parse, and one that is
-      another version than the listing named on two reads. The authorized
-      photos left are the ones **offered** to the caller, and only they may
-      be read.
+      refuses or no longer has, and one over 20 MiB or that doesn't parse.
+      The authorized photos left are the ones **offered** to the caller, and
+      only they may be read.
   - GetObject of `deployments.csv`, header-signed only. The gate answers a
     rebuilt file, 200 with the gate's own ETag (as under Area access), or 304
     for a matching `If-None-Match`: the FORMAT.md columns and no others,
@@ -251,8 +250,12 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   what their helpers' tags files tag Human for 30 s, so turning lab tagging
   off, keeping share links to admins, or tagging a photo Human takes effect
   within 30 s, and at once when the gate itself carried the save. Tags files
-  are read again only when their ETag changed, and one the gate couldn't
-  read is tried again each time. A photo or deployment missing from a copy more than 2 s
+  are read again only when their ETag in the listing changed, and one the
+  gate couldn't read is tried again each time. A listing's ETag is compared
+  only with another listing's: on MinIO with SSE-C it is an encrypted form
+  of the one a GET gives. A file written between the listing and the read
+  can then be kept under the older ETag until it changes again; only its
+  author writes it, who could as well take their own Human tag away. A photo or deployment missing from a copy more than 2 s
   old is looked for once more, with at most one such read at a time per
   bucket. A `lab.json` that can't be read, or that `settings put` would
   refuse, counts as lab tagging off and share links for admins only; a

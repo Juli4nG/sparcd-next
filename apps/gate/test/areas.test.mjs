@@ -897,34 +897,24 @@ describe('a helper’s Human tag', () => {
     for (const id of [2, 4]) assert.equal(await allowed('cal', 'GetObject', `Media/${hex(id)}/thumb.jpg`), true, String(id));
   });
 
-  test('is read from the version listed: another version twice hides that upload until the next read', async () => {
+  test('is read once per ETag its listing gives, whatever ETag the read carries', async () => {
+    // On MinIO with SSE-C a listing carries an encrypted form of the ETag a GET gives.
     const path = `sparcd-next-ana/tags/${TWO}/vic.csv`;
-    const looks = [];
-    const { allowed, write, lab } = setup({
-      [path]: () => {
-        looks.push(path);
-        return new Response(`${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`, { headers: { etag: '"newer"' } });
-      },
-    });
-    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
-    assert.equal(looks.length, 2);
-    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true);
-    write(path, `${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`);
-    lab.forget('sparcd-next-ana', `tags/${TWO}/vic.csv`);
-    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
-  });
-
-  test('is read from the version listed: a second look that finds it counts', async () => {
     let looks = 0;
-    const { allowed } = setup({
-      [`sparcd-next-ana/tags/${TWO}/vic.csv`]: () => {
+    const { allowed, write, clock } = setup({
+      [path]: () => {
         looks += 1;
-        return looks === 1 ? new Response(OBS_HEADER, { headers: { etag: '"newer"' } }) : new Response(HUMAN, { headers: { etag: '"1"' } });
+        return new Response(HUMAN, { headers: { etag: '"plain"' } });
       },
     });
     assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
-    assert.equal(looks, 2);
     assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/thumb.jpg`), true);
+    clock.t += 30_000;
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.equal(looks, 1);
+    write(path, `${OBS_HEADER}v2,${TWO},${hex(2)},animal\n`);
+    clock.t += 30_000;
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
   });
 
   test('in a file storage refuses, hides only that upload, and is read again next time', async () => {

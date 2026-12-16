@@ -22,6 +22,7 @@
 - A request already in flight when an admin changes a person's grant finishes under the grant it started with. Check the grant again before answering.
 - The Admin API checks areas and sites against the gate's copy of the site list. A save on the Sites page renews it, but a list put another way, such as `settings put` from the CLI, counts only once that copy is 30 s old. Read the list fresh on a save that names a site.
 - A listing of someone's `tags/` comes in one page and ignores `max-keys`, `start-after` and `continuation-token`. Page it if an owner's tags files pass a thousand.
+- The gate keeps what a helper's tags file says under its listing's ETag, since on MinIO with SSE-C a listing's ETag isn't the one a GET gives, so a save between the listing and the read is missed until the file changes again. Decided: only the file's author can cause it, and they can reveal the photo anyway by removing their own Human tag.
 - A listing of `tags/` and a later GET or HEAD of a tags file can see two versions of it, so a file listed may answer 404 once its last visible row is gone. The Tagger reads that as no file.
 - The filtered `sites.csv` trusts the stored file's header to name `locationID` and `deploymentGroups`, since settings writes check it; refuse a file without them.
 

@@ -633,7 +633,7 @@ function parseTags(bytes) {
  * `photos` is null for a file readHelper couldn't read. `humans` has, by
  * upload, the codes that tagged each photo Human, and `unread`, by upload, the
  * codes of files that couldn't be read. A file of `before`, an earlier read,
- * that was read and has the same ETag isn't read again.
+ * that was read and is listed with the same ETag isn't read again.
  */
 async function readHelpers(upstream, bucket, before, log) {
   const known = (await before?.catch(() => null))?.files;
@@ -656,23 +656,27 @@ async function readHelpers(upstream, bucket, before, log) {
 }
 
 /**
- * One helper's tags file for readHelpers, read as the version listed. One that
- * storage refuses, that is over the cap or doesn't parse, or that is another
- * version on a second look too, has `photos` null and is read again next time.
+ * One helper's tags file for readHelpers. One that storage refuses or no
+ * longer has, or that is over the cap or doesn't parse, has `photos` null and
+ * is read again next time.
+ *
+ * It is kept under the listing's ETag, not the read's: on MinIO with SSE-C a
+ * listing carries an encrypted form of the ETag a GET gives. A write between
+ * the listing and the read can then be kept under the older ETag until the
+ * file changes again, and only the file's author writes it, who could as well
+ * take their own Human tag away.
  */
 async function readHelper(upstream, bucket, entry, log) {
   const [, deploymentID, code] = LAB_TAGS_KEY.exec(entry.key);
   const unread = { entry, deploymentID, code, photos: null, humans: new Set() };
   let got;
-  for (let look = 0; look < 2 && !(got?.etag && got.etag === entityTag(entry.etag)); look += 1) {
-    try {
-      got = await getTags(upstream, bucket, entry.key);
-    } catch (err) {
-      log(`${bucket}/${entry.key} could not be read`, err);
-      return unread;
-    }
+  try {
+    got = await getTags(upstream, bucket, entry.key);
+  } catch (err) {
+    log(`${bucket}/${entry.key} could not be read`, err);
+    return unread;
   }
-  if (!(got?.etag && got.etag === entityTag(entry.etag)) || !got.file) return unread;
+  if (!got?.file) return unread;
   const { rows, at, header } = got.file;
   const type = header.indexOf('observationType');
   const photos = new Set();
