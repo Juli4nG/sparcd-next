@@ -334,7 +334,8 @@ export function Sidebar() {
           Show {plural(result.photos.length, 'photo')}
         </button>
       </div>
-      {open && <SidePicker dim={open} onClose={closePicker} />}
+      {/* Keyed so a switch from one picker straight to another opens it afresh, focus included. */}
+      {open && <SidePicker key={open} dim={open} onClose={closePicker} />}
     </aside>
   );
 }
