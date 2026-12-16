@@ -28,11 +28,22 @@ describe('a person’s access in one line', () => {
     code: 'pia', name: 'Pia', status: 'active', admin: false, createdAt: '', canUpload: true, areas: [], areaAccess: 'view', ...access,
   });
 
-  it('says what each kind of login may do', () => {
-    expect(accessSummary(person({ admin: true, canUpload: false }))).toBe('Sees and tags everything');
-    expect(accessSummary(person({}))).toBe('Uploads photos · Sees their own');
-    expect(accessSummary(person({ areas: ['Area 2'], areaAccess: 'tag' }))).toBe('Uploads photos · Sees and tags Area 2');
-    expect(accessSummary(person({ canUpload: false, areas: ['Area 1', 'Area 2'] }))).toBe('No uploading · Sees Area 1 and Area 2');
-    expect(accessSummary(person({ canUpload: false, areas: ['A', 'B', 'C'] }))).toBe('No uploading · Sees A, B and C');
+  it('says what each kind of login may do with lab tagging off', () => {
+    const line = (access: Partial<Person>) => accessSummary(person(access), false);
+    expect(line({ admin: true, canUpload: false })).toBe('Sees and tags everything');
+    expect(line({})).toBe('Uploads photos · Sees their own');
+    expect(line({ areas: ['Area 2'], areaAccess: 'tag' })).toBe('Uploads photos · Sees and tags Area 2');
+    expect(line({ canUpload: false, areas: ['Area 1', 'Area 2'] })).toBe('No uploading · Sees Area 1 and Area 2');
+    expect(line({ canUpload: false, areas: ['A', 'B', 'C'] })).toBe('No uploading · Sees A, B and C');
+    // The gate takes no tags from a login that can't upload, whatever its areaAccess says.
+    expect(line({ canUpload: false, areas: ['Area 1'], areaAccess: 'tag' })).toBe('No uploading · Sees Area 1');
+  });
+
+  it('says everyone sees everyone’s uploads with lab tagging on, areas or not', () => {
+    const line = (access: Partial<Person>) => accessSummary(person(access), true);
+    expect(line({ admin: true })).toBe('Sees and tags everything');
+    expect(line({})).toBe("Uploads photos · Sees and tags everyone's");
+    expect(line({ areas: ['Area 2'], areaAccess: 'view' })).toBe("Uploads photos · Sees and tags everyone's");
+    expect(line({ canUpload: false, areas: ['Area 1'] })).toBe("No uploading · Sees everyone's");
   });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Dialog, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
-import { isPersonCode, type Session } from '@sparcd/bucket';
+import { isPersonCode, parseLab, type Session } from '@sparcd/bucket';
 import { accessSummary, labAreas, type Area } from './access';
 import { addPerson, changePerson, listPeople, newPassword, readSettings, reason, type Access, type Person } from './gate';
 import { Check, ConfirmDialog, EditDialog, Page, Problem, TextField, Waiting, kicker, mainButton, plural, smallButton } from './ui';
@@ -11,6 +11,7 @@ type Shown = { code: string; name: string; password: string };
 export function People({ session, signOut }: { session: Session; signOut: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [areas, setAreas] = useState<Area[] | null>(null);
+  const [labTagging, setLabTagging] = useState<boolean | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
@@ -33,6 +34,10 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
       ({ text }) => setAreas(labAreas(text)),
       (err) => setFailed(reason(err)),
     );
+    readSettings(session, 'lab.json').then(
+      ({ text }) => setLabTagging(text !== null && parseLab(text).labTagging === true),
+      (err) => setFailed(reason(err)),
+    );
   }, [load, session]);
 
   const change = async (code: string, fields: Parameters<typeof changePerson>[2]) => {
@@ -53,14 +58,14 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
         )
       }
     >
-      {!people || !areas ? (
+      {!people || !areas || labTagging === null ? (
         <Waiting failed={failed} />
       ) : (
         <>
           {failed && <Problem>{failed}</Problem>}
           <ul className="bg-panel border border-rule divide-y divide-rule">
             {people.map((p) => (
-              <PersonRow key={p.code} person={p} self={p.code === session.code} onOpen={(what) => setOpen({ what, person: p })} />
+              <PersonRow key={p.code} person={p} self={p.code === session.code} labTagging={labTagging} onOpen={(what) => setOpen({ what, person: p })} />
             ))}
           </ul>
         </>
@@ -99,7 +104,12 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
   );
 }
 
-function PersonRow({ person: p, self, onOpen }: { person: Person; self: boolean; onOpen: (what: 'rename' | 'password' | 'pause' | 'access') => void }) {
+function PersonRow({ person: p, self, labTagging, onOpen }: {
+  person: Person;
+  self: boolean;
+  labTagging: boolean;
+  onOpen: (what: 'rename' | 'password' | 'pause' | 'access') => void;
+}) {
   const locked = p.admin && !self;
   return (
     <li data-testid="person-row" className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
@@ -110,7 +120,7 @@ function PersonRow({ person: p, self, onOpen }: { person: Person; self: boolean;
           {p.admin && ` · Admin${self ? ' (you)' : ''}`}
           {p.status === 'paused' && <span className="text-warn"> · Paused</span>}
         </p>
-        <p data-testid="access" className="text-detail text-ink">{accessSummary(p)}</p>
+        <p data-testid="access" className="text-detail text-ink">{accessSummary(p, labTagging)}</p>
         {locked && <p className="text-small text-inkSoft">Other admins can be changed only with the server command.</p>}
       </div>
       <div className="flex flex-wrap gap-2">
