@@ -29,3 +29,7 @@
 ## Deferred from the species-first keys
 
 - Opening the Tagger first in a new browser starts `tagger-keys.json` without the number keys another browser still keeps only in its local storage; bring them in when that browser next opens the Tagger and the file has no number keys.
+
+## Deferred from the video player
+
+- A video in the Tagger whose link expires while open errors, and BigPhoto swaps the player for its still and "This video can't play in this browser."; sign the link again and keep the player, as a photo does.
