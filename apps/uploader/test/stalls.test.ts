@@ -10,8 +10,17 @@ describe('newStalls', () => {
     expect(s.stalled(true)).toBe(true);
   });
 
+  it('doesn’t count what storage already had as something uploaded', () => {
+    const s = newStalls();
+    s.uploaded(40);
+    expect(fail(s, MAX_STALLS - 1)).toBe(false);
+    s.uploaded(40);
+    expect(s.stalled(true)).toBe(true);
+  });
+
   it('starts the count again after a run that uploads more than ever before, not after one that only catches up', () => {
     const s = newStalls();
+    s.uploaded(0);
     fail(s, MAX_STALLS - 1);
     s.uploaded(100);
     expect(s.stalled(true)).toBe(false);

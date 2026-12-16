@@ -469,11 +469,6 @@ function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: Ca
 /** `message` shows while uploading starts again by itself, `stopped` once it has stopped trying. */
 type Problem = { message: string; stopped?: string; signIn?: boolean };
 
-const PAUSED: Problem = {
-  message: 'Uploading paused for a moment. It will carry on by itself.',
-  stopped: 'Uploading stopped because the connection dropped. Check your internet connection, then try again.',
-};
-
 function explain(err: unknown): Problem {
   const cause = err instanceof PhotoError ? err.cause : err;
   if (cause instanceof S3Error && cause.status === 403) return { message: 'You were signed out. Sign in again, then upload the same folder. Photos already uploaded are not uploaded twice.', signIn: true };
@@ -482,7 +477,10 @@ function explain(err: unknown): Problem {
       message: 'The photos couldn’t be read. Check the folder is still there. Uploading will try again by itself.',
       stopped: 'Uploading stopped because the photos couldn’t be read. Check the folder is still there, then try again.',
     };
-  return PAUSED;
+  return {
+    message: 'Uploading paused for a moment. It will carry on by itself.',
+    stopped: 'Uploading stopped because the connection dropped. Check your internet connection, then try again.',
+  };
 }
 
 function useWakeLock(active: boolean) {
@@ -581,11 +579,7 @@ function useUpload(session: Session, lab: Lab | undefined, card: CardFile[], sta
       },
       signal: stop.signal,
     }).then(
-      (o) => {
-        if (stop.signal.aborted) return;
-        if (o.failed.some((x) => x.reason === 'connection') && !f.stalls.stalled(navigator.onLine)) return setError(PAUSED);
-        setOutcome(o);
-      },
+      (o) => !stop.signal.aborted && setOutcome(o),
       (err) => {
         if (stop.signal.aborted) return;
         console.error(err);

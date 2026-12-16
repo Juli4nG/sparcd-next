@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AwsClient } from 'aws4fetch';
 import { S3Error, type Session } from '@sparcd/bucket';
-import { openShards } from '../src/send/shards';
+import { openShards, primaryPutMs } from '../src/send/shards';
 
 const config = vi.hoisted(() => ({ gate: true }));
 vi.mock('@sparcd/bucket', async (actual) => ({ ...(await actual<object>()), loadConfig: async () => config }));
@@ -16,7 +16,7 @@ const bytes = new Blob([new Uint8Array([1, 2, 3])]);
 const SHA = 'a'.repeat(64);
 const JPEG = 'image/jpeg';
 
-type Call = { method: string; host: string; path: string; headers: Headers };
+type Call = { method: string; host: string; path: string; headers: Headers; signal?: AbortSignal | null };
 type Answer = number | 'network';
 let calls: Call[];
 
@@ -24,9 +24,9 @@ let calls: Call[];
 function page(answer: (c: Call) => Answer = () => 200) {
   calls = [];
   vi.stubGlobal('location', { hostname: HOST, origin: `https://${HOST}` });
-  vi.stubGlobal('fetch', async (req: Request) => {
+  vi.stubGlobal('fetch', async (req: Request, init?: RequestInit) => {
     const url = new URL(req.url);
-    const call = { method: req.method, host: url.host, path: url.pathname, headers: req.headers };
+    const call = { method: req.method, host: url.host, path: url.pathname, headers: req.headers, signal: init?.signal };
     calls.push(call);
     const a = answer(call);
     if (a === 'network') throw new TypeError('fetch failed');
@@ -169,6 +169,16 @@ describe('openShards put', () => {
       const shards = await openShards(session);
       await shards.put('Media/a/view.jpg', bytes, SHA, JPEG);
       expect(puts()).toHaveLength(5);
+    });
+
+    it('gives each request a time limit that grows with the file, so one that never answers is tried again', async () => {
+      page(onlyExtra([]));
+      const shards = await openShards(session);
+      await shards.put('Media/a/view.jpg', bytes, SHA, JPEG);
+      expect(puts()[0].signal).toBeInstanceOf(AbortSignal);
+      expect(primaryPutMs(0)).toBe(60_000);
+      // A 5 MB photo at 8 KB a second.
+      expect(primaryPutMs(5_000_000)).toBe(685_000);
     });
 
     it('gives up after five attempts with the last status', async () => {

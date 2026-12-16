@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { S3Error, type Session } from '@sparcd/bucket';
 import { FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard, type Failure, type Progress } from '../src/send/send';
 
@@ -13,9 +13,11 @@ const frames: string[] = [];
 const read: string[] = [];
 /** Files the browser can't read right now. */
 const locked = new Set<string>();
+/** Worker pools made and not yet closed. */
+const pools = { open: 0 };
 
 vi.mock('../src/send/pool', () => ({
-  createPool: () => ({
+  createPool: () => (pools.open++, {
     read: async (file: File) => {
       if (locked.has(file.name)) throw Object.assign(new Error('The file could not be read'), { name: 'NotReadableError' });
       read.push(file.name);
@@ -33,7 +35,7 @@ vi.mock('../src/send/pool', () => ({
       busy.files--;
       return { thumb: new Blob(), thumbSha256: 't', view: new Blob(), viewSha256: 'v', original: new Blob(), originalSha256: 'o' };
     },
-    close: () => {},
+    close: () => void pools.open--,
   }),
 }));
 
@@ -43,21 +45,27 @@ vi.mock('../src/send/still', () => ({ stillFrame: async () => ({ still: true }) 
 const puts: string[] = [];
 const stored = new Set<string>();
 const types = new Map<string, string>();
-/** What a put of `key` throws, and whether the file was stored before the answer got lost. */
-let fault: (key: string) => { error: unknown; stored?: boolean } | undefined;
+/** How a put of `key` goes: what it throws, whether the file was stored before the answer got lost, how long it takes. */
+let fault: (key: string) => { error?: unknown; stored?: boolean; ms?: number } | undefined;
+/** What opening the shards throws. */
+let shardsDown: Error | undefined;
 vi.mock('../src/send/shards', () => ({
-  openShards: async () => ({
-    live: () => 1,
-    put: async (key: string, _body: unknown, _sha: string, contentType: string) => {
-      const f = fault(key);
-      if (!f || f.stored) {
-        puts.push(key);
-        stored.add(key);
-        types.set(key, contentType);
-      }
-      if (f) throw f.error;
-    },
-  }),
+  openShards: async () => {
+    if (shardsDown) throw shardsDown;
+    return {
+      live: () => 1,
+      put: async (key: string, _body: unknown, _sha: string, contentType: string) => {
+        const f = fault(key);
+        if (f?.ms) await new Promise((r) => setTimeout(r, f.ms));
+        if (!f?.error || f.stored) {
+          puts.push(key);
+          stored.add(key);
+          types.set(key, contentType);
+        }
+        if (f?.error) throw f.error;
+      },
+    };
+  },
 }));
 
 /** A file that says it is `size` bytes without holding them. */
@@ -126,6 +134,12 @@ beforeEach(() => {
   read.length = 0;
   locked.clear();
   fault = () => undefined;
+  shardsDown = undefined;
+  pools.open = 0;
+  vi.stubGlobal('navigator', { onLine: true });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
   Object.assign(busy, { now: 0, max: 0, files: 0, maxFiles: 0 });
 });
 
@@ -319,15 +333,79 @@ describe('sendCard', () => {
     expect(rows(store)).toHaveLength(1);
   });
 
-  it('lists the photos storage didn’t answer for, and those not tried after, and saves rows only for the photos stored', async () => {
+  it('lists the photos storage didn’t answer for, starts none of the photos waiting their turn, and saves rows only for the photos stored', async () => {
     const { store, session } = fakeSession();
-    // One photo at a time fits in flight, so which photos had started when storage stopped answering is fixed.
+    // One photo at a time fits in flight, so the others are waiting their turn when storage stops answering.
     const files = Array.from({ length: 10 }, (_, i) => sized(`IMG_${i}.JPG`, 100 * MiB));
     fault = (key) => (key.startsWith(`Media/${sha('IMG_1.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined);
     const outcome = await send(session, 'x_2026-11-17', files);
-    expect(byName(outcome.failed)).toEqual(['IMG_1.JPG', 'IMG_7.JPG', 'IMG_8.JPG', 'IMG_9.JPG'].map((name) => ({ name, reason: 'connection' })));
-    expect(rows(store).map((r) => r.split(',')[6]).sort()).toEqual(['IMG_0.JPG', 'IMG_2.JPG', 'IMG_3.JPG', 'IMG_4.JPG', 'IMG_5.JPG', 'IMG_6.JPG']);
-    expect(puts.some((k) => k.includes(sha('IMG_7.JPG')))).toBe(false);
+    expect(byName(outcome.failed)).toEqual(Array.from({ length: 9 }, (_, i) => ({ name: `IMG_${i + 1}.JPG`, reason: 'connection' })));
+    expect(rows(store).map((r) => r.split(',')[6])).toEqual(['IMG_0.JPG']);
+    expect(puts.every((k) => k.startsWith(`Media/${sha('IMG_0.JPG')}/`))).toBe(true);
+  });
+
+  it('waits for all of a photo’s files to settle before it calls the photo not uploaded', async () => {
+    const { session } = fakeSession();
+    const img2 = `Media/${sha('IMG_2.JPG')}`;
+    fault = (key) => (key === `${img2}/IMG_2.JPG` ? { error: new S3Error(503, 'S3 503') } : key.startsWith(img2) ? { ms: 30 } : undefined);
+    const outcome = await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')]);
+    expect(outcome.failed).toEqual([{ name: 'IMG_2.JPG', reason: 'connection' }]);
+    expect(puts).toEqual(expect.arrayContaining([`${img2}/thumb.jpg`, `${img2}/view.jpg`]));
+  });
+
+  it('counts the copies of a photo still to send once its result is in, not before', async () => {
+    const { session } = fakeSession();
+    const same = (path: string) => ({ path, file: new File(['IMG_1.JPG'], 'IMG_1.JPG') });
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_1.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined);
+    const seen: Progress[] = [];
+    const outcome = await sendCard({
+      session,
+      lab,
+      details: Promise.resolve({ site, deploymentID: 'x_2026-11-17', comments: '' }),
+      card: [same('CARD/IMG_1.JPG'), same('CARD/MISC/IMG_1.JPG')],
+      reads: new Map(),
+      mine: new Set(),
+      onProgress: (p) => p.phase !== 'reading' && seen.push(p),
+      signal: new AbortController().signal,
+    });
+    expect(seen[0]).toMatchObject({ done: 0, failed: 0, already: 0 });
+    expect(seen.at(-1)).toMatchObject({ done: 2, failed: 2 });
+    expect(byName(outcome.failed)).toEqual([
+      { name: 'IMG_1.JPG', reason: 'connection' },
+      { name: 'MISC/IMG_1.JPG', reason: 'connection' },
+    ]);
+    expect(outcome.copies).toEqual([]);
+  });
+
+  it('saves the rows of the photos stored before reporting a failure that ends the run, once the answers are in', async () => {
+    const { store, session } = fakeSession();
+    const gone = Object.assign(new Error('A requested file or directory could not be found'), { name: 'NotFoundError' });
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_2.JPG')}/`) ? { error: gone } : undefined);
+    await expect(send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG'), at('DCIM/IMG_3.JPG')])).rejects.toThrow('DCIM/IMG_2.JPG');
+    expect(rows(store).map((r) => r.split(',')[6]).sort()).toEqual(['IMG_1.JPG', 'IMG_3.JPG']);
+    expect(store.has('datapackage.json')).toBe(true);
+  });
+
+  it('starts again by itself when storage stops answering while the browser is offline, keeping the rows of the photos stored', async () => {
+    const { store, session } = fakeSession();
+    vi.stubGlobal('navigator', { onLine: false });
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_2.JPG')}/`) ? { error: new TypeError('Failed to fetch') } : undefined);
+    await expect(send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')])).rejects.toThrow('DCIM/IMG_2.JPG');
+    expect(rows(store).map((r) => r.split(',')[6])).toEqual(['IMG_1.JPG']);
+  });
+
+  it('counts a photo whose upload ran out of time as not answered', async () => {
+    const { session } = fakeSession();
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_2.JPG')}/`) ? { error: new DOMException('The operation timed out.', 'TimeoutError') } : undefined);
+    const outcome = await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')]);
+    expect(outcome.failed).toEqual([{ name: 'IMG_2.JPG', reason: 'connection' }]);
+  });
+
+  it('leaves no worker pool running when the upload endpoints can’t be opened', async () => {
+    const { session } = fakeSession();
+    shardsDown = new TypeError('Failed to fetch');
+    await expect(send(session)).rejects.toThrow('Failed to fetch');
+    expect(pools.open).toBe(0);
   });
 
   it('starts again from the top when storage stops answering before the answers are in, writing no rows', async () => {
@@ -338,7 +416,7 @@ describe('sendCard', () => {
     expect([...store.keys()]).toEqual([]);
   });
 
-  it('on a second run sends only what is missing, counts a photo already stored as uploaded, and doesn’t call this folder’s rows uploaded before', async () => {
+  it('counts a photo stored despite a lost answer as uploaded, and on a second run sends only what is missing without calling this folder’s rows uploaded before', async () => {
     const { store, session } = fakeSession();
     const files = [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG'), at('DCIM/IMG_3.JPG')];
     const reads = new Map();
@@ -359,11 +437,8 @@ describe('sendCard', () => {
     // IMG_2's original was stored but its answer got lost; IMG_3's original never arrived.
     fault = (key) => (key === `${img2}/IMG_2.JPG` ? { error: new TypeError('Failed to fetch'), stored: true } : key === `${img3}/IMG_3.JPG` ? { error: new S3Error(502, 'S3 502') } : undefined);
     const first = await run();
-    expect(byName(first.failed)).toEqual([
-      { name: 'IMG_2.JPG', reason: 'connection' },
-      { name: 'IMG_3.JPG', reason: 'connection' },
-    ]);
-    expect(rows(store)).toHaveLength(1);
+    expect(first.failed).toEqual([{ name: 'IMG_3.JPG', reason: 'connection' }]);
+    expect(rows(store).map((r) => r.split(',')[6]).sort()).toEqual(['IMG_1.JPG', 'IMG_2.JPG']);
 
     fault = () => undefined;
     puts.length = 0;

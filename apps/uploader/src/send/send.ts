@@ -13,7 +13,7 @@ import {
 import type { ReadResult } from '../workers/photo.worker';
 import { byteBudget } from './budget';
 import { NOT_CLEANED } from './mp4';
-import { deploymentRow, keysOf, mediaRow, planSend, toPhotos, type Photo } from './photos';
+import { deploymentRow, keysOf, mediaRow, planSend, toPhotos, type Photo, type PhotoKeys } from './photos';
 import { createPool, type Pool } from './pool';
 import { openShards, type Shards } from './shards';
 import { isVideo, mediaTypeOf, type CardFile } from './scan';
@@ -93,9 +93,11 @@ const BY_NAME = new Map<string, Reason>([
 const reasonFor = (err: unknown): Reason | undefined =>
   err instanceof S3Error ? (err.status === 413 ? 'tooBig' : undefined) : err instanceof Error ? BY_NAME.get(err.name) : undefined;
 
-/** What shards.put throws once its own retries are used up: fetch's TypeError, or the last status. */
+/** What shards.put throws once its own retries are used up: fetch's TypeError, its own time limit, or the last status. */
 const unanswered = (err: unknown) =>
-  err instanceof TypeError || (err instanceof S3Error && (err.status === 408 || err.status === 429 || err.status >= 500));
+  err instanceof TypeError ||
+  (err instanceof Error && err.name === 'TimeoutError') ||
+  (err instanceof S3Error && (err.status === 408 || err.status === 429 || err.status >= 500));
 
 /** What the volunteer fills in while the photos go up. Photos are stored by fingerprint, so only the rows wait for this. */
 export type Details = { site: Site; deploymentID: string; comments: string };
@@ -155,14 +157,12 @@ export async function sendCard(job: Job): Promise<Outcome> {
   const { session } = job;
   let details: Details | undefined;
   void job.details.then((d) => (details = d));
+  const shards = await openShards(session);
   const pool = createPool();
   job.signal.addEventListener('abort', pool.close);
-  const shards = await openShards(session);
   const t0 = performance.now();
   try {
     const failed: Failure[] = [];
-    /** Why a photo didn't go up, so its copies share it. */
-    const failedIDs = new Map<string, Reason>();
     const fail = (c: { path: string }, reason: Reason) => failed.push({ name: inFolder(c.path), reason });
     for (const c of job.card) if (c.file.size > MAX_FILE_BYTES) fail(c, 'tooBig');
     await readAll(job, pool, job.card.filter((c) => c.file.size <= MAX_FILE_BYTES), fail);
@@ -175,11 +175,23 @@ export async function sendCard(job: Job): Promise<Outcome> {
     ]);
     const plan = planSend(photos, new Set(known.keys()), stored);
     const cameraModel = photos.find((p) => p.camera)?.camera;
+    /** A photo and its copies on this card share one result: the first copy's. */
+    const sameID = new Map<string, Photo[]>();
+    for (const p of photos) sameID.set(p.mediaID, [...(sameID.get(p.mediaID) ?? []), p]);
+    /** Why a photo didn't go up. */
+    const failedIDs = new Map<string, Reason>();
+    const failPhoto = (photo: Photo, reason: Reason) => {
+      for (const p of sameID.get(photo.mediaID)!) fail(p, reason);
+      failedIDs.set(photo.mediaID, reason);
+    };
 
     const total = job.card.length;
-    const already = plan.skip.length + plan.rowOnly.length;
+    const toSend = new Set(plan.send.map((s) => s.photo.mediaID));
+    // The copies of a photo still to send count once its own result is in.
+    const already = photos.filter((p) => !toSend.has(p.mediaID)).length;
     const sentBefore = failed.length + already;
     let done = sentBefore;
+    const settle = (photo: Photo) => (done += sameID.get(photo.mediaID)!.length);
     const startedAt = performance.now();
     const progress = (phase: 'sending' | 'waiting') => job.onProgress({ phase, done, failed: failed.length, already, total, startedAt, sentBefore });
     progress('sending');
@@ -211,26 +223,44 @@ export async function sendCard(job: Job): Promise<Outcome> {
       return saved;
     };
 
+    /** Whether all of a photo's files are in storage; false when storage can't say. */
+    const isStored = (photo: Photo) =>
+      session.bucket.listKeys(`Media/${photo.mediaID}/`).then(
+        (keys) => Object.values(keysOf(photo)).every((k) => keys.includes(k)),
+        () => false,
+      );
+
     const pending: Photo[] = [...plan.rowOnly];
-    const failPhoto = (photo: Photo, reason: Reason) => {
-      fail(photo, reason);
-      failedIDs.set(photo.mediaID, reason);
+    /**
+     * Set before the photo that ends the sending gives up its share of the budget, so the photos waiting on it don't start.
+     * When storage stopped answering, the photos not tried are listed with that photo and the rows of the ones stored are saved.
+     */
+    let halted = false;
+    const notTried: Photo[] = [];
+    /** Uploads one photo, or says why it can't go while the rest still can. */
+    const tryPhoto = async (photo: Photo, missing: (keyof PhotoKeys)[]): Promise<'stored' | Reason> => {
+      try {
+        await putPhoto(shards, photo, missing, pool);
+        return 'stored';
+      } catch (err) {
+        const reason = reasonFor(err);
+        if (reason) return reason;
+        // A PUT whose answer never came may have stored its file all the same.
+        if (unanswered(err) && (await isStored(photo))) return 'stored';
+        halted = true;
+        // Otherwise starting the run again carries on sooner: before the answers are in, finishing would
+        // wait for them, and offline, uploading starts again by itself once the internet is back.
+        if (unanswered(err) && details && navigator.onLine) return 'connection';
+        throw new PhotoError(photo.path, err);
+      }
     };
-    /** Storage stopped answering: no new photo starts, and the rows of the ones stored are saved. */
-    let unreachable = false;
     const inFlight = byteBudget(IN_FLIGHT_BYTES, job.signal);
     const sendOne = async ({ photo, missing }: (typeof plan.send)[number]) => {
-      try {
-        await inFlight(photo.file.size, () => putPhoto(shards, photo, missing, pool));
-        pending.push(photo);
-      } catch (err) {
-        // Before the answers are in, this run could only finish by waiting for them; starting it again carries on sooner.
-        const reason = reasonFor(err) ?? (details && unanswered(err) ? 'connection' : undefined);
-        if (!reason) throw new PhotoError(photo.path, err);
-        unreachable ||= reason === 'connection';
-        failPhoto(photo, reason);
-      }
-      done++;
+      const result = await inFlight(photo.file.size, async () => (halted ? undefined : tryPhoto(photo, missing)));
+      if (!result) return void notTried.push(photo);
+      if (result === 'stored') pending.push(photo);
+      else failPhoto(photo, result);
+      settle(photo);
       progress('sending');
       // Long uploads save rows as they go, once the details are in.
       if (details && pending.length >= (wrote ? CHECKPOINT_EVERY : FIRST_CHECKPOINT)) await save(pending.splice(0));
@@ -239,20 +269,26 @@ export async function sendCard(job: Job): Promise<Outcome> {
     let next = 0;
     let failure: unknown;
     const lane = async () => {
-      while (next < plan.send.length && !failure && !unreachable && !job.signal.aborted) {
+      while (next < plan.send.length && !halted && !job.signal.aborted) {
         try {
           await sendOne(plan.send[next++]);
         } catch (err) {
           failure ??= err;
+          halted = true;
         }
       }
     };
     await Promise.all(Array.from({ length: lanesFor(shards.live()) }, lane));
     await saving;
-    if (failure) throw failure;
-    for (const { photo } of plan.send.slice(next)) {
+    if (failure) {
+      // The photos stored get their rows even when every later run fails the same way, as when the card is taken out.
+      // The failure is what to report, whether or not storage takes them.
+      if (details && pending.length) await save(pending.splice(0)).catch(() => {});
+      throw failure;
+    }
+    for (const photo of [...notTried, ...plan.send.slice(next).map((s) => s.photo)]) {
       failPhoto(photo, 'connection');
-      done++;
+      settle(photo);
     }
     progress('waiting');
     details = await unlessAborted(job.details, job.signal);
@@ -264,17 +300,10 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const t2 = performance.now();
     const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
     const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));
-    const sameID = new Map<string, Photo[]>();
-    for (const p of photos) sameID.set(p.mediaID, [...(sameID.get(p.mediaID) ?? []), p]);
     const alreadySaved = new Map<string, string[]>();
     const copies: string[] = [];
-    // A photo and its copies share one result: the first copy's.
     for (const [id, [first, ...rest]] of sameID) {
-      const reason = failedIDs.get(id);
-      if (reason) {
-        for (const p of rest) fail(p, reason);
-        continue;
-      }
+      if (failedIDs.has(id)) continue;
       copies.push(...rest.map((p) => inFolder(p.path)));
       const upload = landed.get(id)!;
       if (upload !== deploymentID || (known.get(id) === deploymentID && !job.mine.has(id)))
@@ -304,9 +333,12 @@ async function putPhoto(shards: Shards, photo: Photo, missing: string[], pool: P
   const keys = keysOf(photo);
   const needsStill = isVideo(photo.file.name) && (missing.includes('thumb') || missing.includes('view'));
   const d = await pool.derive(photo.file, needsStill ? await stillFrame(photo.file) : undefined);
-  await Promise.all([
+  // All of them settle before the photo's result is known, so nothing of it is still going up when a later run looks.
+  const puts = await Promise.allSettled([
     missing.includes('thumb') && shards.put(keys.thumb, d.thumb, d.thumbSha256, 'image/jpeg'),
     missing.includes('view') && shards.put(keys.view, d.view, d.viewSha256, 'image/jpeg'),
     missing.includes('original') && shards.put(keys.original, d.original, d.originalSha256, mediaTypeOf(photo.file.name)),
   ]);
+  const refused = puts.find((r) => r.status === 'rejected');
+  if (refused) throw refused.reason;
 }
