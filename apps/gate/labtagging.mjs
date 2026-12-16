@@ -267,7 +267,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      * Judges a request `decide` refused as another person's bucket. A refusal
      * with NOT_YOURS is nothing of this module's, and dropbox.mjs may still
      * allow it. `rebuilt` names a file the gate answers itself (`answer`),
-     * and `uploads` the deploymentIDs a caller with areas may see.
+     * `uploads` the deploymentIDs a caller with areas may see, and `code` the
+     * caller's, whose own tags files a listing shows as stored.
      */
     async decideLab(person, request) {
       const { op, bucket } = request;
@@ -289,7 +290,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         if (refusal) return deny(refusal);
       }
       if (want.kind === 'deployments' && request.presigned) return deny('deployments.csv takes no signed link');
-      if (want.kind === 'list' && areas && want.delimiter) return deny('a listing of tags/ takes no delimiter');
+      if (want.kind === 'list' && want.delimiter) return deny('a listing of tags/ takes no delimiter');
       if (people.get(owner)?.status !== 'active') return deny('no active person has that bucket');
       const uploads = areas ? await uploadsIn(bucket, areas, lab.sites) : undefined;
       if (uploads === null) return deny('deployments.csv in that bucket is unusable');
@@ -311,9 +312,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         if (!await inMedia(bucket, (t) => t.deployments.has(want.deploymentID))) return deny('no public photo is in that upload');
       }
       if (want.kind === 'deployments') return { allow: true, rebuilt: DEPLOYMENTS, uploads };
-      if (uploads && (want.kind === 'table' || want.kind === 'list')) {
-        return { allow: true, rebuilt: want.kind === 'list' ? TAGS_PREFIX : request.key, uploads };
-      }
+      if (want.kind === 'list') return { allow: true, rebuilt: TAGS_PREFIX, uploads, code: person.code };
+      if (uploads && want.kind === 'table') return { allow: true, rebuilt: request.key, uploads };
       return { allow: true };
     },
 
@@ -324,7 +324,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      * every position as coarse as lab.json asks. sites.csv keeps the sites in
      * `areas`, each site's area found as an upload's is.
      */
-    async answer({ rebuilt, uploads, areas }, bucket, prefix) {
+    async answer({ rebuilt, uploads, areas, code }, bucket, prefix) {
       if (rebuilt === SITES) {
         const [bytes, lab] = await Promise.all([readObject(upstream, settingsBucket, SITES, SETTINGS_MAX_BYTES), settings()]);
         if (bytes === undefined) return undefined;
@@ -337,9 +337,11 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       }
       const seen = (deploymentID) => !uploads || uploads.has(deploymentID);
       if (rebuilt === TAGS_PREFIX) {
-        const keys = (await upstream.listAll(bucket, prefix)).filter(({ key }) => {
-          const m = LAB_TAGS_KEY.exec(key);
-          return m && seen(m[1]);
+        const keys = (await upstream.listAll(bucket, prefix)).flatMap((entry) => {
+          const m = LAB_TAGS_KEY.exec(entry.key);
+          if (!m || !seen(m[1])) return [];
+          // Someone else's file is served filtered: its stored time, tag and size would show edits to rows the caller can't see.
+          return [m[2] === code ? entry : { key: entry.key }];
         });
         return { body: buildListing({ bucket, prefix, keys, commonPrefixes: [] }), contentType: 'application/xml' };
       }

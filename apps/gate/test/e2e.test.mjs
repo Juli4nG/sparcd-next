@@ -413,7 +413,10 @@ test("a lab member's own tags file, and a lost update is a 412", async () => {
   assert.equal((await putTags('ben', key, { 'if-match': first }, 'observationID\nx\n')).status, 200);
   assert.equal((await putTags('ben', key, { 'if-match': first }, 'observationID\ny\n')).status, 412);
   assert.equal((await call('GET', `/sparcd-next-dee/${key}`, { who: 'dee' })).text, 'observationID\nx\n');
-  assert.match((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/', { who: 'ana' })).text, new RegExp(`<Key>${key}</Key>`));
+  // Listed as stored to its writer; to anyone else, who is served it filtered, a key alone.
+  assert.match((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/', { who: 'ben' })).text, new RegExp(`<Key>${key}</Key><LastModified>`));
+  assert.match((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/', { who: 'ana' })).text, new RegExp(`<Key>${key}</Key><StorageClass>`));
+  assert.equal((await call('GET', '/sparcd-next-dee?list-type=2&prefix=tags/&delimiter=/', { who: 'ana' })).status, 403);
 
   for (const [who, path] of [['ben', `tags/${DEP}/ana.csv`], ['ben', 'tags/owl-canyon_2026-11-18/ben.csv'], ['ben', 'tags/nowhere_2026-11-18/ben.csv'],
     ['ben', 'observations.csv'], ['ben', `tags/${DEP}%2F..%2F..%2Fben.csv`], ['cal', `tags/${DEP}/ben.csv`]]) {

@@ -48,6 +48,10 @@ function setup(objects = {}, more = {}) {
       if (typeof found === 'function') return found();
       return found === undefined ? new Response('', { status: 404 }) : new Response(found);
     },
+    async listAll(bucket, prefix) {
+      return Object.keys(store).filter((path) => path.startsWith(`${bucket}/${prefix}`))
+        .map((path) => ({ key: path.slice(bucket.length + 1), lastModified: '2026-12-01T00:00:00.000Z', etag: '"stored"', size: 9 }));
+    },
   };
   const people = {
     get: (code) => PEOPLE[code] ?? null,
@@ -117,6 +121,19 @@ describe('lab tagging reads', () => {
     const list = (prefix) => allowed('ben', 'ListObjectsV2', '', { query: prefix === null ? 'list-type=2' : `list-type=2&prefix=${encodeURIComponent(prefix)}` });
     for (const prefix of ['tags/', `tags/${DEP}/`]) assert.equal(await list(prefix), true, prefix);
     for (const prefix of [null, '', 't', 'tags', 'tagsx/', '/tags/', 'Media/', 'shared/', 'tags/../', 'tags/./']) assert.equal(await list(prefix), false, prefix);
+  });
+
+  test('a listing of tags/ is the gate’s, in one page, with no time, tag or size on anyone’s file but the caller’s', async () => {
+    const { ask, allowed, lab } = setup({ [`sparcd-next-ana/tags/${DEP}/ben.csv`]: 'x', [`sparcd-next-ana/tags/${DEP}/cal.csv`]: 'y' });
+    const query = 'list-type=2&prefix=tags/';
+    const verdict = await ask('ben', 'ListObjectsV2', '', { query });
+    assert.deepEqual(verdict, { allow: true, rebuilt: 'tags/', uploads: undefined, code: 'ben' });
+    const { body } = await lab.answer(verdict, 'sparcd-next-ana', 'tags/');
+    assert.match(body, new RegExp(`<Key>tags/${DEP}/ben\\.csv</Key><LastModified>2026-12-01T00:00:00\\.000Z</LastModified><ETag>"stored"</ETag><Size>9</Size>`));
+    assert.match(body, new RegExp(`<Key>tags/${DEP}/cal\\.csv</Key><StorageClass>`));
+    assert.equal(await allowed('ben', 'ListObjectsV2', '', { query: `${query}&delimiter=/` }), false);
+    // An admin's goes upstream, as stored.
+    assert.deepEqual(await ask('eve', 'ListObjectsV2', '', { query }), { allow: true });
   });
 
   test('off, absent, unparsable, not a boolean, out of range or unreadable lab.json refuses everything', async () => {

@@ -205,7 +205,11 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     volunteers' own sites too, with `coordinateUncertainty` at least the
     matching meters (FORMAT.md); one that isn't a position is left empty. A
     file over 8 MiB or that doesn't parse is refused.
-  - ListObjectsV2 with a prefix that is `tags/` or starts with it.
+  - ListObjectsV2 with a prefix that is `tags/` or starts with it, and no
+    delimiter. The gate answers it in one page: the keys of tags files, with
+    `LastModified`, `ETag` and `Size` on the caller's own only. Anyone else's
+    is served filtered, so its stored values would show edits to rows the
+    caller can't see.
   - PutObject of exactly `tags/<deploymentID>/<their own code>.csv`, under the
     same limits as a share's tags file (content type, headers, query) but up to
     20 MiB,
@@ -246,8 +250,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - GetObject and HeadObject of `media.csv` and `observations.csv`: the stored
     header and the allowed uploads' rows, in stored order. A `media.csv` row is
     kept only when it authorizes its photo as under lab tagging.
-  - ListObjectsV2 with a prefix inside `tags/` and no delimiter: the keys of
-    allowed uploads' tags files, in one page. GetObject and HeadObject of an
+  - ListObjectsV2 with a prefix inside `tags/` and no delimiter, as under lab
+    tagging: allowed uploads' tags files only. GetObject and HeadObject of an
     allowed upload's `tags/<deploymentID>/<code>.csv`, as under lab tagging:
     their own as stored, anyone else's filtered.
   - Photos: authorized as under lab tagging, and only in an allowed upload.

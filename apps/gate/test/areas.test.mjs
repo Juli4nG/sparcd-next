@@ -152,15 +152,18 @@ describe('a helper who tags Area 2', () => {
   });
 
   test('sees only Area 2 photos and tags files, listed or read', async () => {
-    const { allowed, read } = setup();
+    const { allowed, read, write } = setup();
     assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
     assert.equal(await allowed('ben', 'GetObject', `Media/${hex(4)}/IMG_4.JPG`, { presigned: true }), true);
     for (const id of [1, 3, 5, 6]) assert.equal(await allowed('ben', 'GetObject', `Media/${hex(id)}/thumb.jpg`), false, id);
     assert.equal(await allowed('ben', 'GetObject', `tags/${TWO}/vic.csv`), true);
     assert.equal(await allowed('ben', 'HeadObject', `tags/${ONE}/vic.csv`), false);
     const listing = (await read('ben', '', { query: 'list-type=2&prefix=tags/' })).body;
-    assert.match(listing, new RegExp(`<Key>tags/${TWO}/vic.csv</Key>`));
+    assert.match(listing, new RegExp(`<Key>tags/${TWO}/vic.csv</Key><StorageClass>`));
     assert.doesNotMatch(listing, new RegExp(ONE));
+    // Vic tags a private photo: nothing Ben is listed changes.
+    write(`sparcd-next-ana/tags/${TWO}/vic.csv`, `${OBS_HEADER}v2,${TWO},${hex(3)},animal\n`);
+    assert.equal((await read('ben', '', { query: 'list-type=2&prefix=tags/' })).body, listing);
     assert.equal(await allowed('ben', 'ListObjectsV2', '', { query: 'list-type=2&prefix=tags/&delimiter=/' }), false);
     for (const key of ['shares.json', 'datapackage.json', `Media/${hex(2)}/x.jpg`]) assert.equal(await allowed('ben', 'GetObject', key), false, key);
   });
