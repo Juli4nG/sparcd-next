@@ -29,6 +29,13 @@ export function bucketKeyHeaders(dataKey, bucket) {
 }
 
 /**
+ * Caddy's `encode` hands out a compressed response's tag as `"<tag>-gzip"` (or
+ * `-zstd`, `-br`), so a client echoes that suffix back; the stored object's tag
+ * has none.
+ */
+const ENCODED = /-(gzip|zstd|br)$/;
+
+/**
  * Ceph RGW answers 412 to a PUT whose `If-Match` carries the double quotes S3
  * documents, even when the tag is current; the bare tag compares correctly.
  * `*` is a wildcard and travels untouched.
@@ -37,13 +44,17 @@ export function normalizeIfMatch(value) {
   if (value === null || value === undefined) return value;
   return value
     .split(',')
-    .map((tag) => tag.trim().replace(/^W\//, '').replace(/^"([\s\S]*)"$/, '$1'))
+    .map((tag) => tag.trim().replace(/^W\//, '').replace(/^"([\s\S]*)"$/, '$1').replace(ENCODED, ''))
     .filter((tag) => tag !== '')
     .join(', ');
 }
 
+/** An `If-None-Match` value as stored tags read: quotes kept, Caddy's encoding suffix dropped. */
+export const withoutEncoding = (value) => value.replace(/-(gzip|zstd|br)"/g, '"');
+
 /** The one tag an `If-Match` value names, bare, or null when it is a wildcard, a list or no tag. */
-export const entityTag = (value) => /^"?([A-Za-z0-9+/=_.-]+)"?$/.exec(value?.trim() ?? '')?.[1] ?? null;
+export const entityTag = (value) =>
+  /^"?([A-Za-z0-9+/=_.-]+)"?$/.exec(value?.trim() ?? '')?.[1]?.replace(ENCODED, '') ?? null;
 
 export function makeUpstream({
   endpoint, region = 'us-east-1', accessKeyId, secretAccessKey, dataKey, timeoutMs = 60_000,
