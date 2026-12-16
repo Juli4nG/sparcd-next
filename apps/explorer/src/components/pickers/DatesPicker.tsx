@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { clearFilter } from '@/data';
 import { fmtN } from '@/lib/format';
 import { MONTHS, datesOffered, datesWords, enterDate, toggleYear, yearOf } from '@/lib/months';
 import { useView } from '@/lib/useView';
@@ -7,20 +8,35 @@ import { ClearRow } from './shared';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** A month and its year, each picked from a list. */
-export function MonthYear({ label, month, years, onPick }: { label: string; month: number; years: number[]; onPick: (month: number) => void }) {
-  const year = yearOf(month);
+/**
+ * One end of the range: a month and its year, each picked from a list. An
+ * end left open shows only Earliest or Latest, which leaves it open again.
+ */
+export function MonthYear({ end, month, years, onPick }: { end: 'from' | 'to'; month: number | null; years: number[]; onPick: (month: number | null) => void }) {
+  const label = end === 'from' ? 'From' : 'To';
   return (
     <fieldset className="monthyear">
       <legend>{label}</legend>
-      <select className="field" aria-label={`${label} month`} value={month % 12} onChange={(e) => onPick(year * 12 + Number(e.target.value))}>
-        {MONTHS.map((name, i) => (
-          <option key={name} value={i}>
-            {name}
-          </option>
-        ))}
-      </select>
-      <select className="field" aria-label={`${label} year`} value={year} onChange={(e) => onPick(Number(e.target.value) * 12 + (month % 12))}>
+      {month !== null && (
+        <select className="field" aria-label={`${label} month`} value={month % 12} onChange={(e) => onPick(yearOf(month) * 12 + Number(e.target.value))}>
+          {MONTHS.map((name, i) => (
+            <option key={name} value={i}>
+              {name}
+            </option>
+          ))}
+        </select>
+      )}
+      <select
+        className="field"
+        aria-label={`${label} year`}
+        value={month === null ? '' : yearOf(month)}
+        onChange={(e) => {
+          if (!e.target.value) return onPick(null);
+          // A year picked for an open end takes in that whole year.
+          onPick(Number(e.target.value) * 12 + (month !== null ? month % 12 : end === 'from' ? 0 : 11));
+        }}
+      >
+        <option value="">{end === 'from' ? 'Earliest' : 'Latest'}</option>
         {years.map((y) => (
           <option key={y} value={y}>
             {y}
@@ -39,8 +55,9 @@ export function DatesPicker() {
   const years: number[] = [];
   for (let y = Number(model.dateSpan.first.slice(0, 4)); y <= Number(model.dateSpan.last.slice(0, 4)); y++) years.push(y);
   // A range carried over from data no longer open can reach past it.
+  const ends = [offer.from, offer.to].flatMap((m) => (m === null ? [] : [yearOf(m)]));
   const rangeYears: number[] = [];
-  for (let y = Math.min(years[0], yearOf(offer.from)); y <= Math.max(years[years.length - 1], yearOf(offer.to)); y++) rangeYears.push(y);
+  for (let y = Math.min(years[0], ...ends); y <= Math.max(years[years.length - 1], ...ends); y++) rangeYears.push(y);
   return (
     <>
       <div className="sect">
@@ -51,7 +68,6 @@ export function DatesPicker() {
       </div>
       <div className="sect">
         <h3>Years</h3>
-        {offer.years.length === 0 && <p className="fine">No dated photos in view.</p>}
         {/* Every year keeps its place; one with no photos under the other filters can't be picked. */}
         <div className="yearchips" role="group" aria-label="Years">
           {years.map((y) => {
@@ -76,8 +92,8 @@ export function DatesPicker() {
       <div className="sect">
         <h3>Range</h3>
         <div className="two">
-          <MonthYear label="From" month={offer.from} years={rangeYears} onPick={(m) => setFilters((f) => enterDate(f, 'from', m))} />
-          <MonthYear label="To" month={offer.to} years={rangeYears} onPick={(m) => setFilters((f) => enterDate(f, 'to', m))} />
+          <MonthYear end="from" month={offer.from} years={rangeYears} onPick={(m) => setFilters((f) => enterDate(f, 'from', m))} />
+          <MonthYear end="to" month={offer.to} years={rangeYears} onPick={(m) => setFilters((f) => enterDate(f, 'to', m))} />
         </div>
       </div>
       {filters.hours && (
@@ -90,10 +106,7 @@ export function DatesPicker() {
           </div>
         </div>
       )}
-      <ClearRow
-        label="Clear dates"
-        onClear={() => setFilters((f) => ({ ...f, dateFrom: null, dateTo: null, years: [], months: [], hours: null }))}
-      />
+      <ClearRow label="Clear dates" onClear={() => setFilters((f) => clearFilter(f, 'dates'))} />
     </>
   );
 }

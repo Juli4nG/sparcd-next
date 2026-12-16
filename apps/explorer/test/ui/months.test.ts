@@ -9,6 +9,7 @@ import {
   datesWords,
   enterDate,
   monthAxis,
+  monthPasses,
   monthIndex,
   monthKey,
   monthLabel,
@@ -166,7 +167,14 @@ describe('months and the Dates filter', () => {
     expect(datesToMonths('2024-01-15', null, axis)).toEqual([NOV_2023 + 2, NOV_2023 + 15]);
     expect(datesToMonths('2020-01-01', '2023-12-02', axis)).toEqual([NOV_2023, NOV_2023 + 1]);
     expect(datesToMonths(null, null, axis)).toBeNull();
-    expect(datesToMonths('2030-01-01', null, axis)).toBeNull();
+    expect(datesToMonths('2030-01-01', null, axis)).toBe('none');
+  });
+
+  it('keeps no month for a range that misses the axis, where an unset range keeps them all', () => {
+    const axis = monthAxis(model)!;
+    const off: FilterState = { ...NO_FILTERS, dateFrom: '2030-01-01' };
+    expect(monthPasses(off, NOV_2023, datesToMonths(off.dateFrom, off.dateTo, axis))).toBe(false);
+    expect(monthPasses(NO_FILTERS, NOV_2023, datesToMonths(null, null, axis))).toBe(true);
   });
 });
 
@@ -188,9 +196,13 @@ describe('Dates that cannot contradict themselves', () => {
     expect(enterDate(years, 'to', M('2024-02'))).toMatchObject({ dateFrom: '2023-01-01', dateTo: '2024-02-29', years: [], months: [] });
   });
 
-  it('leaves the other end open when it was', () => {
+  it('leaves the other end open when it was, and an end set to null open', () => {
     expect(enterDate(NO_FILTERS, 'from', M('2024-02'))).toMatchObject({ dateFrom: '2024-02-01', dateTo: null });
     expect(enterDate(NO_FILTERS, 'to', M('2024-02'))).toMatchObject({ dateFrom: null, dateTo: '2024-02-29' });
+    const range = state({ dateFrom: '2024-02-01', dateTo: '2024-05-31' });
+    expect(enterDate(range, 'from', null)).toMatchObject({ dateFrom: null, dateTo: '2024-05-31' });
+    expect(enterDate(range, 'to', null)).toMatchObject({ dateFrom: '2024-02-01', dateTo: null });
+    expect(enterDate(state({ years: [2023, 2024] }), 'from', null)).toMatchObject({ dateFrom: null, dateTo: '2024-12-31', years: [] });
   });
 
   it('keeps From on the first of its month and To on the last, whichever end was picked', () => {
@@ -224,17 +236,24 @@ describe('Dates that cannot contradict themselves', () => {
     expect(filter(model, toggleYear(atTen, 2023)).photos).toHaveLength(1);
   });
 
-  it('shows the range set in From and To, else the picked years, else where the photos start and end', () => {
-    expect(datesOffered(model, NO_FILTERS)).toMatchObject({ from: NOV_2023, to: M('2025-02') });
+  it('shows the range set in From and To, else the picked years, and leaves an open end open', () => {
+    expect(datesOffered(model, NO_FILTERS)).toMatchObject({ from: null, to: null, span: [NOV_2023, M('2025-02')] });
     expect(datesOffered(model, state({ years: [2025, 2024] }))).toMatchObject({ from: M('2024-01'), to: M('2025-12') });
-    expect(datesOffered(model, state({ dateFrom: '2024-03-01' }))).toMatchObject({ from: M('2024-03'), to: M('2025-02') });
-    expect(datesOffered(model, state({ dateTo: '2024-06-30' }))).toMatchObject({ from: NOV_2023, to: M('2024-06') });
-    expect(datesOffered(model, state({ hours: [10, 10] }))).toMatchObject({ from: NOV_2023, to: NOV_2023 });
+    expect(datesOffered(model, state({ dateFrom: '2024-03-01' }))).toMatchObject({ from: M('2024-03'), to: null });
+    expect(datesOffered(model, state({ dateTo: '2024-06-30' }))).toMatchObject({ from: null, to: M('2024-06') });
+    expect(datesOffered(model, state({ hours: [10, 10] }))).toMatchObject({ span: [NOV_2023, NOV_2023] });
   });
 
-  it('shows the opened data\'s span when no dated photo is in view', () => {
+  it('tells whether any photo passes the dates picked', () => {
+    expect(datesOffered(model, NO_FILTERS).matches).toBe(true);
+    expect(datesOffered(model, state({ dateFrom: '2025-02-01' })).matches).toBe(true);
+    expect(datesOffered(model, state({ dateFrom: '2025-07-01' })).matches).toBe(false);
+    expect(datesOffered(model, state({ dateFrom: '2024-03-01', dateTo: '2024-12-31' })).matches).toBe(false);
+  });
+
+  it('has no span when no dated photo is in view', () => {
     const nobody = state({ species: { hidden: model.species.map((s) => s.key), hideUntagged: true } });
-    expect(datesOffered(model, nobody)).toMatchObject({ years: [], from: NOV_2023, to: M('2025-02') });
+    expect(datesOffered(model, nobody)).toMatchObject({ years: [], span: null, matches: true });
   });
 
   it('says in words what the dates show', () => {
@@ -249,7 +268,16 @@ describe('Dates that cannot contradict themselves', () => {
     expect(datesWords(state({ dateTo: '2024-06-30' }), offer)).toBe('Showing Jun 2024 and earlier');
   });
 
-  it('clearing dates keeps an hour picked in Charts', () => {
+  it('says so when the dates picked have no photos, or no photo in view has a date', () => {
+    const late = state({ dateFrom: '2025-07-01' });
+    expect(datesWords(late, datesOffered(model, late))).toBe('Showing Jul 2025 and later. No photos in view are from these dates.');
+    const nobody = { species: { hidden: model.species.map((s) => s.key), hideUntagged: true } };
+    expect(datesWords(state(nobody), datesOffered(model, state(nobody)))).toBe('No dated photos in view.');
+    const both = state({ ...nobody, years: [2024] });
+    expect(datesWords(both, datesOffered(model, both))).toBe('Showing 2024. No dated photos in view.');
+  });
+
+  it('clearDates, the effort strip\'s Clear, lets the dates, years and months go and keeps an hour picked in Charts', () => {
     expect(clearDates(state({ dateFrom: '2024-02-01', dateTo: '2024-05-31', years: [2024], months: [3], hours: [5, 5] }))).toEqual(state({ hours: [5, 5] }));
   });
 });

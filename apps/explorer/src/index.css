@@ -497,7 +497,7 @@ path.st.sel { stroke: var(--ink); stroke-width: 2.5; }
 .maptip table, .tip table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .maptip td, .maptip th, .tip td { padding: 1px 10px 1px 0; white-space: nowrap; text-align: left; }
 /* IDs and names wrap, so a long one can't push the counts past the box's edge. */
-.maptip td:not(.n) { white-space: normal; }
+.maptip td:not(.n) { white-space: normal; overflow-wrap: anywhere; }
 .maptip :is(td, th):last-child { padding-right: 0; }
 .maptip th { font-weight: 500; font-size: 14px; color: var(--inkMute); }
 .maptip .n, .tip .n { text-align: right; font: 14px var(--mono); }
