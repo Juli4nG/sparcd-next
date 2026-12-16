@@ -298,7 +298,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - The client gets the upstream's 412 back when the file already exists.
 - **Entity tags:** `If-Match` goes upstream without its quotes, which is how
   RGW compares tags. An `If-Match` or `If-None-Match` carrying the quoted tag
-  `"*"` is a 400, since without quotes it would become the wildcard.
+  `"*"` is a 400, since without quotes it would become the wildcard. The
+  `-gzip`, `-zstd` or `-br` that Caddy's compression adds to a tag the client
+  read comes off both before they go upstream or meet the gate's own tags.
 - **Refused for everyone:**
   - DeleteObject, so nothing is ever deleted through the gate.
   - CopyObject and ListBuckets.
