@@ -207,11 +207,14 @@ A request that matches nothing below gets a 403 in S3 XML shape.
       photo with no such row, or with any other row as well, is refused. A row
       copied from a share has an `https:` `filePath` and never authorizes one.
     - A helper's Human tag withdraws a photo from everyone but that helper
-      (FORMAT.md, Lab tagging): a row with `observationType` `human` in any
-      `tags/<deploymentID>/<code>.csv` of that bucket. A tags file over 20 MiB
-      or that doesn't parse withdraws every photo of its upload the same way.
-      The authorized photos left are the ones **offered** to the caller, and
-      only they may be read.
+      (FORMAT.md, Lab tagging): a row with `observationType` `human` in their
+      `tags/<deploymentID>/<code>.csv`, when the row's `deploymentID` is the
+      file's and the photo is in that upload. A tags file the gate can't
+      read withdraws every photo of its upload the same way: one storage
+      refuses, one over 20 MiB or that doesn't parse, and one that is
+      another version than the listing named on two reads. The authorized
+      photos left are the ones **offered** to the caller, and only they may
+      be read.
   - GetObject of `deployments.csv`, header-signed only. The gate answers a
     rebuilt file, 200 with the gate's own ETag (as under Area access), or 304
     for a matching `If-None-Match`: the FORMAT.md columns and no others,
@@ -230,14 +233,17 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - PutObject of exactly `tags/<deploymentID>/<their own code>.csv`, under the
     same limits as a share's tags file (content type, headers, query) but up to
     20 MiB,
-    when the owner's `media.csv` has an authorized photo in that deployment.
+    when a photo of that deployment is offered to the caller.
     Besides its content type it must carry exactly one of `If-Match: <etag>`
     and `If-None-Match: *`, signed. The body must parse as a tags file, with
-    `deploymentID` and `mediaID` columns. Against the file stored now, row by
-    row with columns matched by name, every row it adds, changes or takes
-    away must be on a photo of that upload offered to the caller; rows left
-    as they were may be on any. A stored file that doesn't parse refuses the
-    save. It goes upstream, so a lost update is a 412.
+    `deploymentID` and `mediaID` columns. It is compared, row by row with
+    columns matched by name, with the version its `If-Match` names, which
+    the gate reads; another version stored is a 412, and the Tagger reads
+    the file again. A create with `If-None-Match: *` is compared with no
+    rows. Every row it adds, changes or takes away must be on a photo of
+    that upload offered to the caller; rows left as they were may be on any.
+    A stored file that doesn't parse refuses the save. It goes upstream with
+    its condition, so a lost update is a 412 there too.
 
   `<deploymentID>` in those keys matches
   `^[a-z0-9]+(-[a-z0-9]+)*_\d{4}-\d{2}-\d{2}$`. The gate keeps `lab.json`'s
@@ -245,7 +251,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   what their helpers' tags files tag Human for 30 s, so turning lab tagging
   off, keeping share links to admins, or tagging a photo Human takes effect
   within 30 s, and at once when the gate itself carried the save. Tags files
-  are read again only when their ETag changed. A photo or deployment missing from a copy more than 2 s
+  are read again only when their ETag changed, and one the gate couldn't
+  read is tried again each time. A photo or deployment missing from a copy more than 2 s
   old is looked for once more, with at most one such read at a time per
   bucket. A `lab.json` that can't be read, or that `settings put` would
   refuse, counts as lab tagging off and share links for admins only; a
@@ -306,7 +313,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - Photos: allowed photos only.
   - PutObject of their own `tags/<deploymentID>/<code>.csv`: only with
     `areaAccess` `tag`, for an allowed upload with an allowed photo, under lab
-    tagging's limits, changing rows only on allowed photos.
+    tagging's limits, changing rows only on allowed photos. A file of no rows
+    needs an allowed photo too.
   - Taking a site off the list takes nothing away. A site in a person's
     `sites` still gives its uploads by `locationID`, and an upload at a site
     not on the list counts in the area it was made with.

@@ -50,7 +50,7 @@ function setup(objects = {}, more = {}) {
       reads.push(path);
       const found = store[path];
       if (typeof found === 'function') return found();
-      return found === undefined ? new Response('', { status: 404 }) : new Response(found);
+      return found === undefined ? new Response('', { status: 404 }) : new Response(found, { headers: { etag: tagOf(found) } });
     },
     async listAll(bucket, prefix) {
       return Object.keys(store).filter((path) => path.startsWith(`${bucket}/${prefix}`))
@@ -272,10 +272,24 @@ describe('lab tagging writes', () => {
   const key = `tags/${DEP}/ben.csv`;
 
   test("a person's own tags file, created or replaced", async () => {
-    const { put } = setup();
+    const { put } = setup({ [`sparcd-next-ana/${key}`]: TAGS_HEADER });
     assert.equal((await put('ben', key)).allow, true);
-    assert.equal((await put('ben', key, { forwards: ['content-type', 'if-match'], ifNoneMatch: null, ifMatch: '"abc123"' })).allow, true);
+    assert.equal((await put('ben', key, { forwards: ['content-type', 'if-match'], ifNoneMatch: null, ifMatch: tagOf(TAGS_HEADER) })).allow, true);
     assert.equal((await put('eve', `tags/${DEP}/eve.csv`)).allow, true);
+  });
+
+  test('a replace is compared with the version its If-Match names, and another one stored is a 412', async () => {
+    const stored = `${TAGS_HEADER}b9,${DEP},${E},animal\n`;
+    const { put } = setup({ [`sparcd-next-ana/${key}`]: stored });
+    const replace = (ifMatch, text = stored) => put('ben', key, { text, forwards: ['content-type', 'if-match'], ifNoneMatch: null, ifMatch });
+    assert.equal((await replace(tagOf(stored))).allow, true);
+    // As sent back through Caddy's compression.
+    assert.equal((await replace(tagOf(stored).replace(/"$/, '-gzip"'))).allow, true);
+    for (const tag of ['"abc123"', tagOf(TAGS_HEADER)]) assert.deepEqual(await replace(tag), { allow: false, reason: 'that tags file changed since it was read', status: 412 }, tag);
+    assert.equal((await setup().put('ben', key, { forwards: ['content-type', 'if-match'], ifNoneMatch: null, ifMatch: '"abc123"' })).status, 412);
+    // A create is compared with no rows at all, whatever is stored: upstream refuses it over a file that is there.
+    assert.match((await put('ben', key, { text: stored })).reason, /a photo you may not tag/);
+    assert.equal((await put('ben', key)).allow, true);
   });
 
   test('exactly one signed condition, naming one tag', async () => {
@@ -318,7 +332,7 @@ describe('lab tagging writes', () => {
   test('only for a deployment with an authorized photo, with the same one more look', async () => {
     const { put, store, clock } = setup();
     const other = 'mesquite-tank_2026-11-19';
-    for (const dep of [PRIVATE_DEP, other]) assert.match((await put('ben', `tags/${dep}/ben.csv`)).reason, /no public photo/, dep);
+    for (const dep of [PRIVATE_DEP, other]) assert.match((await put('ben', `tags/${dep}/ben.csv`)).reason, /no photo of that upload is offered/, dep);
     store['sparcd-next-ana/media.csv'] = MEDIA + row('f'.repeat(64), { dep: other });
     clock.t += 2500;
     assert.equal((await put('ben', `tags/${other}/ben.csv`)).allow, true);
@@ -388,11 +402,11 @@ describe('an admin', () => {
     const { put } = setup({ 'sparcd-next-settings/lab.json': '{}' });
     const key = `tags/${DEP}/eve.csv`;
     assert.equal((await put('eve', key)).allow, true);
-    assert.equal((await put('eve', key, { forwards: ['content-type', 'if-match'], ifNoneMatch: null, ifMatch: '"abc123"' })).allow, true);
+    assert.equal((await put('eve', key, { forwards: ['content-type', 'if-match'], ifNoneMatch: null, ifMatch: '"abc123"' })).status, 412);
     assert.equal((await put('ben', `tags/${DEP}/ben.csv`)).reason, NOT_YOURS);
     for (const [path, extra, why] of [
       [`tags/${DEP}/ben.csv`, {}, /only your own tags/],
-      [`tags/${PRIVATE_DEP}/eve.csv`, {}, /no public photo/],
+      [`tags/${PRIVATE_DEP}/eve.csv`, {}, /no photo of that upload is offered/],
       [key, { bucket: 'sparcd-next-fay' }, /no active person/],
       [key, { ifNoneMatch: null }, /If-Match/],
       [key, { contentType: 'text/plain' }, /text\/csv/],

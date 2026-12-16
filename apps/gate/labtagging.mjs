@@ -268,7 +268,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     let entry = helpers.get(bucket);
     if (!entry || now() - entry.at >= TTL_MS) {
       for (const [name, old] of helpers) if (name !== bucket && now() - old.at >= TTL_MS) helpers.delete(name);
-      const next = { at: now(), read: readHelpers(upstream, bucket, entry?.read) };
+      const next = { at: now(), read: readHelpers(upstream, bucket, entry?.read, log) };
       next.read.catch(() => { if (helpers.get(bucket) === next) helpers.delete(bucket); });
       helpers.set(bucket, next);
       entry = next;
@@ -384,10 +384,11 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (want.kind === 'tags' && want.code !== person.code) return { allow: true, rebuilt: request.key, ...view, media };
       if (want.kind === 'write') {
         if (!seen(want.deploymentID)) return deny('that upload is not one you were given');
-        const ok = await inMedia(bucket, (t) => !(uploads && t.ambiguous) && t.deployments.has(want.deploymentID)
-          && (!range || datedIn(t.photos, want.deploymentID, range)));
-        if (!ok) return deny('no public photo is in that upload');
+        const ok = await inMedia(bucket, (t) => !(uploads && t.ambiguous) && offeredIn(view, t.photos, want.deploymentID));
+        if (!ok) return deny('no photo of that upload is offered to you');
         const changed = await changedPhotos(upstream, bucket, request, want.deploymentID);
+        // The client reads the file again on a 412, as for one upstream refuses.
+        if (changed === CHANGED) return { ...deny(CHANGED), status: 412 };
         if (typeof changed === 'string') return deny(changed);
         const all = await inMedia(bucket, (t) => !(uploads && t.ambiguous)
           && [...changed].every((id) => sees(view, t.photos, id) && t.photos.get(id).deploymentID === want.deploymentID));
@@ -483,11 +484,11 @@ function sees({ uploads, range, helpers, code }, photos, id) {
 }
 
 /**
- * Whether helpers' tags files withdraw a photo from `code` (FORMAT.md, Lab
- * tagging): a Human tag by anyone else, or anyone else's file on that upload
- * that can't be read for what it tags.
+ * Whether helpers' tags files withdraw a photo of `deploymentID` from `code`
+ * (FORMAT.md, Lab tagging): a Human tag by anyone else in a file on that
+ * upload, or anyone else's file on it that can't be read for what it tags.
  */
-const withdrawn = ({ humans, unread }, code, id, deploymentID) => others(humans.get(id), code) || others(unread.get(deploymentID), code);
+const withdrawn = ({ humans, unread }, code, id, deploymentID) => others(humans.get(deploymentID)?.get(id), code) || others(unread.get(deploymentID), code);
 const others = (codes, code) => codes !== undefined && (codes.size > 1 || !codes.has(code));
 
 function some(values, test) {
@@ -495,9 +496,9 @@ function some(values, test) {
   return false;
 }
 
-/** Whether an upload has a photo taken in these dates. */
-function datedIn(photos, deploymentID, range) {
-  for (const photo of photos.values()) if (photo.deploymentID === deploymentID && within(range, photo.day)) return true;
+/** Whether an upload has a photo offered to this caller. */
+function offeredIn(view, photos, deploymentID) {
+  for (const [id, photo] of photos) if (photo.deploymentID === deploymentID && sees(view, photos, id)) return true;
   return false;
 }
 
@@ -594,8 +595,20 @@ async function readDeployments(upstream, bucket, name) {
  * column, undefined when there is none.
  */
 async function readTags(upstream, bucket, key) {
-  const bytes = await readObject(upstream, bucket, key, LAB_TAGS_MAX_BYTES);
-  return bytes ? parseTags(bytes) : bytes;
+  return (await getTags(upstream, bucket, key))?.file;
+}
+
+/** `{ file, etag }` of a tags file, `file` as readTags gives it and `etag` the version read; undefined when there is none. */
+async function getTags(upstream, bucket, key) {
+  const res = await upstream.send(upstream.url(bucket, key));
+  if (!res.ok) {
+    await discardBody(res);
+    if (res.status === 404) return undefined;
+    throw new Error(`GET ${bucket}/${key} → ${res.status}`);
+  }
+  const etag = entityTag(res.headers.get('etag'));
+  const bytes = await readCapped(res, LAB_TAGS_MAX_BYTES);
+  return { file: bytes && parseTags(bytes), etag };
 }
 
 /** A tags file's bytes as readTags gives them, null for ones that don't parse or lack a column. */
@@ -615,18 +628,19 @@ function parseTags(bytes) {
 /**
  * What an owner's helpers' tags files say of photos: `{ files, humans, unread }`.
  * `files` are by key in listing order, `{ entry, deploymentID, code, photos,
- * humans }`, with `entry` as listed, `photos` those its rows on its upload are
- * on and `humans` those it tags Human, both as packed; `photos` is null for a
- * file over the cap or that doesn't parse. `humans` has the codes that tagged
- * each photo Human, and `unread` the codes of unusable files by upload. A file
- * of `before`, an earlier read, with the same ETag isn't read again.
+ * humans }`, with `entry` as listed, and `photos` the photos its rows on its
+ * own upload are on and `humans` those of them it tags Human, both as packed.
+ * `photos` is null for a file readHelper couldn't read. `humans` has, by
+ * upload, the codes that tagged each photo Human, and `unread`, by upload, the
+ * codes of files that couldn't be read. A file of `before`, an earlier read,
+ * that was read and has the same ETag isn't read again.
  */
-async function readHelpers(upstream, bucket, before) {
+async function readHelpers(upstream, bucket, before, log) {
   const known = (await before?.catch(() => null))?.files;
   const listed = (await upstream.listAll(bucket, TAGS_PREFIX)).filter((entry) => LAB_TAGS_KEY.test(entry.key));
   const read = await mapLimited(listed, 8, (entry) => {
     const old = known?.get(entry.key);
-    return old?.entry.etag === entry.etag ? { ...old, entry } : readHelper(upstream, bucket, entry);
+    return old?.photos && old.entry.etag === entry.etag ? { ...old, entry } : readHelper(upstream, bucket, entry, log);
   });
   const files = new Map(read.map((file) => [file.entry.key, file]));
   const humans = new Map();
@@ -634,25 +648,40 @@ async function readHelpers(upstream, bucket, before) {
   const add = (map, key, code) => map.set(key, (map.get(key) ?? new Set()).add(code));
   for (const file of files.values()) {
     if (!file.photos) add(unread, file.deploymentID, file.code);
-    for (const id of file.humans) add(humans, id, file.code);
+    if (!file.humans.size) continue;
+    if (!humans.has(file.deploymentID)) humans.set(file.deploymentID, new Map());
+    for (const id of file.humans) add(humans.get(file.deploymentID), id, file.code);
   }
   return { files, humans, unread };
 }
 
-async function readHelper(upstream, bucket, entry) {
+/**
+ * One helper's tags file for readHelpers, read as the version listed. One that
+ * storage refuses, that is over the cap or doesn't parse, or that is another
+ * version on a second look too, has `photos` null and is read again next time.
+ */
+async function readHelper(upstream, bucket, entry, log) {
   const [, deploymentID, code] = LAB_TAGS_KEY.exec(entry.key);
-  const file = await readTags(upstream, bucket, entry.key);
-  const photos = file === null ? null : new Set();
-  const humans = new Set();
-  if (file) {
-    const { rows, at } = file;
-    const type = file.header.indexOf('observationType');
-    for (const cells of rows) {
-      if (!MEDIA_ID.test(cells[at.mediaID])) continue;
-      const id = packed(cells[at.mediaID]);
-      if (cells[at.deploymentID] === deploymentID) photos.add(id);
-      if (cells[type] === 'human') humans.add(id);
+  const unread = { entry, deploymentID, code, photos: null, humans: new Set() };
+  let got;
+  for (let look = 0; look < 2 && !(got?.etag && got.etag === entityTag(entry.etag)); look += 1) {
+    try {
+      got = await getTags(upstream, bucket, entry.key);
+    } catch (err) {
+      log(`${bucket}/${entry.key} could not be read`, err);
+      return unread;
     }
+  }
+  if (!(got?.etag && got.etag === entityTag(entry.etag)) || !got.file) return unread;
+  const { rows, at, header } = got.file;
+  const type = header.indexOf('observationType');
+  const photos = new Set();
+  const humans = new Set();
+  for (const cells of rows) {
+    if (cells[at.deploymentID] !== deploymentID || !MEDIA_ID.test(cells[at.mediaID])) continue;
+    const id = packed(cells[at.mediaID]);
+    photos.add(id);
+    if (cells[type] === 'human') humans.add(id);
   }
   return { entry, deploymentID, code, photos, humans };
 }
@@ -672,18 +701,28 @@ async function mapLimited(items, limit, fn) {
   return out;
 }
 
+// changedPhotos' refusal of a save whose If-Match names a version that isn't stored.
+const CHANGED = 'that tags file changed since it was read';
+
 /**
- * The photos a save of `deploymentID`'s tags file changes rows on, as packed,
- * against the file stored now: each row added, changed or taken away, a row on
- * no photo of that upload counting as NO_PHOTO. Rows compare by column name,
+ * The photos a save of `deploymentID`'s tags file changes rows on, as packed:
+ * each row added, changed or taken away, a row on no photo of that upload
+ * counting as NO_PHOTO. A replace is compared with the version its If-Match
+ * names, CHANGED when that isn't the one stored; a create, which upstream
+ * refuses over an existing file, with no rows. Rows compare by column name,
  * so a reordered header changes nothing. A refusal when either file can't be
  * read as a tags file.
  */
-async function changedPhotos(upstream, bucket, { key, body }, deploymentID) {
+async function changedPhotos(upstream, bucket, { key, body, ifMatch }, deploymentID) {
   const next = parseTags(Buffer.concat(body ?? []));
   if (!next) return 'a tags file is CSV with deploymentID and mediaID columns';
-  const stored = await readTags(upstream, bucket, key);
-  if (stored === null) return 'the tags file stored there is unusable';
+  let stored;
+  if (ifMatch !== null) {
+    const got = await getTags(upstream, bucket, key);
+    if (!got?.etag || got.etag !== entityTag(ifMatch)) return CHANGED;
+    if (!got.file) return 'the tags file stored there is unusable';
+    stored = got.file;
+  }
   const columns = [...new Set([...next.header, ...(stored?.header ?? [])])];
   const lineOf = ({ header }) => {
     const where = columns.map((c) => header.indexOf(c));
@@ -828,9 +867,8 @@ function interned() {
 
 /**
  * The photos others may see: `{ photos: mediaID → { name, deploymentID, day },
- * deployments, ambiguous }`, with `day` dayOf its `timestamp`, `deployments`
- * those that hold one, and
- * `ambiguous` whether any photo has two public rows. Null, a refusal of every
+ * ambiguous }`, with `day` dayOf its `timestamp`, and `ambiguous` whether any
+ * photo has two public rows. Null, a refusal of every
  * photo in that bucket, stands for a file over the cap or one that does not
  * parse. Only a public row stored under its own `Media/<mediaID>/` counts,
  * never a copy from a share, and not when any other row of that photo doesn't.
@@ -839,7 +877,7 @@ async function readMedia(upstream, bucket) {
   const res = await upstream.send(upstream.url(bucket, 'media.csv'));
   if (!res.ok) {
     await discardBody(res);
-    if (res.status === 404) return { photos: new Map(), deployments: new Set() };
+    if (res.status === 404) return { photos: new Map() };
     throw new Error(`GET ${bucket}/media.csv → ${res.status}`);
   }
   const photos = new Map();
@@ -866,5 +904,5 @@ async function readMedia(upstream, bucket) {
   });
   if (!parsed) return null;
   for (const id of hidden) photos.delete(id);
-  return { photos, deployments: new Set([...photos.values()].map((photo) => photo.deploymentID)), ambiguous };
+  return { photos, ambiguous };
 }
