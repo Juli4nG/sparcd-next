@@ -1,3 +1,5 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   Bucket,
@@ -20,6 +22,7 @@ import { saveTags } from '../src/data/card';
 import { readHelpers } from '../src/data/helpers';
 import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, rememberLink, shareEnded, sharedSummaries } from '../src/data/share';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
+import { ShareButton } from '../src/tag/Share';
 
 const lab: Lab = { title: 'Example Lab', timeZone: 'America/Phoenix', shareLicenses: [] };
 const about = { personName: 'Ana', lab };
@@ -56,6 +59,14 @@ async function tamper<T extends 'deployments' | 'media'>(url: string, table: T, 
   await ana.bucket.putText(key, serializeTable(table, change(parseTable(table, (await ana.bucket.getText(key))!))));
 }
 const helper = (code: string): Session => ({ ...ana, name: code, code, bucket: ana.bucket.other(`sparcd-next-${code}`) });
+
+describe('the Share button', () => {
+  it('is offered to someone who may make links, and to no one else', () => {
+    const button = (canShare: boolean) => renderToStaticMarkup(createElement(ShareButton, { session: { ...ana, canShare }, about, deployment }));
+    expect(button(true)).toMatch(/<button[^>]*>Share<\/button>/);
+    expect(button(false)).toBe('');
+  });
+});
 
 describe('a share link', () => {
   it('opens as the shared upload, with who shared it and when the link ends', async () => {

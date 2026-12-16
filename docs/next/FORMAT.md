@@ -38,7 +38,7 @@ package files.
 ### The settings bucket
 
 ```
-lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites", "labTagging", "oldSparcdStorage" }
+lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites", "labTagging", "shareLinks", "oldSparcdStorage" }
 sites.csv       the site list people read
 species.json    the species list
 access/         gate only: people, their wrapped passwords and the exact site list. No person can read it.
@@ -65,7 +65,10 @@ access/         gate only: people, their wrapped passwords and the exact site li
 - `volunteerSites` is optional and defaults to `true`. `false` hides "Add a
   new site" in the Uploader.
 - `labTagging` is optional and defaults to `false`. `true` lets everyone in the
-  lab see and tag everyone's uploads (Lab tagging, below).
+  lab see and tag everyone's uploads (Lab tagging, below). Admins may either
+  way.
+- `shareLinks` is optional: `everyone`, the default, or `admins`, which lets
+  only the lab's admins make share links (Sharing, below).
 - `oldSparcdStorage` is optional: the https URL of an old SPARC'd storage
   server, such as `https://old.example.org`. When it's set, the Explorer offers
   to add that server's data, read in the browser with the person's old SPARC'd
@@ -429,6 +432,12 @@ package resource, and a bucket without it has no keys of its own yet.
 A share lets another volunteer tag one card without any access to the owner's
 bucket.
 
+lab.json's `shareLinks` says who may make one. With `admins`, the gate refuses
+a volunteer's writes of `shares.json` and `shared/` in their own bucket, and
+the Tagger offers Share only where `/-/whoami` says `canShare` (GATE.md). Links
+made before keep working until they expire, and helpers' tags still come back
+through them.
+
 `shares.json` holds the recipes:
 
 ```json
@@ -525,8 +534,9 @@ The owner's bucket holds one drop box file per helper per share:
 ## Lab tagging
 
 With lab.json's `labTagging` on, everyone who signs in can tag everyone's
-uploads, with nothing to share first. An upload appears for the others as soon
-as its rows are in the owner's package.
+uploads, with nothing to share first. The lab's admins can tag them either
+way. An upload appears for the others as soon as its rows are in the owner's
+package.
 
 - The gate lets lab members read the owner's three tables and public photos
   (GATE.md), so nothing is copied: no share package, no signed links, and no

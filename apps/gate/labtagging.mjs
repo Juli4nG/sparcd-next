@@ -1,7 +1,8 @@
 // Reads of another person's bucket, and the one write there besides a share's
-// tags file: lab tagging, while lab.json turns it on, and an admin's read of
-// any person's bucket. Everything else in another person's bucket stays
-// refused, or is left to dropbox.mjs.
+// tags file: lab tagging, for everyone while lab.json turns it on and for
+// admins always, and an admin's read of any person's bucket. Everything else
+// in another person's bucket stays refused, or is left to dropbox.mjs. Also
+// the gate's one reader of lab.json, so share links follow its `shareLinks`.
 
 import { LAB_TAGS_KEY, LAB_TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
 import { csvParser, csvRows, toCsv } from './csv.mjs';
@@ -27,7 +28,9 @@ const DEPLOYMENT_COLUMNS = ('deploymentID,locationID,locationName,latitude,longi
   + 'cameraHeading,detectionDistance,timestampIssues,baitUse,featureType,habitat,deploymentGroups,deploymentTags,'
   + 'deploymentComments').split(',');
 
-const OFF = { tagging: false };
+// No lab.json is every default; one that can't be read or used keeps both closed.
+const DEFAULTS = { tagging: false, shareLinks: 'everyone' };
+const OFF = { tagging: false, shareLinks: 'admins' };
 
 /** What lab tagging could allow this request, or null. */
 function wanted({ op, key, query }) {
@@ -59,7 +62,10 @@ function refuseUnguarded({ ifMatch, ifNoneMatch }) {
 export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now }) {
   let lab = null;
 
-  /** What lab.json says: `{ tagging, decimals }`. Unreadable, unparsable or out of range counts as off. */
+  /**
+   * What lab.json says: `{ tagging, decimals, shareLinks }`. Unreadable,
+   * unparsable or out of range counts as off, with share links for admins only.
+   */
   function settings() {
     if (!lab || now() - lab.at >= TTL_MS) {
       const entry = { at: now() };
@@ -115,12 +121,20 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     return newer !== null && test(newer);
   }
 
+  /** Whether this person may tag other people's uploads: everyone while lab.json turns lab tagging on, admins always. */
+  const mayTag = async (person) => person.admin === true || (await settings()).tagging;
+
   return {
-    settings,
+    mayTag,
     /** The gate just saw lab.json written. */
     forgetLab() { lab = null; },
     /** The gate just saw this bucket's media.csv written. */
     forgetMedia(bucket) { media.delete(bucket); },
+
+    /** Whether this person may make share links: `shares.json` and `shared/` in their own bucket. */
+    async mayShare(person) {
+      return person.admin === true || (await settings()).shareLinks !== 'admins';
+    },
 
     /**
      * Judges a request `decide` refused as another person's bucket. A refusal
@@ -135,7 +149,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         return people.get(owner) ? { allow: true } : deny('no person has that bucket');
       }
       const want = wanted(request);
-      if (!want || !(await settings()).tagging) return deny(NOT_YOURS);
+      if (!want || !(await mayTag(person))) return deny(NOT_YOURS);
       if (want.kind === 'write') {
         if (want.code !== person.code) return deny('lab tagging takes only your own tags');
         const refusal = refuseTagsFile(request, ['if-match', 'if-none-match'], LAB_TAGS_MAX_BYTES) ?? refuseUnguarded(request);
@@ -179,13 +193,13 @@ async function readLab(upstream, settingsBucket) {
   const res = await upstream.send(upstream.url(settingsBucket, 'lab.json'));
   if (!res.ok) {
     await discardBody(res);
-    if (res.status === 404) return OFF;
+    if (res.status === 404) return DEFAULTS;
     throw new Error(`GET ${settingsBucket}/lab.json → ${res.status}`);
   }
   const bytes = await readCapped(res, LAB_MAX_BYTES);
   try {
-    const { labTagging, sitePositionDecimals } = checkLab(bytes ?? Buffer.alloc(0));
-    return { tagging: labTagging === true, decimals: sitePositionDecimals };
+    const { labTagging, sitePositionDecimals, shareLinks = 'everyone' } = checkLab(bytes ?? Buffer.alloc(0));
+    return { tagging: labTagging === true, decimals: sitePositionDecimals, shareLinks };
   } catch {
     return OFF;
   }

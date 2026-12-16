@@ -93,6 +93,19 @@ describe('lab.json', () => {
     expect(JSON.parse(mergeLab(text, { ...form, labTagging: true }))).toEqual({ ...JSON.parse(text), labTagging: true });
   });
 
+  it('keeps share links for everyone unless told, and a stored choice exactly as stored', () => {
+    expect(form.shareLinks).toBe('everyone');
+    const admins = mergeLab(text, { ...form, shareLinks: 'admins' });
+    expect(JSON.parse(admins)).toEqual({ ...JSON.parse(text), shareLinks: 'admins' });
+    const stored = formOfLab(JSON.parse(admins));
+    expect(stored.shareLinks).toBe('admins');
+    expect(mergeLab(admins, stored)).toBe(admins);
+    expect(JSON.parse(mergeLab(admins, { ...stored, labTagging: true })).shareLinks).toBe('admins');
+    expect(JSON.parse(mergeLab(admins, { ...stored, shareLinks: 'everyone' })).shareLinks).toBe('everyone');
+    const everyone = text.replace('"other":1', '"other":1,"shareLinks":"everyone"');
+    expect(mergeLab(everyone, formOfLab(JSON.parse(everyone)))).toBe(everyone);
+  });
+
   it('adds, changes and drops rounding', () => {
     expect(JSON.parse(mergeLab(text, { ...form, decimals: 0 })).sitePositionDecimals).toBe(0);
     const exact = mergeLab(text, { ...form, decimals: null });

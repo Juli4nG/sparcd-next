@@ -97,7 +97,7 @@ test('health, whoami, and nothing else under /-/', async () => {
   assert.equal((await fetch(`${origin}/-/health`)).status, 200);
   const who = await call('GET', '/-/whoami');
   assert.deepEqual(JSON.parse(who.text), {
-    name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', admin: false,
+    name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', admin: false, canShare: true,
   });
   assert.equal((await call('GET', '/-/whoami', { password: `${pw.ana}x` })).status, 403);
   assert.equal((await call('GET', '/-/whoami', { who: 'zed', password: 'a-b-c-d' })).status, 403);
@@ -311,7 +311,7 @@ test('an admin reads and saves settings as the CLI does, guarded by the stored f
   assert.equal((await put('access%2Fpeople%2Fana.json', '{}', { 'if-none-match': '*' })).status, 404);
 });
 
-test('with lab tagging off, only an admin reads another bucket, as stored', async () => {
+test('with lab tagging off, only an admin reads another bucket, as stored, and tags there', async () => {
   for (const { id, body } of Object.values(photos)) {
     for (const name of ['thumb.jpg', 'view.jpg', 'IMG.JPG']) {
       await call('PUT', `/sparcd-next-dee/Media/${id}/${name}`, { who: 'dee', body, headers: { 'content-type': 'image/jpeg', 'if-none-match': '*' } });
@@ -322,7 +322,7 @@ test('with lab tagging off, only an admin reads another bucket, as stored', asyn
   }
   assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: false, people: [] });
   const forAdmin = (await asAdmin('GET', '/-/lab')).value;
-  assert.equal(forAdmin.tagging, false);
+  assert.equal(forAdmin.tagging, true);
   // Paused ones too, by name, without the admin's own.
   assert.deepEqual(forAdmin.people.map((p) => p.name), ['Ana', 'Ben', 'Dee D', 'Eve', 'Fay']);
   assert.deepEqual(forAdmin.people[2], { code: 'dee', name: 'Dee D', bucket: 'sparcd-next-dee' });
@@ -342,6 +342,8 @@ test('with lab tagging off, only an admin reads another bucket, as stored', asyn
   assert.equal(await presigned(thumb, 7200, 'cal'), 200);
   assert.equal(await presigned(thumb, 7201, 'cal'), 403);
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' })).status, 403);
+  assert.equal((await putTags('cal', `tags/${DEP}/cal.csv`, { 'if-none-match': '*' })).status, 200);
+  assert.equal((await putTags('cal', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' })).status, 403);
 });
 
 test('with lab tagging on, a lab member reads what is theirs to tag, and nothing else', async () => {
@@ -414,7 +416,6 @@ test("a lab member's own tags file, and a lost update is a 412", async () => {
     ['ben', 'observations.csv'], ['ben', `tags/${DEP}%2F..%2F..%2Fben.csv`], ['cal', `tags/${DEP}/ben.csv`]]) {
     assert.equal((await putTags(who, path, { 'if-none-match': '*' })).status, 403, `${who} ${path}`);
   }
-  assert.equal((await putTags('cal', `tags/${DEP}/cal.csv`, { 'if-none-match': '*' })).status, 200);
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' }, 'x', 'sparcd-next-eve')).status, 403);
   assert.equal((await putTags('ben', `tags/${DEP}/ben.csv`, { 'if-none-match': '*' }, 'x', 'sparcd-next-settings')).status, 403);
   assert.equal((await call('PUT', `/sparcd-next-dee/tags/${DEP}/ben.csv`, { who: 'ben', body: 'x', headers: { 'content-type': 'text/plain', 'if-none-match': '*' } })).status, 403);
@@ -425,4 +426,22 @@ test('turned off, lab tagging ends at once', async () => {
   await json('PUT', '/-/admin/settings/lab.json', { who: 'cal', body: '{"title":"t"}', headers: { ...JSON_HEADERS, 'if-match': lab.headers.get('etag') } });
   assert.equal((await call('GET', '/sparcd-next-dee/observations.csv', { who: 'ben' })).status, 403);
   assert.deepEqual((await json('GET', '/-/lab', { who: 'ben' })).value, { tagging: false, people: [] });
+});
+
+test('with share links kept to admins, a volunteer makes none, links made before still take tags back', async () => {
+  const id = 'k'.repeat(26);
+  await root.put('sparcd-next-dee', 'shares.json', JSON.stringify({ shares: [{ id, expiresAt: '2099-01-01T00:00:00Z' }] }), { contentType: 'application/json' });
+  const lab = await call('GET', '/-/admin/settings/lab.json', { who: 'cal' });
+  const saved = await json('PUT', '/-/admin/settings/lab.json', {
+    who: 'cal', body: '{"title":"t","shareLinks":"admins"}', headers: { ...JSON_HEADERS, 'if-match': lab.headers.get('etag') },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, false);
+  assert.equal((await asAdmin('GET', '/-/whoami')).value.canShare, true);
+  for (const key of ['shares.json', `shared/${id}/datapackage.json`]) {
+    assert.equal((await call('PUT', `/sparcd-next-dee/${key}`, { who: 'dee', body: '{}', headers: JSON_HEADERS })).status, 403, key);
+    assert.equal((await call('PUT', `/sparcd-next-cal/${key}`, { who: 'cal', body: '{}', headers: JSON_HEADERS })).status, 200, key);
+  }
+  assert.equal((await putTags('ben', `shared/${id}/tags/ben.csv`, {})).status, 200);
+  assert.equal((await call('GET', `/sparcd-next-dee/shared/${id}/tags/ben.csv`, { who: 'dee' })).text, 'observationID\n');
 });

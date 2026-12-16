@@ -1,7 +1,9 @@
 import { parseLab, type Lab } from '@sparcd/bucket';
 
+type ShareLinks = NonNullable<Lab['shareLinks']>;
+
 /** The part of lab.json this app edits. `decimals` is null when positions are exact. */
-export type LabForm = { title: string; timeZone: string; decimals: number | null; volunteerSites: boolean; labTagging: boolean };
+export type LabForm = { title: string; timeZone: string; decimals: number | null; volunteerSites: boolean; labTagging: boolean; shareLinks: ShareLinks };
 
 export const EMPTY_LAB = '{ "title": "", "timeZone": "America/Phoenix", "shareLicenses": [] }';
 
@@ -12,6 +14,7 @@ export function formOfLab(lab: Lab): LabForm {
     decimals: lab.sitePositionDecimals ?? null,
     volunteerSites: lab.volunteerSites ?? true,
     labTagging: lab.labTagging ?? false,
+    shareLinks: lab.shareLinks ?? 'everyone',
   };
 }
 
@@ -29,6 +32,7 @@ export function mergeLab(text: string, form: LabForm): string {
     ...(decimals !== sitePositionDecimals && decimals !== undefined && { sitePositionDecimals: decimals }),
     ...(form.volunteerSites !== before.volunteerSites && { volunteerSites: form.volunteerSites }),
     ...(form.labTagging !== before.labTagging && { labTagging: form.labTagging }),
+    ...(form.shareLinks !== before.shareLinks && { shareLinks: form.shareLinks }),
   };
   return JSON.stringify(next) === JSON.stringify(lab) ? text : `${JSON.stringify(next, null, 2)}\n`;
 }
@@ -42,6 +46,11 @@ export function labProblem(form: LabForm): string | null {
   }
   return null;
 }
+
+export const SHARE_LINKS: [ShareLinks, string][] = [
+  ['everyone', 'Everyone'],
+  ['admins', 'Admins only'],
+];
 
 /** About how far a rounded position can be off, from FORMAT.md's table in plain units. */
 export const ROUNDING: [number | null, string][] = [

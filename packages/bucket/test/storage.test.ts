@@ -25,6 +25,13 @@ describe('storage', () => {
     expect(req.headers.get('authorization')).toContain('Credential=ana/');
   });
 
+  it('carries whether this person may make share links; a gate that says nothing of it means yes', async () => {
+    expect((await signIn(gate, 'ana', 'pw')).canShare).toBe(true);
+    const who = { name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', admin: false, canShare: false };
+    vi.stubGlobal('fetch', async (req: Request) => (new URL(req.url).pathname === '/-/whoami' ? Response.json(who) : s3.fetch(req)));
+    expect((await signIn(gate, 'ana', 'pw')).canShare).toBe(false);
+  });
+
   it('reports a wrong password as a 403', async () => {
     s3.failures.push(403);
     await expect(signIn(gate, 'ana', 'nope')).rejects.toMatchObject({ name: 'S3Error', status: 403 });
@@ -33,7 +40,7 @@ describe('storage', () => {
   it('derives the session from config without a gate', async () => {
     const config: Config = { gate: false, endpoint: 'https://minio.example.org/', region: 'us-east-1', settingsBucket: 'sparcd-next-settings', bucketPrefix: 'sparcd-next-' };
     const session = await signIn(config, 'ana', 'secret');
-    expect([session.name, session.code, session.bucket.name]).toEqual(['ana', 'ana', 'sparcd-next-ana']);
+    expect([session.name, session.code, session.bucket.name, session.canShare]).toEqual(['ana', 'ana', 'sparcd-next-ana', true]);
     expect(s3.requests[0].url.href).toBe('https://minio.example.org/sparcd-next-ana?list-type=2&max-keys=1');
   });
 

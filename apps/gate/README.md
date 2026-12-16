@@ -4,8 +4,9 @@ A small SigV4 access proxy for object storage that has one key for a whole
 project. Each person signs in with their own login and password, and reaches
 only their own bucket `sparcd-next-<code>` plus the readable part of
 `sparcd-next-settings`. Into another person's bucket it lets through a helper's
-tags file for a live share and, with lab tagging on, the reads and the tags
-file that takes; an admin may read every person's bucket. The gate checks each request's
+tags file for a live share and, with lab tagging on or for an admin, the reads
+and the tags file that takes; an admin may read every person's bucket. A lab
+may keep share links to its admins. The gate checks each request's
 signature against the person's password, checks it against the rules, and
 signs it again with the project key, which never leaves the process.
 
@@ -19,7 +20,7 @@ layout is [`docs/next/FORMAT.md`](../../docs/next/FORMAT.md).
 | `namespace.mjs` | bucket guard, path parsing, response bucket checks |
 | `rules.mjs` | request → S3 operation, and the access table |
 | `dropbox.mjs` | tags back from a share, and the limits on any tags file |
-| `labtagging.mjs` | lab tagging and an admin's reads of other people's buckets |
+| `labtagging.mjs` | lab tagging, an admin's reads of other people's buckets, and who may make share links |
 | `admin.mjs` | the `/-/` endpoints, the admin ones included |
 | `settings.mjs` | checking and storing the lab's settings files |
 | `csv.mjs` | CSV rows in and out |

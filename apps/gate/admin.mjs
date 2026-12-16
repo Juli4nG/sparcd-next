@@ -73,12 +73,13 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
             bucket: ownBucket(person.code),
             settingsBucket,
             admin: person.admin === true,
+            canShare: await labTagging.mayShare(person),
           },
         };
       case 'lab': {
-        const { tagging } = await labTagging.settings();
+        const tagging = await labTagging.mayTag(person);
         const readable = people.all()
-          .filter((p) => p.code !== person.code && (person.admin === true || (tagging && p.status === 'active')))
+          .filter((p) => p.code !== person.code && tagging && (person.admin === true || p.status === 'active'))
           .map(({ code, name }) => ({ code, name, bucket: ownBucket(code) }))
           .sort((a, b) => a.name.localeCompare(b.name) || (a.code < b.code ? -1 : 1));
         return { status: 200, json: { tagging, people: readable } };
