@@ -8,7 +8,7 @@ import { addTag, incrementTag, NOTHING, removeTag, setCount as setTagCount, spec
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
-import { bigPrimary, dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
+import { bigPrimary, dialogOpen, focusRing, press, quietLink, type VideoHandle } from '@sparcd/auth-ui';
 import { AdjustPanel } from './AdjustPanel';
 import { BatchDialog } from './BatchDialog';
 import { BigPhoto } from './BigPhoto';
@@ -161,6 +161,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const undoFocus = useRef<number[]>([]);
   /** The button last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
   const clicked = useRef<Element | null>(null);
+  /** The open video's player; null on a photo, or on a video that can't play. */
+  const player = useRef<VideoHandle>(null);
   const latest = useRef(tags);
   useEffect(() => {
     latest.current = tags;
@@ -328,11 +330,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     // Space meant to play a video would otherwise press the button clicked last: the next photo or a species, tagging
     // the video unseen and moving past it. A button reached with Tab still takes Space and Enter.
     const fromClick = e.target === document.body || (!!clicked.current && e.target === clicked.current);
-    const video = current && isVideo(current) ? screen.current?.querySelector('video') : null;
-    if (e.key === ' ' && video && fromClick) {
+    if (e.key === ' ' && player.current && fromClick) {
       e.preventDefault();
-      if (video.paused) void video.play().catch(() => {});
-      else video.pause();
+      player.current.toggle();
       return;
     }
     if ((e.key === ' ' || e.key === 'Enter') && fromClick && e.target !== document.body) {
@@ -376,7 +376,15 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const photoPane = current && (
     <section key="photo" className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
       <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
-        <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} filter={photoFilter(brighten, adjust)} onShown={() => setLoaded(current.mediaID)} />
+        <BigPhoto
+          key={current.mediaID}
+          card={card}
+          photo={current}
+          alt={`${Word} ${no(focus)}`}
+          filter={photoFilter(brighten, adjust)}
+          player={player}
+          onShown={() => setLoaded(current.mediaID)}
+        />
         <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
         <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
 import { SPEEDS, bufferedEnd, controlsRect, formatTime, fractionAt, rememberSpeed, rememberedSpeed, speedLabel, stepSpeed } from './videoControls';
 
 const IDLE_MS = 2500;
@@ -13,13 +13,23 @@ const ring = 'focus-visible:outline focus-visible:outline-[3px] focus-visible:-o
 // An iPhone can't put a page element full screen, only the video itself, in its own player, and only once it has loaded.
 type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitSupportsFullscreen?: boolean };
 
+/** What a page may do to the player from its own keys. */
+export type VideoHandle = { toggle: () => void };
+
 /**
  * A video with its controls drawn over the bottom of the picture: play, a seek bar, speed and full screen. They show
  * while paused, while the mouse moves over it, while a key has focus on them, and for a while after a tap.
  * Arrow, Page, Home and End keys on the seek bar, Space there, and Space and Enter on its buttons stay with the player;
  * other keys go on to the page.
  */
-export function VideoPlayer({ src, poster, label, filter, onError }: { src: string; poster?: string; label: string; filter?: string; onError?: () => void }) {
+export function VideoPlayer({ src, poster, label, filter, onError, handle }: {
+  src: string;
+  poster?: string;
+  label: string;
+  filter?: string;
+  onError?: () => void;
+  handle?: Ref<VideoHandle>;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const video = useRef<IosVideo>(null);
   const [paused, setPaused] = useState(true);
@@ -86,6 +96,8 @@ export function VideoPlayer({ src, poster, label, filter, onError }: { src: stri
     } else if (v.paused || v.ended) void v.play().catch(() => {});
     else v.pause();
   };
+  // Playing the element directly would miss a reload under way, which only `toggle` knows of.
+  useImperativeHandle(handle, () => ({ toggle }));
   const seek = (to: number) => {
     const v = video.current!;
     if (!Number.isFinite(v.duration)) return;

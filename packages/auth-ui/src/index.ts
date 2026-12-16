@@ -55,5 +55,5 @@ export { GateSignIn } from './app/GateSignIn';
 export { Dialog, DialogHeader, dialogOpen } from './app/Dialog';
 export { SettingChoice } from './app/Settings';
 export { PawPads, PawTrail } from './app/Paw';
-export { VideoPlayer } from './app/VideoPlayer';
+export { VideoPlayer, type VideoHandle } from './app/VideoPlayer';
 export { bigPrimary, bigSecondary, focusRing, press, quietLink } from './app/look';

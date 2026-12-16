@@ -1,6 +1,7 @@
+import { createRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { VideoPlayer } from '../src/app/VideoPlayer';
+import { VideoPlayer, type VideoHandle } from '../src/app/VideoPlayer';
 import { rememberSpeed } from '../src/app/videoControls';
 
 // jsdom has no media playback, layout or full screen; these stand in for what the player reads.
@@ -232,6 +233,26 @@ it('pausing while a new link loads keeps it from playing on', () => {
   expect(video().paused).toBe(true);
   expect(proto.play).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+});
+
+it("a page's own key plays and pauses through the player, a new link loading included", () => {
+  const handle = createRef<VideoHandle>();
+  const { rerender, unmount } = render(<VideoPlayer src="a.mp4?sig=1" label="Video" handle={handle} />);
+  loaded();
+  act(() => handle.current!.toggle());
+  expect(video().paused).toBe(false);
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+  video().currentTime = 12;
+  rerender(<VideoPlayer src="a.mp4?sig=2" label="Video" handle={handle} />);
+  of(video()).paused = true;
+  video().currentTime = 0;
+  act(() => handle.current!.toggle());
+  act(() => void video().dispatchEvent(new Event('loadedmetadata')));
+  expect(video().currentTime).toBe(12);
+  expect(video().paused).toBe(true);
+  expect(proto.play).toHaveBeenCalledTimes(1);
+  unmount();
+  expect(handle.current).toBeNull();
 });
 
 it('on an iPhone hands the loaded video to its own player, and a refusal changes nothing', () => {
