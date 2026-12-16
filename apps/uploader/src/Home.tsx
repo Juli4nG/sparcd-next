@@ -12,7 +12,7 @@ const LISTS: { id: List; label: string }[] = [
 ];
 
 /** One row: the person's own upload, whose counts may still be on the way, or someone else's with `by` and `mine` set. */
-type Item = { deployment: Deployment; counts?: Counts; by?: LabMember; mine?: number; paused?: boolean };
+type Item = { deployment: Deployment; counts?: Counts; by?: LabMember; mine?: number; taggable?: boolean };
 
 const tagHref = ({ deployment: d, by }: Item) =>
   `${TAG_URL}#${by ? `lab=${encodeURIComponent(by.code)}/${encodeURIComponent(d.deploymentID)}` : `card=${encodeURIComponent(d.deploymentID)}`}`;
@@ -181,8 +181,8 @@ function Row({ item, columns, failed }: { item: Item; columns: List; failed: boo
   const count = (n: 'files' | 'tagged') => (c ? c[n].toLocaleString() : failed ? '' : '…');
   const left = c && c.files - c.tagged;
   const everyone = columns === 'everyone';
-  // Someone else's upload that's all tagged, none of it by this person, has nothing to open in the Tagger; a paused person's takes no tags.
-  const opens = !by || (!item.paused && (!!left || !!item.mine));
+  // Someone else's upload that's all tagged, none of it by this person, has nothing to open in the Tagger, nor has one they may not tag.
+  const opens = !by || (!!item.taggable && (!!left || !!item.mine));
   const cells = (
     <>
       <span className="max-sm:col-start-2 max-sm:row-start-1 font-mono text-detail text-ink tabular-nums">{d.deploymentID.slice(-10)}</span>

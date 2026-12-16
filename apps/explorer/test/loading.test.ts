@@ -78,6 +78,7 @@ function lab(members: { code: string; files: Record<string, string>; refused?: b
     bucket: own,
     settings,
     admin: false,
+    canUpload: true,
     signer: null as never,
     gate: async () => Response.json({ tagging: true, people: members.map((m) => ({ code: m.code, name: m.code, bucket: `sparcd-next-${m.code}` }) satisfies Omit<LabMember, 'bucket'> & { bucket: string }) }),
   };
@@ -92,6 +93,12 @@ describe('opening the lab', () => {
     expect(names(read.people)).toEqual(['ana', 'ben']);
     expect([read.failed, read.settings.lab.title, read.settings.species[0].name]).toEqual([[], 'Example Wildlife Lab', 'Bobcat']);
     expect(seen).toEqual(['1/2', '2/2']);
+  });
+
+  it('reads everyone /-/lab lists for a login that views an area and tags nothing', async () => {
+    const partner = { ...lab([{ code: 'ben', files: BEN }]), canUpload: false };
+    partner.gate = async () => Response.json({ tagging: false, people: [{ code: 'ben', name: 'ben', bucket: 'sparcd-next-ben' }] });
+    expect(names((await openLab(partner)).people)).toEqual(['ana', 'ben']);
   });
 
   it('keeps going when one package cannot be read, and names whose', async () => {

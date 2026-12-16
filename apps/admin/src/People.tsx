@@ -197,7 +197,9 @@ function AccessDialog({ person: p, areas, onSave, onClose }: { person: Person; a
   const [canUpload, setCanUpload] = useState(p.canUpload);
   const [seen, setSeen] = useState(p.areas);
   const [tags, setTags] = useState(p.areaAccess === 'tag');
-  const areaAccess = tags && seen.length ? 'tag' : 'view';
+  // A login that only views writes no tags, so tagging needs uploads on as well as an area.
+  const canTag = canUpload && seen.length > 0;
+  const areaAccess = tags && canTag ? 'tag' : 'view';
   const dirty = canUpload !== p.canUpload || areaAccess !== p.areaAccess || seen.join('\n') !== p.areas.join('\n');
   const gone = seen.filter((a) => !areas.some((x) => x.name === a));
   return (
@@ -212,7 +214,7 @@ function AccessDialog({ person: p, areas, onSave, onClose }: { person: Person; a
         With this off, the login only views data in the Explorer.
       </Check>
       <AreaPicker label="Also sees these areas" areas={areas} chosen={seen} onChange={setSeen} />
-      <Check label="Can tag them" checked={tags && seen.length > 0} disabled={!seen.length} onChange={setTags}>
+      <Check label="Can tag them" checked={areaAccess === 'tag'} disabled={!canTag} onChange={setTags}>
         Tags photos in other people's uploads in these areas, except photos marked as having people.
       </Check>
     </EditDialog>

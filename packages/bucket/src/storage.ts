@@ -250,6 +250,8 @@ export type Session = {
   settings: Bucket;
   /** May read every person's package and use the Admin app. Always false without a gate. */
   admin: boolean;
+  /** May upload, tag and share. False for a login that only views data (GATE.md, `canUpload`). */
+  canUpload: boolean;
   /** A signed call to one of the gate's own endpoints, such as `/-/lab`. */
   gate: (path: string, options?: SendOptions) => Promise<Response>;
   /** Signs requests as this sign-in, for the gate's extra upload ports. */
@@ -344,7 +346,7 @@ export async function signIn(config: Config, login: string, password: string): P
   login = login.trim().toLowerCase();
   password = password.trim();
   const connection = new Connection(config.endpoint, config.region, login, password);
-  let who: { name: string; code: string; bucket: string; settingsBucket: string; admin?: boolean };
+  let who: { name: string; code: string; bucket: string; settingsBucket: string; admin?: boolean; canUpload?: boolean };
   if (config.gate) {
     who = await (await ok(await connection.send('/-/whoami'))).json();
   } else {
@@ -357,6 +359,7 @@ export async function signIn(config: Config, login: string, password: string): P
     bucket: new Bucket(connection, who.bucket),
     settings: new Bucket(connection, who.settingsBucket),
     admin: who.admin === true,
+    canUpload: who.canUpload !== false,
     gate: async (path, options) => (config.gate ? connection.send(path, options) : new Response(null, { status: 404 })),
     signer: connection.aws,
   };

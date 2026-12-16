@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogHeader, Shell, bigPrimary, bigSecondary } from '@sparcd/auth-ui';
+import { Dialog, DialogHeader, EXPLORE_URL, Shell, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
 import { Home } from './Home';
 import { readLabUploadsOnce } from './lab';
 import { SendFlow } from './SendFlow';
@@ -40,7 +40,13 @@ export function App() {
     <Shell toolName="Uploader" busy={sending}>
       {(session, signOut) => (
         <>
-          {hash === '#send' ? <SendFlow session={session} onSending={setSending} onSignIn={signOut} /> : <Home session={session} lab={readLabUploadsOnce(session)} />}
+          {!session.canUpload ? (
+            <ViewOnly />
+          ) : hash === '#send' ? (
+            <SendFlow session={session} onSending={setSending} onSignIn={signOut} />
+          ) : (
+            <Home session={session} lab={readLabUploadsOnce(session)} />
+          )}
           {leaving && (
             <Dialog label="Stop uploading?" onClose={stay}>
               <DialogHeader title="Stop uploading?" onClose={stay} />
@@ -62,5 +68,19 @@ export function App() {
         </>
       )}
     </Shell>
+  );
+}
+
+/** A login that only views data (GATE.md, `canUpload`): no upload flow, one way to the data. */
+function ViewOnly() {
+  return (
+    <main className="max-w-[1040px] mx-auto px-4 py-6 sm:px-6 sm:py-8">
+      <p className="text-body text-ink" data-testid="view-only">
+        This login is for viewing the lab's data, not uploading.{' '}
+        <a href={EXPLORE_URL} className={`text-accent underline underline-offset-4 ${focusRing}`}>
+          Open the Explorer
+        </a>
+      </p>
+    </main>
   );
 }

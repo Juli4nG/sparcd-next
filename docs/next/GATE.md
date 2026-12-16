@@ -91,7 +91,7 @@ for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
 
   `tagging` says whether this person may tag what they read: `labTagging` is
   on, or they are an admin, or their `areas` aren't empty and their
-  `areaAccess` is `tag`.
+  `areaAccess` is `tag`, and in each case `canUpload` isn't `false`.
 
 Admin only; anyone else gets 403:
 

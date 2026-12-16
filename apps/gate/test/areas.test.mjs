@@ -300,6 +300,7 @@ describe('the endpoints', () => {
     const on = setup({ 'sparcd-next-settings/lab.json': '{"labTagging":true}' });
     const everyone = (await on.call('vic', 'lab')).json;
     assert.deepEqual([everyone.tagging, everyone.people.map((p) => p.code)], [true, ['ana', 'ben', 'cal', 'eve', 'pat']]);
+    assert.equal((await on.call('pat', 'lab')).json.tagging, false);
   });
 
   test('an admin sets access on add and edit, with areas from the lab’s list only', async () => {
