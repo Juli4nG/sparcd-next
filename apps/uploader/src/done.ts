@@ -1,5 +1,5 @@
 import { longDate } from './cardLine';
-import type { Outcome, Reason } from './send/send';
+import { mayGoLater, type Outcome, type Reason } from './send/send';
 import { files, tally, uploadedLine, uploadedOf, wasWere, type Tally } from './send/words';
 
 /** A sentence, and the files it is about. */
@@ -36,7 +36,6 @@ const WHY: [Reason, (names: string[]) => string][] = [
   ['notCleaned', (n) => `${counted(n)} couldn’t be cleaned of ${one(n) ? 'its' : 'their'} camera data, so ${one(n) ? 'it wasn’t' : 'they weren’t'} uploaded.`],
   ['tooBig', (n) => `${counted(n)} ${one(n) ? 'is' : 'are'} too big to upload (over 256 MB).`],
 ];
-const RETRY = new Set<Reason>(['connection', 'unreadable']);
 
 /** What the Done screen says. `site` is the name of the site the volunteer chose. */
 export function doneWords(o: Outcome, cardNames: string[], site: string): DoneWords {
@@ -82,7 +81,7 @@ export function doneWords(o: Outcome, cardNames: string[], site: string): DoneWo
     here: ok ? files(here) : undefined,
     failed,
     notes,
-    retry: o.failed.some((f) => RETRY.has(f.reason)),
+    retry: o.failed.some((f) => mayGoLater(f.reason)),
     tagID: o.cardHasPhotos ? o.deploymentID : elsewhere.length === 1 ? elsewhere[0].deploymentID : undefined,
   };
 }

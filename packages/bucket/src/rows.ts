@@ -12,6 +12,27 @@ export const isShared = (d: Deployment): boolean => /(^|\|)\s*share:/.test(d.dep
 /** The day an upload shows: the one its volunteer gave, which ends its ID. A copy from a share has its last photo's day. */
 export const uploadDay = (d: Deployment): string => (isShared(d) ? d.deploymentEnd.slice(0, 10) : d.deploymentID.slice(-10));
 
+const UPLOADING = /^uploading:(\d+)$/;
+
+/** The `n` of an upload's `uploading:<n>` tag: the photos and videos it should end up with, while one of its runs hasn't finished. */
+export function uploadingCount(d: Deployment): number | undefined {
+  for (const tag of (d.deploymentTags ?? '').split('|')) {
+    const m = UPLOADING.exec(tag.trim());
+    if (m) return Number(m[1]);
+  }
+  return undefined;
+}
+
+/** `deploymentTags` with `uploading:<n>` in place of any it had, or none when `n` is undefined. The other tags stay as they are. */
+export function withUploading(tags = '', n?: number): string {
+  const rest = tags
+    .split('|')
+    .filter((t) => !UPLOADING.test(t.trim()))
+    .join('|')
+    .trim();
+  return n === undefined ? rest : rest ? `${rest} | uploading:${n}` : `uploading:${n}`;
+}
+
 /** By the day shown, then by the last photo. */
 export const newestFirst = (a: Deployment, b: Deployment): number =>
   uploadDay(b).localeCompare(uploadDay(a)) || instant(b.deploymentEnd) - instant(a.deploymentEnd);
@@ -116,6 +137,7 @@ export function shareTables(rows: PackageRows, share: ShareRecipe): PackageRows 
         coordinateUncertainty: '8000',
         locationName: '',
         deploymentGroups: d.deploymentGroups ? `${d.deploymentGroups} | ${group}` : group,
+        deploymentTags: withUploading(d.deploymentTags),
       })),
     media: rows.media
       .filter((m) => ids.has(m.deploymentID) && m.filePublic === 'true' && !human.has(m.mediaID))

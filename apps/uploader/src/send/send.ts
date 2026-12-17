@@ -1,6 +1,5 @@
 import {
   S3Error,
-  mergeDeployments,
   mergeMedia,
   readTable,
   savePackage,
@@ -13,7 +12,7 @@ import {
 import type { ReadResult } from '../workers/photo.worker';
 import { byteBudget } from './budget';
 import { NOT_CLEANED } from './mp4';
-import { deploymentRow, keysOf, mediaRow, planSend, toPhotos, type Photo, type PhotoKeys } from './photos';
+import { keysOf, mediaRow, planSend, toPhotos, uploadDeployments, type Photo, type PhotoKeys } from './photos';
 import { createPool, type Pool } from './pool';
 import { openShards, type Shards } from './shards';
 import { isVideo, mediaTypeOf, type CardFile } from './scan';
@@ -66,6 +65,8 @@ export type Progress =
  * - `tooBig`: over MAX_FILE_BYTES, never read.
  */
 export type Reason = 'connection' | 'unreadable' | 'damaged' | 'notCleaned' | 'tooBig';
+
+export const mayGoLater = (r: Reason) => r === 'connection' || r === 'unreadable';
 
 export type Failure = { name: string; reason: Reason };
 
@@ -165,6 +166,8 @@ export async function sendCard(job: Job): Promise<Outcome> {
   const { session } = job;
   let details: Details | undefined;
   void job.details.then((d) => (details = d));
+  /** Until the run is at its last saves, details that come in save the upload's row at once. */
+  let early = false;
   const shards = await openShards(session);
   const pool = createPool();
   job.signal.addEventListener('abort', pool.close);
@@ -204,28 +207,29 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const progress = (phase: 'sending' | 'waiting') => job.onProgress({ phase, done, failed: failed.length, already, total, startedAt, sentBefore });
     progress('sending');
 
+    /** The photos and videos this run means to put in the upload: what the count in its row is made of. */
+    const planned = [...plan.rowOnly, ...plan.send.map((s) => s.photo)];
     let saving: Promise<unknown> = Promise.resolve();
     let wrote = false;
-    const save = (photos: Photo[]): Promise<PackageRows> => {
+    /** A save of this run's went through, so the package describes at least one upload. */
+    let opened = false;
+    /** `finished` on the run's last save, once nothing it planned could still go on another try. */
+    const save = (photos: Photo[], finished = false): Promise<PackageRows> => {
       const { site, deploymentID, comments } = details!;
       const rows = photos.map((p) => mediaRow(p, deploymentID));
       wrote ||= rows.length > 0;
       for (const r of rows) job.mine.add(r.mediaID);
-      const changes: Changes = rows.length
-        ? {
-            // Another tab may have stored some of these photos since the plan; their rows stay, and only the rest shape the deployment.
-            deployments: (d, media) => {
-              const have = new Set(media.map((m) => m.mediaID));
-              const added = rows.filter((r) => !have.has(r.mediaID));
-              if (!added.length) return d;
-              return mergeDeployments(d, [{ ...deploymentRow(site, deploymentID, added, cameraModel), deploymentComments: comments }], 'widen');
-            },
-            media: (m) => mergeMedia(m, rows),
-          }
-        : {};
-      const saved = saving.then(() => {
+      const upload = { site, deploymentID, comments, cameraModel, added: rows, planned: planned.map((p) => mediaRow(p, deploymentID)), finished };
+      const changes: Changes = {
+        // Another tab may have stored some of these photos since the plan; their rows stay, and only the rest count here.
+        deployments: (d, media) => uploadDeployments(d, media, upload),
+        media: rows.length ? (m) => mergeMedia(m, rows) : undefined,
+      };
+      const saved = saving.then(async () => {
         job.signal.throwIfAborted();
-        return savePackage(session.bucket, changes, { personName: session.name, lab: job.lab });
+        const written = await savePackage(session.bucket, changes, { personName: session.name, lab: job.lab });
+        opened = true;
+        return written;
       });
       // The chain only keeps the saves in order; each caller gets its own save's result.
       saving = saved.catch(() => {});
@@ -290,6 +294,12 @@ export async function sendCard(job: Job): Promise<Outcome> {
       }
     };
 
+    // The upload's row and its count go before its photos, or as soon as the details are in, so a run cut short still
+    // says how many photos it had. A run already at its last saves leaves the row to them.
+    early = planned.length > 0;
+    const first = job.details.then(() => (early ? save([]) : undefined)).catch(() => {});
+    if (details) await first;
+
     let next = 0;
     let failure: unknown;
     const lane = async () => {
@@ -314,13 +324,14 @@ export async function sendCard(job: Job): Promise<Outcome> {
       failPhoto(photo, 'connection');
       settle(photo);
     }
+    early = false;
     progress('waiting');
     details = await unlessAborted(job.details, job.signal);
     const { deploymentID } = details;
     for (let i = 0; i < pending.length; i += CHECKPOINT_EVERY) await save(pending.slice(i, i + CHECKPOINT_EVERY));
-    // The last save rewrites datapackage.json, repairing an earlier interrupted
-    // write. A bucket with no photo rows at all has no package to describe yet.
-    const saved = wrote || known.size ? await save([]) : null;
+    // The last save rewrites datapackage.json, repairing an earlier interrupted write, and takes the count away once
+    // nothing planned could still go. A bucket with no rows at all has no package to describe yet.
+    const saved = opened || known.size ? await save([], ![...failedIDs.values()].some(mayGoLater)) : null;
     const t2 = performance.now();
     const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
     const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));
@@ -344,6 +355,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
       timings: { readMs: t1 - t0, sendMs: t2 - t1, totalMs: t2 - t0 },
     };
   } finally {
+    early = false;
     pool.close();
   }
 }

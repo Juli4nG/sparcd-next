@@ -2,10 +2,13 @@ import {
   ESTIMATED_TIME_COMMENT,
   cameraTime,
   estimateTimes,
+  mergeDeployments,
   originalKey,
   thumbKey,
   timeRange,
+  uploadingCount,
   viewKey,
+  withUploading,
   type Deployment,
   type Media,
   type Site,
@@ -82,6 +85,35 @@ export const mediaRow = (p: Photo, deploymentID: string): Media => ({
   fileMediatype: mediaTypeOf(p.file.name),
   mediaComments: p.estimated ? ESTIMATED_TIME_COMMENT : '',
 });
+
+/** One save of an upload's run: `added` are the media rows it adds, `planned` the rows the run plans for the upload, `added` among them. */
+export type UploadSave = { site: Site; deploymentID: string; comments: string; cameraModel?: string; added: Media[]; planned: Media[]; finished: boolean };
+
+/**
+ * deployments.csv as one save of an upload leaves it; `media` is media.csv before the save. Until the run is `finished`, the
+ * upload's row says in `uploading:<n>` how many photos and videos it should end up with: those it has and those planned it
+ * doesn't have yet, or the larger count another run wrote. Its dates take in the planned ones too. Once finished, the tag goes
+ * and the dates are its photos' own. A row no photo ended up in goes too, unless it's the only one: a package describes at
+ * least one deployment.
+ */
+export function uploadDeployments(deployments: Deployment[], media: Media[], u: UploadSave): Deployment[] {
+  const have = new Set(media.map((m) => m.mediaID));
+  const here = media.filter((m) => m.deploymentID === u.deploymentID);
+  const old = deployments.find((d) => d.deploymentID === u.deploymentID);
+  const fresh = (rows: Media[]) => ({ ...deploymentRow(u.site, u.deploymentID, rows, u.cameraModel), deploymentComments: u.comments });
+  if (u.finished) {
+    const landed = [...here, ...u.added.filter((m) => !have.has(m.mediaID))];
+    if (!old) return landed.length ? [...deployments, fresh(landed)] : deployments;
+    const others = deployments.filter((d) => d !== old);
+    if (!landed.length) return others.length ? others : [{ ...old, deploymentTags: withUploading(old.deploymentTags) }];
+    const [deploymentStart, deploymentEnd] = timeRange(landed.map((m) => m.timestamp));
+    return [...others, { ...old, deploymentStart, deploymentEnd, deploymentTags: withUploading(old.deploymentTags) }];
+  }
+  const span = [...here, ...u.planned.filter((m) => !have.has(m.mediaID))];
+  if (!span.length) return deployments;
+  const n = Math.max(span.length, (old && uploadingCount(old)) ?? 0);
+  return mergeDeployments(deployments, [fresh(span)], 'widen').map((d) => (d.deploymentID === u.deploymentID ? { ...d, deploymentTags: withUploading(d.deploymentTags, n) } : d));
+}
 
 export function deploymentRow(site: Site, deploymentID: string, rows: Media[], cameraModel = ''): Deployment {
   const [deploymentStart, deploymentEnd] = timeRange(rows.map((r) => r.timestamp));

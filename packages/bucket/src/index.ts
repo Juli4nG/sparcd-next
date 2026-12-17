@@ -40,6 +40,8 @@ export {
   isShared,
   uploadDay,
   newestFirst,
+  uploadingCount,
+  withUploading,
   mergeDeployments,
   mergeMedia,
   replaceObservations,

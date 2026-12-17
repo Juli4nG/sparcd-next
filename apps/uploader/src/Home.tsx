@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { PawTrail, TAG_URL, bigPrimary, focusRing } from '@sparcd/auth-ui';
-import { newestFirst, uploadDay, type Deployment, type LabMember, type Session } from '@sparcd/bucket';
+import { newestFirst, uploadDay, uploadingCount, type Deployment, type LabMember, type Session } from '@sparcd/bucket';
 import { rangeOf } from './cardLine';
 import type { LabUploads } from './lab';
 import { readUploads, type Counts } from './uploads';
@@ -115,7 +115,7 @@ export function Home({ session, lab: reading }: { session: Session; lab: Promise
             <ul className="divide-y divide-rule">
               {items.map((i) => (
                 <li key={tagHref(i)} data-testid={i.by ? 'lab-row' : 'upload-row'}>
-                  <Row item={i} columns={list} failed={failed} />
+                  <Row item={i} columns={list} failed={failed} admin={session.admin} />
                 </li>
               ))}
             </ul>
@@ -175,12 +175,22 @@ function NoUploads({ onEveryone }: { onEveryone: () => void }) {
   );
 }
 
-function Row({ item, columns, failed }: { item: Item; columns: List; failed: boolean }) {
+function Row({ item, columns, failed, admin }: { item: Item; columns: List; failed: boolean; admin: boolean }) {
   const { deployment: d, counts: c, by } = item;
   const range = rangeOf(d.deploymentGroups);
   const count = (n: 'files' | 'tagged') => (c ? c[n].toLocaleString() : failed ? '' : '…');
   const left = c && c.files - c.tagged;
   const everyone = columns === 'everyone';
+  // An upload whose run hasn't finished, as its uploader and admins see it.
+  const expected = !by || admin ? uploadingCount(d) : undefined;
+  const soFar = c && expected !== undefined && (
+    <>
+      <span className="whitespace-nowrap">
+        {c.files.toLocaleString()} of {expected.toLocaleString()}
+      </span>{' '}
+      uploaded
+    </>
+  );
   // Someone else's upload that's all tagged, none of it by this person, has nothing to open in the Tagger, nor has one they may not tag.
   const opens = !by || (!!item.taggable && (!!left || !!item.mine));
   const cells = (
@@ -197,12 +207,17 @@ function Row({ item, columns, failed }: { item: Item; columns: List; failed: boo
         {!!item.mine && (
           <span className="max-sm:col-span-2 max-sm:row-start-4 block truncate text-small font-[600] text-ink">You tagged {item.mine.toLocaleString()} here</span>
         )}
+        {soFar && <span className="sm:hidden max-sm:col-span-2 block text-small text-warn tabular-nums">{soFar}</span>}
       </span>
       {everyone && <span className={`max-sm:hidden truncate text-body text-ink ${by ? '' : 'font-[600]'}`}>{by ? by.name : 'You'}</span>}
-      <span className="max-sm:hidden text-right text-detail text-ink tabular-nums">
-        {count('files')}
-        <span className="sr-only"> {c?.videos ? 'photos and videos' : 'photos'}</span>
-      </span>
+      {soFar ? (
+        <span className="max-sm:hidden text-right text-detail text-warn tabular-nums">{soFar}</span>
+      ) : (
+        <span className="max-sm:hidden text-right text-detail text-ink tabular-nums">
+          {count('files')}
+          <span className="sr-only"> {c?.videos ? 'photos and videos' : 'photos'}</span>
+        </span>
+      )}
       {/* As the Tagger's list shows it. */}
       <span className="max-sm:col-start-2 max-sm:row-start-2 flex flex-col gap-1 max-sm:items-end">
         <span className={`text-detail tabular-nums whitespace-nowrap ${left === 0 && c?.files ? 'text-ok' : 'text-ink'}`}>

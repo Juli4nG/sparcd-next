@@ -1,4 +1,4 @@
-import { S3Error, helperObservations, limited, parseSpecies, readLab, readPackageCached, type Deployment, type LabMember, type Session } from '@sparcd/bucket';
+import { S3Error, helperObservations, limited, parseSpecies, readLab, readPackageCached, uploadingCount, type Deployment, type LabMember, type Session } from '@sparcd/bucket';
 import { ownUploads, type Counts } from './uploads';
 
 /**
@@ -47,8 +47,8 @@ export async function readLabUploads(session: Session): Promise<LabUploads> {
         if (tagged.has(m.mediaID)) u.counts.tagged++;
         if (mine.has(m.mediaID)) u.mine++;
       }
-      // An upload still being written has its deployment before any of its photos.
-      return [...list.values()].filter((u) => u.counts.files > 0);
+      // An upload still being written has its deployment before any of its photos. An admin sees it with its count.
+      return [...list.values()].filter((u) => u.counts.files > 0 || (session.admin && uploadingCount(u.deployment) !== undefined));
     } catch {
       failed.push(by);
       return [];

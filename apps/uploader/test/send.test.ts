@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { S3Error, type Session } from '@sparcd/bucket';
+import { S3Error, parseTable, uploadingCount, type Session } from '@sparcd/bucket';
 import { FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard, type Failure, type Progress } from '../src/send/send';
 
 const sha = (name: string) => createHash('sha256').update(name).digest('hex');
@@ -125,6 +125,9 @@ function sendLater(session: Session, files = card) {
 
 const at = (path: string, name = path.split('/').pop()!) => ({ path, file: new File([name], name) });
 const rows = (store: Map<string, string>) => store.get('media.csv')!.trim().split('\n').slice(1);
+const deployments = (store: Map<string, string>) => parseTable('deployments', store.get('deployments.csv') ?? '');
+/** The upload's `uploading:` count as stored, undefined without one. */
+const countOf = (store: Map<string, string>, id = 'x_2026-11-17') => uploadingCount(deployments(store).find((d) => d.deploymentID === id)!);
 const byName = (failed: Failure[]) => [...failed].sort((a, b) => a.name.localeCompare(b.name));
 
 beforeEach(() => {
@@ -179,11 +182,21 @@ describe('sendCard', () => {
     expect(outcome.failed).toEqual([{ name: 'MISC/BAD.JPG', reason: 'damaged' }]);
   });
 
-  it('finishes without writing a package when a fresh bucket gets no usable photo', async () => {
+  it('keeps a fresh bucket’s one upload row, without its count, when no photo was usable, so the package stays whole', async () => {
     const { store, session } = fakeSession();
     const outcome = await send(session, 'x_2026-11-17', card.filter((c) => c.file.name === 'BAD.JPG'));
     expect(outcome.failed).toEqual([{ name: 'BAD.JPG', reason: 'damaged' }]);
     expect(outcome.cardHasPhotos).toBe(false);
+    expect(deployments(store).map((d) => [d.deploymentID, d.deploymentTags])).toEqual([['x_2026-11-17', '']]);
+    expect(rows(store)).toEqual([]);
+    expect(store.has('datapackage.json')).toBe(true);
+  });
+
+  it('finishes without writing a package when nothing in the folder could be read', async () => {
+    const { store, session } = fakeSession();
+    locked.add('LOCKED.JPG');
+    const outcome = await send(session, 'x_2026-11-17', [at('DCIM/LOCKED.JPG')]);
+    expect(outcome.failed).toEqual([{ name: 'LOCKED.JPG', reason: 'unreadable' }]);
     expect([...store.keys()]).toEqual([]);
   });
 
@@ -291,9 +304,8 @@ describe('sendCard', () => {
       await putCached(key, text, value);
     };
     await send(session, 'x_2026-11-17', Array.from({ length: 60 }, (_, i) => sized(`IMG_${i}.JPG`, 1)));
-    expect(saves[0]).toBe(FIRST_CHECKPOINT);
-    // Then nothing until the end, with 60 photos.
-    expect(new Set(saves)).toEqual(new Set([FIRST_CHECKPOINT, 60]));
+    // The upload's row comes first, with the package's empty tables; then nothing until the end, with 60 photos.
+    expect(saves).toEqual([0, FIRST_CHECKPOINT, 60]);
     expect(store.get('media.csv')!.trim().split('\n')).toHaveLength(61);
   });
 
@@ -503,5 +515,132 @@ describe('sendCard', () => {
     expect(refused).toBeGreaterThan(1);
     expect(outcome.failed).toEqual([]);
     expect(rows(store)).toHaveLength(60);
+  });
+});
+
+describe('the count in an upload’s row', () => {
+  /** What each write of deployments.csv said the upload's count was, and how many photo files were stored by then. */
+  const watch = (session: Session, store: Map<string, string>) => {
+    const writes: { puts: number; count?: number }[] = [];
+    const { putCached } = session.bucket;
+    session.bucket.putCached = async (key, text, value) => {
+      await putCached(key, text, value);
+      if (key === 'deployments.csv') writes.push({ puts: puts.length, count: countOf(store) });
+    };
+    return writes;
+  };
+
+  it('is written before the first photo goes: the photos the upload has, and those this run plans for it', async () => {
+    const { store, session } = fakeSession();
+    await send(session, 'x_2026-11-17', [at('DCIM/IMG_0.JPG')]);
+    // IMG_3's files are stored but it has no row, as when a run stopped before saving it.
+    for (const name of ['IMG_3.JPG', 'thumb.jpg', 'view.jpg']) stored.add(`Media/${sha('IMG_3.JPG')}/${name}`);
+    locked.add('LOCKED.JPG');
+    puts.length = 0;
+    const writes = watch(session, store);
+    const same = (path: string) => ({ path, file: new File(['IMG_1.JPG'], 'IMG_1.JPG') });
+    const outcome = await send(session, 'x_2026-11-17', [
+      at('DCIM/IMG_0.JPG'),
+      same('DCIM/IMG_1.JPG'),
+      same('DCIM/MISC/IMG_1.JPG'),
+      at('DCIM/LOCKED.JPG'),
+      sized('BIG.MP4', MAX_FILE_BYTES + 1),
+      at('DCIM/IMG_2.JPG'),
+      at('DCIM/IMG_3.JPG'),
+    ]);
+    // IMG_0 already, then IMG_1 once, IMG_2 and IMG_3: not the copy, nor the files that couldn't be read or are too big.
+    expect(writes[0]).toEqual({ puts: 0, count: 4 });
+    // Those can go on another try, but aren't counted, so the upload is finished.
+    expect(byName(outcome.failed).map((f) => f.reason)).toEqual(['tooBig', 'unreadable']);
+    expect(writes.at(-1)).toMatchObject({ count: undefined });
+    expect(countOf(store)).toBeUndefined();
+    expect(rows(store)).toHaveLength(4);
+  });
+
+  it('goes once every photo is stored, and the dates are the photos’ own', async () => {
+    const { store, session } = fakeSession();
+    const writes = watch(session, store);
+    await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')]);
+    expect(writes.map((w) => w.count)).toEqual([2, undefined]);
+    expect(deployments(store)[0]).toMatchObject({ deploymentStart: '2026-11-17T10:00:00-07:00', deploymentEnd: '2026-11-17T10:00:00-07:00', deploymentTags: '' });
+  });
+
+  it('goes when the only files left can’t be uploaded at all', async () => {
+    const { store, session } = fakeSession();
+    await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/BAD.JPG'), sized('PACKED.MOV', 10)]);
+    expect(countOf(store)).toBeUndefined();
+    expect(rows(store)).toHaveLength(1);
+  });
+
+  it('stays when files could still go on another try, and uploading the folder again finishes it', async () => {
+    const { store, session } = fakeSession();
+    const files = [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG'), at('DCIM/IMG_3.JPG')];
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_3.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined);
+    const first = await send(session, 'x_2026-11-17', files);
+    expect(first.failed).toEqual([{ name: 'IMG_3.JPG', reason: 'connection' }]);
+    expect(countOf(store)).toBe(3);
+    expect(rows(store)).toHaveLength(2);
+
+    fault = () => undefined;
+    await send(session, 'x_2026-11-17', files);
+    expect(countOf(store)).toBeUndefined();
+    expect(rows(store)).toHaveLength(3);
+  });
+
+  it('stays when the run is stopped, even before any photo’s row is saved', async () => {
+    const { store, session } = fakeSession();
+    const files = [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG'), at('DCIM/IMG_3.JPG')];
+    const stop = new AbortController();
+    const run = sendCard({
+      session,
+      lab,
+      details: Promise.resolve({ site, deploymentID: 'x_2026-11-17', comments: '' }),
+      card: files,
+      reads: new Map(),
+      mine: new Set(),
+      onProgress: (p) => p.phase === 'sending' && p.done > 0 && stop.abort(),
+      signal: stop.signal,
+    });
+    await expect(run).rejects.toThrow();
+    expect(countOf(store)).toBe(3);
+    expect(rows(store)).toEqual([]);
+
+    await send(session, 'x_2026-11-17', files);
+    expect(countOf(store)).toBeUndefined();
+    expect(rows(store)).toHaveLength(3);
+  });
+
+  it('is written as soon as the details come in while the photos are going', async () => {
+    const { store, session } = fakeSession();
+    const writes = watch(session, store);
+    fault = () => ({ ms: 20 });
+    let answer!: () => void;
+    let sending!: () => void;
+    const started = new Promise<void>((r) => (sending = r));
+    const run = sendCard({
+      session,
+      lab,
+      details: new Promise((r) => (answer = () => r({ site, deploymentID: 'x_2026-11-17', comments: '' }))),
+      card: [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')],
+      reads: new Map(),
+      mine: new Set(),
+      onProgress: (p) => p.phase === 'sending' && sending(),
+      signal: new AbortController().signal,
+    });
+    await started;
+    answer();
+    await run;
+    expect(writes[0]).toEqual({ puts: 0, count: 2 });
+    expect(countOf(store)).toBeUndefined();
+  });
+
+  it('adds to the count when a second folder goes to the same upload', async () => {
+    const { store, session } = fakeSession();
+    await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')]);
+    const writes = watch(session, store);
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_4.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined);
+    await send(session, 'x_2026-11-17', [at('CARD2/IMG_3.JPG'), at('CARD2/IMG_4.JPG')]);
+    expect(writes[0].count).toBe(4);
+    expect(countOf(store)).toBe(4);
   });
 });
