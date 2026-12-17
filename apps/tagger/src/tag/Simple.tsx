@@ -221,11 +221,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     setLoaded(undefined);
   };
 
-  /** A press before the photo shows tags nothing, and says so: a fast run of keys would otherwise vanish. */
-  const tooEarly = () => setReceipt(`Not tagged: ${word} ${no(focus)} hadn't shown yet.`, 'early', current?.mediaID);
-  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => {
+  /** A press before the photo shows changes nothing, and says what it didn't do: a fast run of keys would otherwise vanish. */
+  const tooEarly = (undone = 'Not tagged') => setReceipt(`${undone}: ${word} ${no(focus)} hadn't shown yet.`, 'early', current?.mediaID);
+  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string, undone?: string) => {
     if (shown) return record(ids, fn, note, current?.mediaID);
-    tooEarly();
+    tooEarly(undone);
     return null;
   };
   /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
@@ -585,11 +585,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                           inChip
                           value={t.count}
                           label={`Count of ${nameOf(t)}`}
-                          onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`)}
+                          onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`, 'Count not changed')}
                         />
                       )}
                       <button
-                        onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`)}
+                        onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`, 'Nothing removed')}
                         aria-label={`Remove ${nameOf(t)} from this ${word}`}
                         title={`Remove ${nameOf(t)}`}
                         className={`w-8 shrink-0 grid place-items-center border-l border-ruleSoft text-body text-inkSoft hover:text-warn hover:bg-paperHover ${focusRing}`}

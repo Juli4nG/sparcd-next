@@ -78,9 +78,9 @@ const common = () =>
     .getAllByRole('button', { pressed: false })
     .map((b) => [b.title.replace(/ \(.*/, ''), b.querySelector('kbd')?.textContent ?? null]);
 
-async function shown() {
+async function shown(n = 1) {
   const region = screen.getByRole('region', { name: 'Photo' });
-  fireEvent.load(await within(region).findByAltText('Photo 1'));
+  fireEvent.load(await within(region).findByAltText(`Photo ${n}`));
   await waitFor(() => expect(region.getAttribute('data-shown')).toBe('true'));
 }
 const press = (key: string) => fireEvent.keyDown(document.body, { key });
@@ -112,4 +112,23 @@ it('a number key tags only once the person sets it, a key pressed again adds one
   expect(receipt()).toBe('Black bear on photo 1');
   press('0');
   expect(receipt()).toBe('Photo 1 marked Ghost');
+});
+
+it('a tag removed or counted before the photo shows says nothing changed, and a tag pressed then says it tagged nothing', async () => {
+  render(<Screen loaded={await keys({ numbers: [], letters: {} })} />);
+  await shown();
+  press('l');
+  press('ArrowRight');
+  await shown(2);
+  // Back on photo 1 at once: its Bobcat is listed, but the photo hasn't shown again yet.
+  press('ArrowLeft');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Bobcat from this photo' }));
+  expect(receipt()).toBe("Nothing removed: photo 1 hadn't shown yet.");
+  fireEvent.click(within(screen.getByRole('group', { name: 'Count of Bobcat' })).getByRole('button', { name: 'One more' }));
+  expect(receipt()).toBe("Count not changed: photo 1 hadn't shown yet.");
+  press('b');
+  expect(receipt()).toBe("Not tagged: photo 1 hadn't shown yet.");
+  await shown();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Bobcat from this photo' }));
+  expect(receipt()).toBe('Removed Bobcat from photo 1');
 });
