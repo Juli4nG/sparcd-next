@@ -12,6 +12,8 @@ import {
   shareTables,
   storedName,
   tagRows,
+  uploadingCount,
+  withUploading,
   type Deployment,
   type Media,
   type Observation,
@@ -118,7 +120,7 @@ describe('shareTables', () => {
       share,
     );
     expect(out.deployments).toEqual(['k3-2', 'k3-1'].map((deploymentID) => ({
-      ...d, deploymentID, locationID: '', latitude: '31.8', longitude: '-110.6', coordinateUncertainty: '8000', locationName: '', deploymentGroups: 'area:East | share:k3',
+      ...d, deploymentID, locationID: '', latitude: '31.8', longitude: '-110.6', coordinateUncertainty: '8000', locationName: '', deploymentGroups: 'area:East | share:k3', deploymentTags: '',
     })));
     expect(out.media.map((m) => [m.deploymentID, m.filePath])).toEqual([['k3-2', `Media/${M1}/view.jpg`]]);
     expect(out.observations).toEqual([]);
@@ -130,5 +132,31 @@ describe('shareTables', () => {
     const clip = media(M1, { filePath: `Media/${M1}/CLIP.MP4`, fileMediatype: 'video/mp4' });
     const out = shareTables({ deployments: [d], media: [clip], observations: [] }, share);
     expect(out.media.map((m) => [m.filePath, m.fileMediatype])).toEqual([[`Media/${M1}/view.jpg`, 'image/jpeg']]);
+  });
+
+  it('leaves out the count of an upload still on its way, and keeps its other tags', () => {
+    const share = { id: 'k3', createdAt: '', expiresAt: '', deploymentIDs: ['juniper-draw_2026-11-17', 'mesa_2026-11-17'], positionDecimals: 1, image: 'view' as const };
+    const d = deployment('2026-11-02T06:00:00-07:00', '2026-11-10T06:00:00-07:00', { deploymentTags: 'forest edge | uploading:40' });
+    const out = shareTables({ deployments: [d, { ...d, deploymentID: 'mesa_2026-11-17', deploymentTags: 'uploading:3' }], media: [], observations: [] }, share);
+    expect(out.deployments.map((x) => x.deploymentTags)).toEqual(['forest edge', '']);
+  });
+});
+
+describe('uploading tag', () => {
+  it('reads the count from deploymentTags', () => {
+    const tagged = (deploymentTags?: string) => uploadingCount(deployment('2026-11-02T06:00:00-07:00', '2026-11-02T06:00:00-07:00', { deploymentTags }));
+    expect([tagged('uploading:120'), tagged('bait:food | uploading:0 | dry'), tagged(' uploading:7 '), tagged('')]).toEqual([120, 0, 7, undefined]);
+    expect([tagged(undefined), tagged('uploading'), tagged('uploading:-1'), tagged('uploading:many'), tagged('reuploading:3')]).toEqual(Array(5).fill(undefined));
+  });
+
+  it('sets, replaces and takes away the count, keeping the other tags as they are', () => {
+    expect(withUploading('', 30)).toBe('uploading:30');
+    expect(withUploading(undefined, 30)).toBe('uploading:30');
+    expect(withUploading('forest edge | bait:food', 30)).toBe('forest edge | bait:food | uploading:30');
+    expect(withUploading('forest edge | uploading:12 | bait:food', 30)).toBe('forest edge | bait:food | uploading:30');
+    expect(withUploading('forest edge|uploading:12', 30)).toBe('forest edge | uploading:30');
+    expect(withUploading('forest edge | uploading:12 | bait:food')).toBe('forest edge | bait:food');
+    expect(withUploading('uploading:12')).toBe('');
+    expect(withUploading('forest  edge|bait:food')).toBe('forest  edge|bait:food');
   });
 });

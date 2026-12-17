@@ -33,3 +33,9 @@
 ## Deferred from the video player
 
 - A video in the Tagger whose link expires while open errors, and BigPhoto swaps the player for its still and "This video can't play in this browser."; sign the link again and keep the player, as a photo does.
+
+## Deferred from the upload count
+
+- `uploading:<n>` belongs to the upload, not to a folder. Two runs for the same site and date at once: the one that finishes first clears the tag (and may drop a row it thinks it made) until the other's next save puts it back; if that tab closes first, the count is lost. A different folder finishing also clears a count an earlier unfinished folder left. Fixing it needs a record per folder.
+- Removing an empty row this run made can land in deployments.csv and fail on datapackage.json, leaving its `spatial` and `temporal` wider than the rows until the next save.
+- Non-admins can read the planned count in deployments.csv through the gate; the Uploader shows it only to the uploader and admins.

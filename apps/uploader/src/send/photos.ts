@@ -2,10 +2,13 @@ import {
   ESTIMATED_TIME_COMMENT,
   cameraTime,
   estimateTimes,
+  mergeDeployments,
   originalKey,
   thumbKey,
   timeRange,
+  uploadingCount,
   viewKey,
+  withUploading,
   type Deployment,
   type Media,
   type Site,
@@ -82,6 +85,57 @@ export const mediaRow = (p: Photo, deploymentID: string): Media => ({
   fileMediatype: mediaTypeOf(p.file.name),
   mediaComments: p.estimated ? ESTIMATED_TIME_COMMENT : '',
 });
+
+/** One save of an upload's run: `added` are the media rows it adds, `planned` the rows the run plans for the upload, `added` among them. */
+export type UploadSave = {
+  site: Site;
+  deploymentID: string;
+  comments: string;
+  cameraModel?: string;
+  added: Media[];
+  planned: Media[];
+  /** The upload's row as this run's first save found it, null when there was none. */
+  before: Deployment | null;
+  /** The run's last save, with nothing it planned that could still go on another try. */
+  finished: boolean;
+  /** A file of the folder couldn't be read this time, so a count an earlier run wrote may still be waiting on it. */
+  unread?: boolean;
+};
+
+/**
+ * deployments.csv as one save of an upload leaves it; `media` is media.csv before the save. Until the run is `finished`, the
+ * upload's row says in `uploading:<n>` how many photos and videos it should end up with: those it has and those planned it
+ * doesn't have yet, or the larger count another run wrote, and its dates take in the planned ones too. Finishing a row with
+ * the tag takes the tag away and gives it its photos' own dates, never narrower than the row the run found, unless a file
+ * that couldn't be read may be what the count still waits on. Any other save only widens, as it always has.
+ */
+export function uploadDeployments(deployments: Deployment[], media: Media[], u: UploadSave): Deployment[] {
+  const id = u.deploymentID;
+  const have = new Set(media.map((m) => m.mediaID));
+  const here = media.filter((m) => m.deploymentID === id);
+  const added = u.added.filter((m) => !have.has(m.mediaID));
+  const old = deployments.find((d) => d.deploymentID === id);
+  const count = old && uploadingCount(old);
+  const fresh = (rows: Media[]) => ({ ...deploymentRow(u.site, id, rows, u.cameraModel), deploymentComments: u.comments });
+  const widen = (rows: Media[]) => (rows.length ? mergeDeployments(deployments, [fresh(rows)], 'widen') : deployments);
+  if (u.finished && count === undefined) {
+    const widened = widen(added);
+    return widened.length ? widened : [fresh(u.planned)];
+  }
+  const landed = [...here, ...added];
+  if (u.finished && !(u.unread && count! > landed.length)) {
+    const kept = u.before ? [u.before.deploymentStart, u.before.deploymentEnd] : [];
+    const times = [...landed.map((m) => m.timestamp), ...kept];
+    // A row this run made and nothing landed in keeps the dates it had; the run's caller decides whether it goes.
+    const [deploymentStart, deploymentEnd] = times.length ? timeRange(times) : [old!.deploymentStart, old!.deploymentEnd];
+    const done = { ...old!, deploymentTags: withUploading(old!.deploymentTags), deploymentStart, deploymentEnd };
+    return deployments.map((d) => (d === old ? done : d));
+  }
+  const ahead = u.planned.filter((m) => !have.has(m.mediaID));
+  if (!ahead.length) return deployments;
+  const n = Math.max(here.length + ahead.length, count ?? 0);
+  return widen(ahead).map((d) => (d.deploymentID === id ? { ...d, deploymentTags: withUploading(d.deploymentTags, n) } : d));
+}
 
 export function deploymentRow(site: Site, deploymentID: string, rows: Media[], cameraModel = ''): Deployment {
   const [deploymentStart, deploymentEnd] = timeRange(rows.map((r) => r.timestamp));
