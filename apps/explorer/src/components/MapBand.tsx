@@ -164,8 +164,8 @@ export function MapBand() {
   const clearRef = useRef<HTMLButtonElement>(null);
   const [map, setMap] = useState<L.Map | null>(null);
   const [pinchHint, setPinchHint] = useState(!pinchedOnce);
-  // The hint is about trackpads; on a touch screen one finger already moves the map.
-  const trackpad = useMedia('(pointer: fine)');
+  // A mouse and a trackpad can't be told apart, so the hint fits both. On a touch screen one finger already moves the map.
+  const fine = useMedia('(pointer: fine)');
   const hexLayers = useRef(new Map<string, HexLayer>());
   const siteLayers = useRef(new Map<number, L.CircleMarker>());
   const suppressClick = useRef(false);
@@ -500,9 +500,9 @@ export function MapBand() {
             'Dot size: detections'
           )}
         </div>
-        {pinchHint && trackpad && (
+        {pinchHint && fine && (
           <div className="maphint corner" role="status">
-            Pinch to zoom · two fingers to move the map
+            Scroll to move the map · pinch or Ctrl + scroll to zoom
           </div>
         )}
         <div className="mapcredit">Tiles · {credit}</div>
