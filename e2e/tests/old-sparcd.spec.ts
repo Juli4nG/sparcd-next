@@ -1,5 +1,5 @@
 import { readFileSync, rmSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { makeFolder, type Folder } from './photos';
 import { NAME, OLD, SITE, env, offerOldData, seedOldCollection, unzip } from './oldSparcd';
@@ -74,6 +74,45 @@ test('loads one collection and counts it with Next, a photo in both once', async
   await expect(people.getByRole('heading', { name: "Old SPARC'd collections" })).toBeVisible();
   await expect(people.getByRole('checkbox', { name: NAME })).toBeChecked();
   await page.keyboard.press('Escape');
+});
+
+test("Download photo saves the full-size file under its name on the card, from Next and from old SPARC'd", async () => {
+  const detail = page.locator('.detail');
+  const fileName = detail.locator('[data-field="File name"] dd');
+  const at = detail.locator('.rowcount');
+  const open = detail.getByRole('link', { name: 'Open full size' });
+  const save = detail.getByRole('link', { name: 'Download photo' });
+  const show = async (file: string) => {
+    for (let n = 0; (await fileName.innerText()) !== file; n++) {
+      expect(n, `${file} is in view`).toBeLessThan(4);
+      const was = await at.innerText();
+      await detail.getByRole('button', { name: 'Next photo' }).click();
+      await expect(at).not.toHaveText(was);
+    }
+  };
+  await page.locator('.tile').first().click();
+
+  // Next's photos come through the gate on this origin: the link itself saves, with its name.
+  await show('IMG_0002.JPG');
+  const href = (await open.getAttribute('href'))!;
+  expect(new URL(href, page.url()).origin).toBe(new URL(page.url()).origin);
+  await expect(save).toHaveAttribute('href', href);
+  await expect(save).toHaveAttribute('download', 'IMG_0002.JPG');
+  const [fromNext] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  expect(fromNext.suggestedFilename()).toBe('IMG_0002.JPG');
+  expect(fromNext.url()).toBe(new URL(href, page.url()).href);
+  expect(readFileSync((await fromNext.path())!).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+
+  // An old photo is on the old server's origin, where the browser would open it instead: it is fetched and saved.
+  await show('IMG_0101.JPG');
+  await expect(save).toHaveAttribute('href', (await open.getAttribute('href'))!);
+  expect(await save.getAttribute('href')).toMatch(new RegExp(`^${OLD}/`));
+  const [fromOld] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  expect(fromOld.suggestedFilename()).toBe('IMG_0101.JPG');
+  expect(readFileSync((await fromOld.path())!)).toEqual(readFileSync(join(oldPhotos.dir, 'IMG_0001.JPG')));
+  await expect(detail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
 });
 
 test('counts independent detections by the interval, and exports both sources', async () => {
