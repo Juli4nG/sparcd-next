@@ -634,6 +634,55 @@ describe('the count in an upload’s row', () => {
     expect(countOf(store)).toBeUndefined();
   });
 
+  it('finishes the package when the save before the photos failed partway and no photo could be uploaded', async () => {
+    const { store, session } = fakeSession();
+    const { putText } = session.bucket;
+    let refused = 0;
+    session.bucket.putText = async (key: string, text: string) => {
+      if (key === 'datapackage.json' && !refused++) throw new S3Error(503, 'S3 503');
+      await putText(key, text);
+    };
+    const outcome = await send(session, 'x_2026-11-17', card.filter((c) => c.file.name === 'BAD.JPG'));
+    expect(outcome.failed).toEqual([{ name: 'BAD.JPG', reason: 'damaged' }]);
+    expect(refused).toBe(2);
+    expect(store.has('datapackage.json')).toBe(true);
+    expect(deployments(store).map((d) => [d.deploymentID, d.deploymentTags])).toEqual([['x_2026-11-17', '']]);
+  });
+
+  it('saves no checkpoint after the save before the photos fails, and puts the row in with the last save', async () => {
+    const { store, session } = fakeSession();
+    const { putCached } = session.bucket;
+    let refused = 0;
+    const saves: number[] = [];
+    session.bucket.putCached = async (key, text, value) => {
+      if (key === 'deployments.csv' && !refused++) throw new S3Error(503, 'S3 503');
+      if (key === 'media.csv') saves.push(text.trim().split('\n').length - 1);
+      await putCached(key, text, value);
+    };
+    await send(session, 'x_2026-11-17', Array.from({ length: 60 }, (_, i) => sized(`IMG_${i}.JPG`, 1)));
+    expect(saves).toEqual([60]);
+    expect(countOf(store)).toBeUndefined();
+  });
+
+  it('keeps the count when a photo an earlier run counted can’t be read this time, until a run uploads it', async () => {
+    const { store, session } = fakeSession();
+    const files = [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG'), at('DCIM/IMG_3.JPG')];
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_3.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined);
+    await send(session, 'x_2026-11-17', files);
+    expect(countOf(store)).toBe(3);
+
+    fault = () => undefined;
+    locked.add('IMG_3.JPG');
+    const second = await send(session, 'x_2026-11-17', files);
+    expect(second.failed).toEqual([{ name: 'IMG_3.JPG', reason: 'unreadable' }]);
+    expect(countOf(store)).toBe(3);
+
+    locked.clear();
+    await send(session, 'x_2026-11-17', files);
+    expect(countOf(store)).toBeUndefined();
+    expect(rows(store)).toHaveLength(3);
+  });
+
   it('adds to the count when a second folder goes to the same upload', async () => {
     const { store, session } = fakeSession();
     await send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')]);

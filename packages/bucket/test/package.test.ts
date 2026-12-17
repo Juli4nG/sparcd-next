@@ -170,6 +170,14 @@ describe('a sample package', () => {
     expect(s3.text(key)).toContain('from-another-device');
   });
 
+  it('gives a deployment change the observations as stored', async () => {
+    const stored = (await readPackage(session.bucket)).observations.map((o) => o.observationID);
+    let seen: string[] = [];
+    await savePackage(session.bucket, { deployments: (d, _media, observations) => ((seen = observations.map((o) => o.observationID)), d) }, about);
+    expect(stored.length).toBeGreaterThan(0);
+    expect(seen).toEqual(stored);
+  });
+
   it('generates a share package', async () => {
     const share = {
       id: 'k3k3k3k3k3k3k3k3k3k3k3k3k3', createdAt: '2026-11-19T09:00:00-07:00', expiresAt: '2026-11-26T09:00:00-07:00',

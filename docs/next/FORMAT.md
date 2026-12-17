@@ -268,10 +268,14 @@ The Uploader fills:
   - The run's last save takes the tag away when nothing it planned could still
     go on another try: each file is stored, or can't be uploaded at all
     (damaged, camera data that couldn't be removed, too big). A run that
-    stops, loses its connection or is closed keeps it. Uploading the same
-    folder again with the same site and date counts `n` again and finishes it.
-  - On that last save the dates become the media rows' own, and a row with no
-    media rows goes, unless it is the only row in the file.
+    stops, loses its connection or is closed keeps it, and so does a run that
+    couldn't read a file this time while `n` is still more than the media
+    rows. Uploading the same folder again with the same site and date counts
+    `n` again and finishes it.
+  - When the last save takes the tag away, the dates become the media rows'
+    own. A tagged row with no media rows, observations or files under
+    `tags/<deploymentID>/` goes instead, unless it is the only row in the file.
+    A row without the tag is only ever widened.
 
 The rest are empty.
 

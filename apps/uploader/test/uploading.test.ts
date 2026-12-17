@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Deployment, Media } from '@sparcd/bucket';
-import { uploadDeployments, type UploadSave } from '../src/send/photos';
+import type { Deployment, Media, Observation } from '@sparcd/bucket';
+import { uploadDeployments as merge, type UploadSave } from '../src/send/photos';
 
 const ID = 'x_2026-11-17';
 const site = { locationID: 'x', locationName: 'X', latitude: 31.5, longitude: -110.5, coordinateUncertainty: '', deploymentGroups: 'area:East' };
@@ -13,6 +13,7 @@ const row = (c: string, hour: number, deploymentID = ID): Media => ({
   fileMediatype: 'image/jpeg',
 });
 const upload = (u: Partial<UploadSave>): UploadSave => ({ site, deploymentID: ID, comments: 'by the creek', cameraModel: 'Acme-T1', added: [], planned: [], finished: false, ...u });
+const uploadDeployments = (d: Deployment[], media: Media[], u: UploadSave, observations: Observation[] = []) => merge(d, media, observations, u);
 const tags = (d: Deployment[]) => d.find((x) => x.deploymentID === ID)?.deploymentTags;
 const dates = (d: Deployment[]) => {
   const x = d.find((y) => y.deploymentID === ID)!;
@@ -56,9 +57,11 @@ describe('uploadDeployments', () => {
     expect(tags(uploadDeployments([old], [row('a', 9)], upload({ finished: true })))).toBe('bait:food | dry');
   });
 
-  it('adds no row for a run with nothing left to put in it', () => {
+  it('adds no row, and no count, for a run with nothing left to put in it', () => {
     expect(uploadDeployments([other], [row('a', 9, other.deploymentID)], upload({ planned: [row('a', 9)] }))).toEqual([other]);
     expect(uploadDeployments([other], [], upload({ finished: true }))).toEqual([other]);
+    const untagged = { ...other, deploymentID: ID };
+    expect(uploadDeployments([untagged], [row('a', 9)], upload({ planned: [row('a', 9)] }))).toEqual([untagged]);
   });
 
   it('takes the count away once finished, with the dates of the photos that landed', () => {
@@ -71,11 +74,64 @@ describe('uploadDeployments', () => {
     expect(d).toHaveLength(2);
   });
 
-  it('takes away a finished upload’s row that no photo landed in, unless it is the only one', () => {
+  it('only widens a row without the count, even on a run’s last save', () => {
+    // Its dates are wider than its photos', as a row may have from before.
+    const wide = { ...other, deploymentID: ID, deploymentStart: '2026-11-16T01:00:00-07:00', deploymentEnd: '2026-11-16T23:00:00-07:00' };
+    const media = [row('a', 9)];
+    expect(uploadDeployments([wide], media, upload({ planned: [], finished: true }))).toEqual([wide]);
+    const d = uploadDeployments([wide], media, upload({ planned: [row('b', 0)], added: [row('b', 0)], finished: true }));
+    expect(dates(d)).toEqual(['00', '23']);
+    expect(tags(d)).toBeUndefined();
+  });
+
+  it('takes away a finished upload’s row that only ever had the count, unless it is the only one', () => {
     const planned = [row('a', 6)];
     const before = uploadDeployments([other], [], upload({ planned }));
     expect(uploadDeployments(before, [], upload({ planned, finished: true }))).toEqual([other]);
     const alone = uploadDeployments([], [], upload({ planned }));
     expect(uploadDeployments(alone, [], upload({ planned, finished: true }))).toEqual([{ ...alone[0], deploymentTags: '' }]);
+  });
+
+  it('keeps a finished row with no photos that has tags or a tags file, without its count', () => {
+    const planned = [row('a', 6)];
+    const before = uploadDeployments([other], [], upload({ planned }));
+    const kept = [other, { ...before[1], deploymentTags: '' }];
+    const tag = { observationID: 'o', deploymentID: ID, mediaID: 'a'.repeat(64), eventStart: '', eventEnd: '', observationLevel: 'media', observationType: 'blank' } as Observation;
+    expect(uploadDeployments(before, [], upload({ planned, finished: true }), [tag])).toEqual(kept);
+    expect(uploadDeployments(before, [], upload({ planned, finished: true, tagsFiles: true }))).toEqual(kept);
+    // A row without the count stays as it is.
+    expect(uploadDeployments(kept, [], upload({ planned, finished: true }))).toEqual(kept);
+  });
+
+  it('writes a row for the package to describe when a fresh bucket’s first save never landed', () => {
+    const d = uploadDeployments([], [], upload({ planned: [row('a', 6)], finished: true }));
+    expect(d).toMatchObject([{ deploymentID: ID, deploymentStart: '2026-11-16T06:00:00-07:00' }]);
+    expect(tags(d)).toBeUndefined();
+  });
+
+  it('puts the count and dates back at the next save of a run still going when another run to the upload finishes', () => {
+    const big = [row('a', 6), row('b', 7), row('c', 8), row('d', 9), row('e', 23)];
+    const small = [row('f', 12)];
+    let d = uploadDeployments([], [], upload({ planned: big }));
+    d = uploadDeployments(d, [], upload({ planned: small }));
+    d = uploadDeployments(d, [], upload({ planned: big, added: big.slice(0, 2) }));
+    // The small run finishes first: no count, and the dates of the photos in so far.
+    d = uploadDeployments(d, big.slice(0, 2), upload({ planned: small, added: small, finished: true }));
+    expect([tags(d), ...dates(d)]).toEqual(['', '06', '12']);
+    const sofar = [...big.slice(0, 2), ...small];
+    d = uploadDeployments(d, sofar, upload({ planned: big, added: big.slice(2, 4) }));
+    expect([tags(d), ...dates(d)]).toEqual(['uploading:6', '06', '23']);
+    d = uploadDeployments(d, [...sofar, ...big.slice(2, 4)], upload({ planned: big, added: big.slice(4), finished: true }));
+    expect([tags(d), ...dates(d)]).toEqual(['', '06', '23']);
+  });
+
+  it('keeps an earlier run’s count when a file that couldn’t be read may be what it still waits on', () => {
+    const planned = [row('a', 6), row('b', 9), row('c', 12)];
+    const before = uploadDeployments([], [], upload({ planned }));
+    const media = [row('a', 6), row('b', 9)];
+    expect(uploadDeployments(before, media, upload({ finished: true, unread: true }))).toEqual(before);
+    expect(tags(uploadDeployments(before, media, upload({ finished: true })))).toBe('');
+    // Everything it counted is in, so a file this run couldn't read isn't one of them.
+    expect(tags(uploadDeployments(before, [...media, row('c', 12)], upload({ finished: true, unread: true })))).toBe('');
   });
 });

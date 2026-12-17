@@ -12,7 +12,7 @@ import {
 import type { ReadResult } from '../workers/photo.worker';
 import { byteBudget } from './budget';
 import { NOT_CLEANED } from './mp4';
-import { keysOf, mediaRow, planSend, toPhotos, uploadDeployments, type Photo, type PhotoKeys } from './photos';
+import { keysOf, mediaRow, planSend, toPhotos, uploadDeployments, type Photo, type PhotoKeys, type UploadSave } from './photos';
 import { createPool, type Pool } from './pool';
 import { openShards, type Shards } from './shards';
 import { isVideo, mediaTypeOf, type CardFile } from './scan';
@@ -213,16 +213,18 @@ export async function sendCard(job: Job): Promise<Outcome> {
     let wrote = false;
     /** A save of this run's went through, so the package describes at least one upload. */
     let opened = false;
-    /** `finished` on the run's last save, once nothing it planned could still go on another try. */
-    const save = (photos: Photo[], finished = false): Promise<PackageRows> => {
+    /** The run tried to save the upload's row before its photos, so its last save has a row to finish whatever came of it. */
+    let attempted = false;
+    /** `end` on the run's last save. */
+    const save = (photos: Photo[], end?: Pick<UploadSave, 'finished' | 'unread' | 'tagsFiles'>): Promise<PackageRows> => {
       const { site, deploymentID, comments } = details!;
       const rows = photos.map((p) => mediaRow(p, deploymentID));
       wrote ||= rows.length > 0;
       for (const r of rows) job.mine.add(r.mediaID);
-      const upload = { site, deploymentID, comments, cameraModel, added: rows, planned: planned.map((p) => mediaRow(p, deploymentID)), finished };
+      const upload = { site, deploymentID, comments, cameraModel, added: rows, planned: planned.map((p) => mediaRow(p, deploymentID)), finished: false, ...end };
       const changes: Changes = {
         // Another tab may have stored some of these photos since the plan; their rows stay, and only the rest count here.
-        deployments: (d, media) => uploadDeployments(d, media, upload),
+        deployments: (d, media, observations) => uploadDeployments(d, media, observations, upload),
         media: rows.length ? (m) => mergeMedia(m, rows) : undefined,
       };
       const saved = saving.then(async () => {
@@ -297,7 +299,12 @@ export async function sendCard(job: Job): Promise<Outcome> {
     // The upload's row and its count go before its photos, or as soon as the details are in, so a run cut short still
     // says how many photos it had. A run already at its last saves leaves the row to them.
     early = planned.length > 0;
-    const first = job.details.then(() => (early ? save([]) : undefined)).catch(() => {});
+    const first = job.details.then(() => {
+      if (!early) return;
+      attempted = true;
+      // Like a checkpoint that fails, the row then waits for the last save.
+      return save([]).catch(() => void (checkpoints = false));
+    });
     if (details) await first;
 
     let next = 0;
@@ -331,7 +338,13 @@ export async function sendCard(job: Job): Promise<Outcome> {
     for (let i = 0; i < pending.length; i += CHECKPOINT_EVERY) await save(pending.slice(i, i + CHECKPOINT_EVERY));
     // The last save rewrites datapackage.json, repairing an earlier interrupted write, and takes the count away once
     // nothing planned could still go. A bucket with no rows at all has no package to describe yet.
-    const saved = opened || known.size ? await save([], ![...failedIDs.values()].some(mayGoLater)) : null;
+    const last = async () => {
+      const finished = ![...failedIDs.values()].some(mayGoLater);
+      // Looked at outside the lock: a tags file needs photos to tag, so a row without any can't gain one meanwhile.
+      const tagsFiles = finished && (await session.bucket.listKeys(`tags/${deploymentID}/`)).length > 0;
+      return save([], { finished, tagsFiles, unread: failed.some((f) => f.reason === 'unreadable') });
+    };
+    const saved = opened || attempted || known.size ? await last() : null;
     const t2 = performance.now();
     const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
     const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));
