@@ -52,17 +52,25 @@ export function PhotoDetail({
   const showToast = useStore((s) => s.showToast);
   const name = downloadName(photo);
   const saveLabel = photo.video ? 'Download video' : 'Download photo';
-  // The link being fetched to save, when it can't be saved straight from its origin.
-  const [saving, setSaving] = useState<string | null>(null);
+  // Files being fetched to save, by stored key, when they can't be saved straight from their origin. By key,
+  // so stepping away and back, or a link signed anew meanwhile, doesn't save the same file twice.
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
   const download = (e: MouseEvent) => {
     const url = link!;
     if (!isCrossOrigin(url)) return;
     e.preventDefault();
-    if (saving === url) return;
-    setSaving(url);
+    if (saving.has(key)) return;
+    const what = key;
+    setSaving((s) => new Set(s).add(what));
     saveFrom(url, name)
       .catch(() => showToast(photo.video ? 'This video could not be downloaded' : 'This photo could not be downloaded'))
-      .finally(() => setSaving((s) => (s === url ? null : s)));
+      .finally(() =>
+        setSaving((s) => {
+          const left = new Set(s);
+          left.delete(what);
+          return left;
+        }),
+      );
   };
 
   const step = (d: number) => onIndex((index + d + order.length) % order.length);
@@ -203,7 +211,7 @@ export function PhotoDetail({
               </span>
             )}
             {link ? (
-              <a className="btn sm" href={link} download={name} aria-disabled={saving === link || undefined} onClick={download}>
+              <a className="btn sm" href={link} download={name} aria-disabled={saving.has(key) || undefined} onClick={download}>
                 {DOWNLOAD_ICON}
                 {saveLabel}
               </a>
