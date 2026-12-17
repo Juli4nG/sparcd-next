@@ -32,6 +32,20 @@ export function nextAfterTagging(photos: Media[], tags: Map<string, PhotoTag[]>,
   return null;
 }
 
+/**
+ * The `n` photos to have loaded before they're asked for, nearest first: the next one, for → and for moving on from
+ * a photo marked blank, then those `nextAfterTagging` visits, or with "Next photo after tagging" off the next in order.
+ */
+export function photosAhead(photos: Media[], tags: Map<string, PhotoTag[]>, from: number, moveOn: boolean, n: number): number[] {
+  const ahead: number[] = [];
+  for (let k = 1; k < photos.length && ahead.length < n; k++) {
+    const i = (from + k) % photos.length;
+    if (!moveOn && i < from) break;
+    if (i === from + 1 || !moveOn || tagState(tags.get(photos[i].mediaID)) === 'untagged') ahead.push(i);
+  }
+  return ahead;
+}
+
 // Zoom on the big photo. The transform is translate(x, y) scale(s) about the box's centre.
 
 export const MAX_ZOOM = 4;

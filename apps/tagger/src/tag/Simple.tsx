@@ -12,14 +12,14 @@ import { bigPrimary, dialogOpen, focusRing, press, quietLink, type VideoHandle }
 import { AdjustPanel } from './AdjustPanel';
 import { BatchDialog } from './BatchDialog';
 import { BigPhoto } from './BigPhoto';
-import { PlayBadge, TaggedMark, Thumb } from './Photo';
+import { PlayBadge, TaggedMark, Thumb, useWarm } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
 import { commonSpecies, tagUses } from './favorites';
 import { keyOf, keyPressed, type LoadedKeys } from './keys';
 import { useKeys, type Keys } from './useKeys';
-import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, storedAdjust, type GridFilter } from './view';
+import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, storedAdjust, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
@@ -31,6 +31,8 @@ const NONE: PhotoTag[] = [];
 const NO_HELPERS: Helper[] = [];
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
+/** Photos loaded ahead: enough to tag on through while a save of a big package has the connection. */
+const AHEAD = 10;
 const MOVE_ON = 'sparcd-tagger-move-on';
 const ADJUST_KEPT = 'sparcd-tagger-adjust-kept';
 const WIDE = '(min-width: 900px)';
@@ -191,14 +193,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     const timer = setTimeout(() => setSettled(id), SETTLE_MS);
     return () => clearTimeout(timer);
   }, [current?.mediaID]);
-  // The next few large photos, so moving on shows them at once.
-  useEffect(() => {
-    for (const p of photos.slice(focus + 1, focus + 7))
-      card.imageUrl(p.mediaID, 'view').then(
-        (url) => void (new Image().src = url),
-        () => {},
-      );
-  }, [card, photos, focus]);
+  useWarm(card, useMemo(() => photosAhead(photos, tags, focus, moveOn, AHEAD).map((i) => photos[i].mediaID), [photos, tags, focus, moveOn]));
 
   const no = (i: number) => (i + 1).toLocaleString();
   const nameOf = (t: PhotoTag) => (t.observationType === 'blank' ? blankName : (byKey.get(t.key)?.name ?? (t.scientificName || 'Unknown')));

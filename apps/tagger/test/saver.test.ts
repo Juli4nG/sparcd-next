@@ -3,7 +3,7 @@ import { Saver, type SaveStatus } from '../src/data/saver';
 
 function setup(save: (ids: string[]) => Promise<void>) {
   const statuses: SaveStatus[] = [];
-  const saver = new Saver(save, (s) => statuses.push(s), { debounceMs: 1000, retryMs: [2000, 5000] });
+  const saver = new Saver(save, (s) => statuses.push(s), { debounceMs: 1000, retryMs: [2000, 5000], slowMs: 1000, holdFactor: 9 });
   return { saver, statuses };
 }
 
@@ -37,6 +37,51 @@ describe('Saver', () => {
     finish();
     await vi.advanceTimersByTimeAsync(0);
     expect(save.mock.calls.map((c) => c[0])).toEqual([['a'], ['b']]);
+  });
+
+  it('after a slow save, edits made during it and after wait until saving has had a tenth of the time', async () => {
+    // Each save takes 5 s, as a big package's observations.csv does going up a home connection.
+    const save = vi.fn((_ids: string[]) => new Promise<void>((resolve) => setTimeout(resolve, 5000)));
+    const { saver } = setup(save);
+    saver.mark(['a']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).toHaveBeenCalledTimes(1);
+    // Tagging on, one photo a second, with pauses past the quiet window.
+    for (const id of ['b', 'c', 'd']) {
+      saver.mark([id]);
+      await vi.advanceTimersByTimeAsync(1500);
+    }
+    // The first save ended at 6 s; nothing more goes before 6 + 45 s.
+    for (const id of ['e', 'f']) {
+      saver.mark([id]);
+      await vi.advanceTimersByTimeAsync(20_000);
+    }
+    expect(save).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1][0]).toEqual(['b', 'c', 'd', 'e', 'f']);
+  });
+
+  it('a slow save never holds back saving now, as on leaving the upload', async () => {
+    const save = vi.fn((_ids: string[]) => new Promise<void>((resolve) => setTimeout(resolve, 5000)));
+    const { saver } = setup(save);
+    saver.mark(['a']);
+    await vi.advanceTimersByTimeAsync(6000);
+    saver.mark(['b']);
+    const drained = saver.drain();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await drained).toBe(true);
+    expect(save.mock.calls.map((c) => c[0])).toEqual([['a'], ['b']]);
+  });
+
+  it('a quick save holds nothing back', async () => {
+    const save = vi.fn((_ids: string[]) => new Promise<void>((resolve) => setTimeout(resolve, 500)));
+    const { saver } = setup(save);
+    saver.mark(['a']);
+    await vi.advanceTimersByTimeAsync(1500);
+    saver.mark(['b']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(save).toHaveBeenCalledTimes(2);
   });
 
   it('stops retrying once disposed, so a late retry cannot undo a newer save', async () => {

@@ -43,3 +43,6 @@ export function slots(limit: number, deadlineMs = Infinity) {
  * One that hasn't loaded in 20 s gives up its slot, so a stalled request can't hold up the rest.
  */
 export const thumbSlots = slots(6, 20_000);
+
+/** The large photos loaded ahead of the one on screen go two at a time, so loading ahead adds no burst of its own. */
+export const warmSlots = slots(2, 20_000);
