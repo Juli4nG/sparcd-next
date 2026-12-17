@@ -103,7 +103,8 @@ it('Shift on its own is a key a species can take; Shift held for a capital gives
   const target = document.activeElement!;
   fireEvent.keyDown(target, { key: 'Shift', shiftKey: true });
   fireEvent.keyDown(target, { key: 'X', shiftKey: true });
-  fireEvent.keyUp(target, { key: 'Shift' });
+  fireEvent.keyUp(document.activeElement!, { key: 'X', shiftKey: true });
+  fireEvent.keyUp(document.activeElement!, { key: 'Shift' });
   expect(caps('Mule deer')).toEqual(['X']);
   fireEvent.click(setKey('Gray fox'));
   fireEvent.keyDown(document.activeElement!, { key: 'Shift', shiftKey: true });

@@ -37,27 +37,39 @@ export const keyPressed = (e: KeyboardEvent): string | null => {
 export const keyName = (key: string): string => (key === SHIFT ? SHIFT : key.toUpperCase());
 
 /**
- * Shift is also held for capitals, Shift+click and Shift+arrows, so as a species key it counts only when it's let go
- * with no other key pressed, and no click or scroll, while it was down. Holding it longer still counts once.
- * `down` and `up` take every key press and release; `up` is true for the release that ends such a Shift press.
+ * Shift is also held for capitals, Shift+click and Shift+arrows, so as a species key it counts only when it goes down
+ * with no other key held and is let go with no other key pressed, and no click or scroll, meanwhile. Holding it longer
+ * still counts once. `down` and `up` take every key press and release; `up` is true for the release that ends such a
+ * Shift press.
  */
 export function shiftTap() {
+  const held = new Set<string>();
   let alone = false;
   return {
     down(e: KeyboardEvent) {
+      // Keys typed into an input method are its own, and their releases may not match.
+      if (e.isComposing || e.key === 'Process') return void (alone = false);
       if (e.key === SHIFT && e.repeat) return;
-      // A second Shift while one is held isn't Shift on its own either.
-      alone = e.key === SHIFT && !alone && !e.ctrlKey && !e.altKey && !e.metaKey;
+      held.add(e.code || e.key);
+      // Both Shifts held isn't Shift on its own either.
+      alone = e.key === SHIFT && held.size === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
     },
     up(e: KeyboardEvent): boolean {
+      // macOS reports no release for keys let go while the Command key was down.
+      if (e.key === 'Meta') held.clear();
+      else held.delete(e.code || e.key);
       if (e.key !== SHIFT) return false;
-      // The other Shift still held means both were down.
-      const tap = alone && !e.shiftKey;
+      const tap = alone && !held.size && !e.shiftKey;
       alone = false;
       return tap;
     },
-    /** A click, a touch, a scroll, or the window losing focus. */
+    /** A click, a touch or a scroll. */
     cancel() {
+      alone = false;
+    },
+    /** The window lost focus, so keys let go meanwhile were never reported. */
+    blur() {
+      held.clear();
       alone = false;
     },
   };

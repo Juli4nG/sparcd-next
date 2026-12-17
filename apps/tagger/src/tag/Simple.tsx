@@ -770,7 +770,8 @@ function SaveIndicator({ status }: { status: SaveStatus }) {
       data-save-status={status}
       className={`shrink-0 text-detail ${status === 'error' ? 'max-w-[12rem] leading-tight text-warn max-sm:text-small' : 'text-ok whitespace-nowrap'}`}
     >
-      {status === 'saving' ? 'Saving…' : status === 'saved' ? (
+      {/* A phone's header has no room for it beside the title. */}
+      {status === 'kept' ? <span className="max-sm:sr-only">Saved on this computer</span> : status === 'saving' ? 'Saving…' : status === 'saved' ? (
         <>
           <span className="max-sm:sr-only">Saved </span>✓
         </>

@@ -38,18 +38,22 @@ export function useShiftTap(onShift: (e: KeyboardEvent) => void): void {
     const down = (e: KeyboardEvent) => tap.down(e);
     const up = (e: KeyboardEvent) => tap.up(e) && latest.current(e);
     const cancel = () => tap.cancel();
+    const blur = () => tap.blur();
     // Capture, so a dialog that keeps a key press to itself still spoils a Shift held meanwhile.
     window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up, true);
     window.addEventListener('pointerdown', cancel, true);
+    // A pointer that went down before Shift and is let go while it's held.
+    window.addEventListener('click', cancel, true);
     window.addEventListener('wheel', cancel, { capture: true, passive: true });
-    window.addEventListener('blur', cancel);
+    window.addEventListener('blur', blur);
     return () => {
       window.removeEventListener('keydown', down, true);
       window.removeEventListener('keyup', up, true);
       window.removeEventListener('pointerdown', cancel, true);
+      window.removeEventListener('click', cancel, true);
       window.removeEventListener('wheel', cancel, true);
-      window.removeEventListener('blur', cancel);
+      window.removeEventListener('blur', blur);
     };
   }, []);
 }

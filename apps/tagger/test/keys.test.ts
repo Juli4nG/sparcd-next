@@ -126,8 +126,8 @@ describe('Shift', () => {
     let n = 0;
     for (const [kind, key, more] of events) {
       if (kind === 'cancel') tap.cancel();
-      else if (kind === 'down') tap.down({ key, repeat: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: key === 'Shift', ...more } as KeyboardEvent);
-      else if (tap.up({ key, shiftKey: false, ...more } as KeyboardEvent)) n++;
+      else if (kind === 'down') tap.down({ key, code: '', repeat: false, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: key === 'Shift', ...more } as KeyboardEvent);
+      else if (tap.up({ key, code: '', shiftKey: false, ...more } as KeyboardEvent)) n++;
     }
     return n;
   };
@@ -150,11 +150,35 @@ describe('Shift', () => {
   it('pressed with Ctrl, Alt or the Command key held, or with both Shifts, it never taps', () => {
     for (const held of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) expect(taps([['down', 'Shift', held], ['up', 'Shift', held]])).toBe(0);
     // Left down, right down, left up with right still held, right up.
-    expect(taps([['down', 'Shift'], ['down', 'Shift'], ['up', 'Shift', { shiftKey: true }], ['up', 'Shift']])).toBe(0);
+    const left = { code: 'ShiftLeft' };
+    const right = { code: 'ShiftRight' };
+    expect(taps([['down', 'Shift', left], ['down', 'Shift', right], ['up', 'Shift', { ...left, shiftKey: true }], ['up', 'Shift', right]])).toBe(0);
+    expect(taps([['down', 'Shift', left], ['down', 'Shift', right], ['up', 'Shift', left], ['up', 'Shift', right]])).toBe(0);
   });
 
-  it('a key let go while Shift is down changes nothing', () => {
-    expect(taps([['down', 'a'], ['down', 'Shift'], ['up', 'a', { shiftKey: true }], ['up', 'Shift']])).toBe(1);
+  it('pressed while another key is held, as → held before it repeats, it never taps, even if that key is let go first', () => {
+    const arrow = { code: 'ArrowRight' };
+    expect(taps([['down', 'ArrowRight', arrow], ['down', 'Shift'], ['up', 'Shift']])).toBe(0);
+    expect(taps([['down', 'a', { code: 'KeyA' }], ['down', 'Shift'], ['up', 'a', { code: 'KeyA', shiftKey: true }], ['up', 'Shift']])).toBe(0);
+    // Once that key is let go first, Shift taps again.
+    expect(taps([['down', 'ArrowRight', arrow], ['up', 'ArrowRight', arrow], ['down', 'Shift'], ['up', 'Shift']])).toBe(1);
+  });
+
+  it('a key whose release never came holds Shift back only until the Command key is let go or the window loses focus', () => {
+    // macOS sends no release for C after Command+C.
+    expect(taps([['down', 'Meta'], ['down', 'c', { code: 'KeyC', metaKey: true }], ['up', 'Meta'], ['down', 'Shift'], ['up', 'Shift']])).toBe(1);
+    const tap = shiftTap();
+    tap.down({ key: 'a', code: 'KeyA' } as KeyboardEvent);
+    tap.blur();
+    tap.down({ key: 'Shift', code: 'ShiftLeft' } as KeyboardEvent);
+    expect(tap.up({ key: 'Shift', code: 'ShiftLeft', shiftKey: false } as KeyboardEvent)).toBe(true);
+  });
+
+  it('typing into an input method, Shift is the input method\'s', () => {
+    expect(taps([['down', 'Shift', { isComposing: true }], ['up', 'Shift']])).toBe(0);
+    expect(taps([['down', 'Shift'], ['down', 'Process', { code: 'KeyK' }], ['up', 'Shift']])).toBe(0);
+    // A key the input method took, let go once it's done, holds nothing back.
+    expect(taps([['down', 'Process', { code: 'KeyK', isComposing: true }], ['up', 'k', { code: 'KeyK' }], ['down', 'Shift'], ['up', 'Shift']])).toBe(1);
   });
 
   it('is a key a species can have, saved and shown as Shift, and one species keeps one key', () => {

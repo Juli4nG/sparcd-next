@@ -33,15 +33,24 @@ export function nextAfterTagging(photos: Media[], tags: Map<string, PhotoTag[]>,
 }
 
 /**
- * The `n` photos to have loaded before they're asked for, nearest first: the next one, for → and for moving on from
- * a photo marked blank, then those `nextAfterTagging` visits, or with "Next photo after tagging" off the next in order.
+ * The `n` photos to have loaded before they're asked for, nearest first: the next one, for →, then the way tagging on
+ * goes from photo to photo: from an untagged one where `nextAfterTagging` goes, from any other to the next, as from a
+ * photo marked blank or with → past one with a species. With "Next photo after tagging" off, the next in order.
  */
 export function photosAhead(photos: Media[], tags: Map<string, PhotoTag[]>, from: number, moveOn: boolean, n: number): number[] {
-  const ahead: number[] = [];
-  for (let k = 1; k < photos.length && ahead.length < n; k++) {
-    const i = (from + k) % photos.length;
-    if (!moveOn && i < from) break;
-    if (i === from + 1 || !moveOn || tagState(tags.get(photos[i].mediaID)) === 'untagged') ahead.push(i);
+  const ahead = from + 1 < photos.length ? [from + 1] : [];
+  const path = new Set([from]);
+  for (let i = from; ahead.length < n; ) {
+    const next =
+      moveOn && tagState(tags.get(photos[i].mediaID)) === 'untagged'
+        ? nextAfterTagging(photos, tags, i, 'untagged', true)
+        : i + 1 < photos.length
+          ? i + 1
+          : null;
+    if (next === null || path.has(next)) break;
+    i = next;
+    path.add(i);
+    if (!ahead.includes(i)) ahead.push(i);
   }
   return ahead;
 }

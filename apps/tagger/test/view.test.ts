@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Media } from '@sparcd/bucket';
-import { NOTHING, type PhotoTag } from '../src/data/tags';
+import { NOTHING, tagState, type PhotoTag } from '../src/data/tags';
 import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, NO_ADJUST, clampZoom, contained, filterCounts, filtered, gridColumns, isAdjusted, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, tileLabel, zoomAt, storedAdjust, storedBrighten } from '../src/tag/view';
 
 const box = { w: 800, h: 600 };
@@ -171,6 +171,25 @@ describe('photos loaded ahead', () => {
 
   it('on a fresh upload are simply the next ones', () => {
     expect(photosAhead(photos, new Map(), 2, true, 4)).toEqual([3, 4, 5, 6]);
+  });
+
+  it('go the way moving on goes through photos marked blank, one after another, and past those with a species', () => {
+    // 1 to 3 marked blank at once, 5 and 6 with a species, 0, 4 and 7 left to tag.
+    const checking = new Map<string, PhotoTag[]>([
+      ...['m1', 'm2', 'm3'].map((id): [string, PhotoTag[]] => [id, [NOTHING]]),
+      ...['m5', 'm6'].map((id): [string, PhotoTag[]] => [id, [coyote]]),
+    ]);
+    expect(photosAhead(photos, checking, 1, true, 4)).toEqual([2, 3, 4, 7]);
+    // That's where tagging on from photo 1 goes.
+    const path = [1];
+    for (let k = 0; k < 3; k++) {
+      const at = path[path.length - 1];
+      path.push(nextAfterTagging(photos, checking, at, tagState(checking.get(photos[at].mediaID)), true)!);
+    }
+    expect(path).toEqual([1, 2, 3, 4]);
+    expect(nextAfterTagging(photos, checking, 4, 'untagged', true)).toBe(7);
+    // From 0, tagging on would come back to 4: none is left to tag by then.
+    expect(photosAhead(photos, checking, 4, true, 4)).toEqual([5, 7, 0]);
   });
 });
 

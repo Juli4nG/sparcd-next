@@ -22,7 +22,27 @@ describe('Saver', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledWith(['a', 'b']);
-    expect(statuses).toEqual(['saving', 'saved']);
+    expect(statuses).toEqual(['kept', 'saving', 'saved']);
+  });
+
+  it('says the edits are kept on this computer while no save runs, and saving only while one does', async () => {
+    const save = vi.fn((_ids: string[]) => new Promise<void>((resolve) => setTimeout(resolve, 5000)));
+    const { saver, statuses } = setup(save);
+    saver.mark(['a']);
+    expect(statuses).toEqual(['kept']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(statuses).toEqual(['kept', 'saving']);
+    saver.mark(['b']);
+    expect(statuses).toEqual(['kept', 'saving']);
+    // The slow save ends at 6 s and holds b back until 51 s.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(statuses).toEqual(['kept', 'saving', 'kept']);
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(statuses).toEqual(['kept', 'saving', 'kept']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(statuses).toEqual(['kept', 'saving', 'kept', 'saving']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(statuses).toEqual(['kept', 'saving', 'kept', 'saving', 'saved']);
   });
 
   it('keeps one save in flight; edits made meanwhile go in the next one', async () => {
@@ -74,6 +94,24 @@ describe('Saver', () => {
     expect(save.mock.calls.map((c) => c[0])).toEqual([['a'], ['b']]);
   });
 
+  it('a save now that fails right after a slow save goes again on its retry time, not the hold', async () => {
+    let n = 0;
+    const save = vi.fn((_ids: string[]) => (++n === 2 ? Promise.reject(new Error('offline')) : new Promise<void>((resolve) => setTimeout(resolve, 5000))));
+    const { saver, statuses } = setup(save);
+    saver.mark(['a']);
+    await vi.advanceTimersByTimeAsync(6000);
+    // Hiding the page saves at once, and that save fails.
+    saver.mark(['b']);
+    void saver.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe('error');
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(save).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save.mock.calls[2][0]).toEqual(['b']);
+  });
+
   it('a quick save holds nothing back', async () => {
     const save = vi.fn((_ids: string[]) => new Promise<void>((resolve) => setTimeout(resolve, 500)));
     const { saver } = setup(save);
@@ -101,12 +139,12 @@ describe('Saver', () => {
     const { saver, statuses } = setup(save);
     saver.mark(['a', 'b']);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(statuses).toEqual(['saving', 'error']);
+    expect(statuses).toEqual(['kept', 'saving', 'error']);
     expect(saver.busy).toBe(true);
     await vi.advanceTimersByTimeAsync(2000);
     expect(save).toHaveBeenCalledTimes(2);
     expect(save.mock.calls[1][0]).toEqual(['a', 'b']);
-    expect(statuses).toEqual(['saving', 'error', 'saved']);
+    expect(statuses).toEqual(['kept', 'saving', 'error', 'saved']);
     expect(saver.busy).toBe(false);
   });
 });

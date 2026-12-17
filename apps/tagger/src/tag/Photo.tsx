@@ -42,20 +42,33 @@ export function useWarm(card: Card, mediaIDs: string[]): void {
   useEffect(() => {
     const leave = (list ? list.split(',') : []).map((id) => {
       let started = false;
+      let expired = false;
+      let loading: { img: HTMLImageElement; url: string } | undefined;
       // A free slot starts the job before `warmSlots` returns, so `done` is only read once a load has settled.
-      const done: () => void = warmSlots(() => {
-        started = true;
-        card.imageUrl(id, 'view').then(
-          (url) => {
-            if (tried.current.has(url)) return done();
-            tried.current.add(url);
-            const img = new Image();
-            img.onload = img.onerror = () => done();
-            img.src = url;
-          },
-          () => done(),
-        );
-      });
+      const done: () => void = warmSlots(
+        () => {
+          started = true;
+          card.imageUrl(id, 'view').then(
+            (url) => {
+              if (expired || tried.current.has(url)) return done();
+              tried.current.add(url);
+              const img = new Image();
+              img.onload = img.onerror = () => done();
+              img.src = url;
+              loading = { img, url };
+            },
+            () => done(),
+          );
+        },
+        // A load past the deadline stops before its slot goes to the next, so no more than two are ever loading.
+        () => {
+          expired = true;
+          if (!loading) return;
+          loading.img.onload = loading.img.onerror = null;
+          loading.img.src = '';
+          tried.current.delete(loading.url);
+        },
+      );
       return () => started || done();
     });
     return () => leave.forEach((go) => go());

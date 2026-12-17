@@ -124,6 +124,11 @@ test('Shift on its own tags the species put on it; held for a capital or a click
   await expect(receipt).toContainText('Puma on photo 1');
   await page.keyboard.press('Shift');
   await expect(receipt).toContainText('Opossum on photo 1');
+  // → held, and Shift pressed before → repeats: the photo moved to isn't tagged.
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.press('Shift');
+  await page.keyboard.up('ArrowRight');
+  await expect(receipt).not.toContainText('photo 2');
 });
 
 test('the keys are the same on another computer', async ({ browser }) => {

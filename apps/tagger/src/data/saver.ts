@@ -1,4 +1,5 @@
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+/** `kept`: edits wait in the browser draft with no save running; `saving`: a save is running. */
+export type SaveStatus = 'idle' | 'kept' | 'saving' | 'saved' | 'error';
 
 /** A save that takes longer than `slowMs` holds the next timed one back for `holdFactor` times as long. */
 export type SaverOptions = { debounceMs: number; retryMs: number[]; slowMs: number; holdFactor: number };
@@ -38,7 +39,7 @@ export class Saver {
 
   mark(ids: Iterable<string>): void {
     for (const id of ids) this.pending.add(id);
-    if (this.status !== 'error') this.setStatus('saving');
+    if (!this.inFlight && this.status !== 'error') this.setStatus('kept');
     this.schedule(this.options.debounceMs);
   }
 
@@ -52,6 +53,7 @@ export class Saver {
     if (!this.pending.size) return Promise.resolve();
     const ids = [...this.pending];
     this.pending.clear();
+    if (this.status !== 'error') this.setStatus('saving');
     const started = Date.now();
     this.inFlight = this.save(ids)
       .then(
@@ -63,6 +65,8 @@ export class Saver {
         () => {
           for (const id of ids) this.pending.add(id);
           this.failures++;
+          // A failed save goes again on `retryMs`, whatever the last good one took.
+          this.holdUntil = 0;
         },
       )
       .finally(() => {
@@ -100,9 +104,11 @@ export class Saver {
       const { retryMs } = this.options;
       this.schedule(retryMs[Math.min(this.failures, retryMs.length) - 1]);
     } else if (this.pending.size) {
-      this.setStatus('saving');
       if (again) void this.flush();
-      else this.schedule(this.options.debounceMs);
+      else {
+        this.setStatus('kept');
+        this.schedule(this.options.debounceMs);
+      }
     } else this.setStatus('saved');
   }
 
