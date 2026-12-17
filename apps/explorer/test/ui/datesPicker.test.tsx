@@ -45,11 +45,11 @@ it('shows a set end as its month and year, picked from a month list and a year l
   expect(html.match(/<option/g)).toHaveLength(12 + 1 + 3);
 });
 
-it('shows an open end as Earliest or Latest alone', () => {
+it('shows an open end as Earliest or Latest, with its month list in place and off', () => {
   const from = renderToStaticMarkup(<MonthYear end="from" month={null} years={[2024]} onPick={() => {}} />);
-  expect(from).not.toContain('From month');
-  expect(picked(from)).toEqual(['Earliest']);
-  expect(picked(renderToStaticMarkup(<MonthYear end="to" month={null} years={[2024]} onPick={() => {}} />))).toEqual(['Latest']);
+  expect(from).toMatch(/<select[^>]*aria-label="From month"[^>]*disabled=""/);
+  expect(picked(from)).toEqual(['—', 'Earliest']);
+  expect(picked(renderToStaticMarkup(<MonthYear end="to" month={null} years={[2024]} onPick={() => {}} />))).toEqual(['—', 'Latest']);
 });
 
 type Select = ReactElement<{ onChange: (e: { target: { value: string } }) => void }>;
@@ -66,8 +66,8 @@ it('a month picked keeps the year, a year picked keeps the month, and Earliest o
 
 it('a year picked for an open end takes in that whole year', () => {
   const picks: (number | null)[] = [];
-  const [from] = selectsOf(MonthYear({ end: 'from', month: null, years: [2023], onPick: (m) => picks.push(m) }));
-  const [to] = selectsOf(MonthYear({ end: 'to', month: null, years: [2023], onPick: (m) => picks.push(m) }));
+  const [, from] = selectsOf(MonthYear({ end: 'from', month: null, years: [2023], onPick: (m) => picks.push(m) }));
+  const [, to] = selectsOf(MonthYear({ end: 'to', month: null, years: [2023], onPick: (m) => picks.push(m) }));
   from.props.onChange({ target: { value: '2023' } });
   to.props.onChange({ target: { value: '2023' } });
   expect(picks).toEqual([2023 * 12, 2023 * 12 + 11]);
@@ -75,19 +75,19 @@ it('a year picked for an open end takes in that whole year', () => {
 
 it('opens on Earliest and Latest, saying the span of the photos', () => {
   const html = render(model, {});
-  expect(picked(html)).toEqual(['Earliest', 'Latest']);
+  expect(picked(html)).toEqual(['—', 'Earliest', '—', 'Latest']);
   expect(html).toContain('Showing all dates, Mar 2023 to Jun 2024');
 });
 
 it('keeps an end it passes on the right side: From past the photos leaves To open and says nothing matches', () => {
   const html = render(model, { dateFrom: '2024-07-01' });
-  expect(picked(html)).toEqual(['Jul', '2024', 'Latest']);
+  expect(picked(html)).toEqual(['Jul', '2024', '—', 'Latest']);
   expect(html).toContain('Showing Jul 2024 and later. No photos in view are from these dates.');
 });
 
 it('lists the year of a range carried over from data no longer open', () => {
   const html = render(model, { dateFrom: '2025-03-01' });
-  expect(picked(html)).toEqual(['Mar', '2025', 'Latest']);
+  expect(picked(html)).toEqual(['Mar', '2025', '—', 'Latest']);
   expect(html).toContain('<option value="2025" selected="">2025</option>');
 });
 

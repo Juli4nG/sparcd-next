@@ -796,7 +796,11 @@ svg.effort { display: block; cursor: pointer; touch-action: pan-y; user-select: 
 .yearchips button:disabled { background: transparent; color: var(--inkMute); cursor: default; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .monthyear { display: flex; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.monthyear .field { flex: 1 1 0; min-width: 0; padding-right: 22px; }
+/* The browser keeps the arrow's room itself; more padding than this cuts off Earliest and Dec in a 380px panel. */
+.monthyear .field { flex: 2 1 0; min-width: 0; padding-left: 8px; padding-right: 8px; }
+/* The year is the wider: it holds Earliest and Latest. */
+.monthyear .field + .field { flex-grow: 3; }
+.monthyear .field:disabled { color: var(--inkMute); }
 .monthyear legend { padding: 0; margin-bottom: 4px; font-size: 14px; color: var(--inkMute); }
 /* Fields are 16px on phones (look.css), too wide for From and To side by side. */
 @media (max-width: 640px) { .two { grid-template-columns: minmax(0, 1fr); } }

@@ -10,22 +10,31 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 /**
  * One end of the range: a month and its year, each picked from a list. An
- * end left open shows only Earliest or Latest, which leaves it open again.
+ * end left open shows Earliest or Latest for its year, which leaves it open
+ * again, and no month. Both lists are always there, so picking a year moves nothing.
  */
 export function MonthYear({ end, month, years, onPick }: { end: 'from' | 'to'; month: number | null; years: number[]; onPick: (month: number | null) => void }) {
   const label = end === 'from' ? 'From' : 'To';
   return (
     <fieldset className="monthyear">
       <legend>{label}</legend>
-      {month !== null && (
-        <select className="field" aria-label={`${label} month`} value={month % 12} onChange={(e) => onPick(yearOf(month) * 12 + Number(e.target.value))}>
-          {MONTHS.map((name, i) => (
+      <select
+        className="field"
+        aria-label={`${label} month`}
+        disabled={month === null}
+        value={month === null ? '' : month % 12}
+        onChange={(e) => onPick(yearOf(month!) * 12 + Number(e.target.value))}
+      >
+        {month === null ? (
+          <option value="">—</option>
+        ) : (
+          MONTHS.map((name, i) => (
             <option key={name} value={i}>
               {name}
             </option>
-          ))}
-        </select>
-      )}
+          ))
+        )}
+      </select>
       <select
         className="field"
         aria-label={`${label} year`}
