@@ -107,11 +107,13 @@ test("an admin sees the same in Everyone's", async ({ browser }) => {
   try {
     await cora.goto('/upload/');
     await signIn(cora, 'coordinator');
+    // A reload before the sign-in is kept would abort it.
+    await expect(cora.getByRole('button', { name: 'Logout' })).toBeVisible();
     // The gate re-reads people every 5 s, so a sign-in made before then isn't an admin's yet.
     const rows = cora.getByTestId('lab-row').filter({ hasText: 'Ina' });
     await expect(async () => {
       await cora.reload();
-      await cora.getByRole('group', { name: 'Whose uploads' }).getByRole('button', { name: /^Everyone's/ }).click();
+      await cora.getByRole('group', { name: 'Whose uploads' }).getByRole('button', { name: /^Everyone's/ }).click({ timeout: 3000 });
       await expect(rows.filter({ hasText: dayOf(folder) })).toContainText('25 of 30 uploaded', { timeout: 3000 });
     }).toPass({ timeout: 30_000 });
     await expect(rows.filter({ hasText: dayOf(small) })).toContainText('0 of 3 uploaded');
