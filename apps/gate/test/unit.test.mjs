@@ -262,21 +262,31 @@ test('gate HTTP requests and responses', async (t) => {
     assert.deepEqual(puts, []);
   });
 
+  /** Sends `head` and four bytes of body, then a byte every 100 ms; what came back, and whether the gate hung up within 2 s. */
+  const dripInto = (to, head) => new Promise((resolve) => {
+    const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
+    const drip = setInterval(() => socket.writable && socket.write('x'), 100);
+    let gaveUp = false;
+    const limit = setTimeout(() => { gaveUp = true; socket.destroy(); }, 2000);
+    let text = '';
+    socket.on('data', (d) => { text += d; });
+    // On Linux the hang-up is a reset when a dripped byte reaches the gate as it closes; 'close' follows either way.
+    socket.on('error', () => {});
+    socket.on('close', () => {
+      clearInterval(drip);
+      clearTimeout(limit);
+      resolve({ hungUp: !gaveUp, text });
+    });
+  });
+
   await t.test('a refusal made before the body is read waits a moment for the body, not for all of it', async () => {
     const quick = await createGate({ ...gateConfig, lingerMs: 300 });
     try {
       const to = await quick.listen(0);
       // 200 MB declared and no login, then a byte every 100 ms: draining it all would let anyone hold the connection.
       const head = [`PUT ${bucket}/big.bin HTTP/1.1`, 'host: gate.test', 'content-length: 200000000', '', ''].join('\r\n');
-      const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
-      const drip = setInterval(() => socket.writable && socket.write('x'), 100);
-      socket.on('error', () => {});
-      let text = '';
-      socket.on('data', (d) => { text += d; });
-      const closed = await Promise.race([once(socket, 'close').then(() => true), delay(2000).then(() => false)]);
-      clearInterval(drip);
-      socket.destroy();
-      assert.equal(closed, true);
+      const { hungUp, text } = await dripInto(to, head);
+      assert.equal(hungUp, true);
       assert.match(text, /^HTTP\/1.1 403 /);
     } finally {
       await quick.close();
@@ -290,15 +300,8 @@ test('gate HTTP requests and responses', async (t) => {
       const to = await broken.listen(0);
       const req = await signed(new URL(`http://gate.test${bucket}/notes.txt`), { method: 'PUT', body: '0123456789' });
       const head = [`PUT ${bucket}/notes.txt HTTP/1.1`, 'host: gate.test', 'content-length: 100000', ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
-      const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
-      const drip = setInterval(() => socket.writable && socket.write('x'), 100);
-      socket.on('error', () => {});
-      let text = '';
-      socket.on('data', (d) => { text += d; });
-      const closed = await Promise.race([once(socket, 'close').then(() => true), delay(2000).then(() => false)]);
-      clearInterval(drip);
-      socket.destroy();
-      assert.equal(closed, true);
+      const { hungUp, text } = await dripInto(to, head);
+      assert.equal(hungUp, true);
       assert.match(text, /^HTTP\/1.1 500 /);
     } finally {
       await broken.close();
