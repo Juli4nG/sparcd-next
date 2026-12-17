@@ -4,7 +4,7 @@ import { speciesKey } from '../data/tags';
 /**
  * A person's own keys, `tagger-keys.json` in their bucket (FORMAT.md), so they follow them to any computer.
  * Species are named by species key. `numbers[i]` is the species on key i + 1; null is a key with none.
- * `letters` are their own letter keys over the lab's; null turns one of the lab's off.
+ * `letters` are their own letter keys over the lab's; null turns one of the lab's off. It holds Shift too.
  */
 export type SavedKeys = { numbers: (string | null)[]; letters: Record<string, string | null> };
 
@@ -24,11 +24,44 @@ const ATTEMPTS = 5;
 const isLetter = (key: string) => /^\p{L}$/u.test(key) && key === key.toLowerCase();
 const isName = (v: unknown): v is string | null => v === null || (typeof v === 'string' && v.length > 0);
 
-/** The key a key press means, lower-cased: 0 to 9 or one letter. Null for any other key. */
+/** Either Shift key, as a species key: named this in the keys, in `letters`, and on screen. */
+export const SHIFT = 'Shift';
+
+/** The key a key press means, lower-cased: 0 to 9 or one letter. Null for any other key; Shift is `shiftTap`'s. */
 export const keyPressed = (e: KeyboardEvent): string | null => {
   const key = e.key.toLowerCase();
   return /^[0-9]$/.test(key) || isLetter(key) ? key : null;
 };
+
+/** How a key shows: upper-case, and Shift as Shift. */
+export const keyName = (key: string): string => (key === SHIFT ? SHIFT : key.toUpperCase());
+
+/**
+ * Shift is also held for capitals, Shift+click and Shift+arrows, so as a species key it counts only when it's let go
+ * with no other key pressed, and no click or scroll, while it was down. Holding it longer still counts once.
+ * `down` and `up` take every key press and release; `up` is true for the release that ends such a Shift press.
+ */
+export function shiftTap() {
+  let alone = false;
+  return {
+    down(e: KeyboardEvent) {
+      if (e.key === SHIFT && e.repeat) return;
+      // A second Shift while one is held isn't Shift on its own either.
+      alone = e.key === SHIFT && !alone && !e.ctrlKey && !e.altKey && !e.metaKey;
+    },
+    up(e: KeyboardEvent): boolean {
+      if (e.key !== SHIFT) return false;
+      // The other Shift still held means both were down.
+      const tap = alone && !e.shiftKey;
+      alone = false;
+      return tap;
+    },
+    /** A click, a touch, a scroll, or the window losing focus. */
+    cancel() {
+      alone = false;
+    },
+  };
+}
 
 /** The file's keys, or null when it isn't the keys' shape: the Tagger then works from the lab's defaults. */
 export function parseKeys(text: string): SavedKeys | null {
@@ -41,7 +74,7 @@ export function parseKeys(text: string): SavedKeys | null {
   if (!v || typeof v !== 'object' || !Array.isArray(v.numbers) || !v.letters || typeof v.letters !== 'object' || Array.isArray(v.letters)) return null;
   const named = v.numbers.filter((k) => k !== null);
   if (v.numbers.length > 9 || !v.numbers.every(isName) || new Set(named).size !== named.length) return null;
-  if (!Object.entries(v.letters).every(([letter, k]) => isLetter(letter) && isName(k))) return null;
+  if (!Object.entries(v.letters).every(([letter, k]) => (isLetter(letter) || letter === SHIFT) && isName(k))) return null;
   return { numbers: v.numbers, letters: v.letters };
 }
 
@@ -238,8 +271,8 @@ export function letterKeys(species: Species[], own: SavedKeys['letters'] = {}): 
 }
 
 /**
- * Every key, lower-case, to the species it tags: the letters as `letterKeys` gives them, and the person's
- * number keys 1 to 9. 0 isn't here: it always marks the photo blank.
+ * Every key, lower-case but Shift, to the species it tags: the letters and Shift as `letterKeys` gives them, and the
+ * person's number keys 1 to 9. 0 isn't here: it always marks the photo blank.
  */
 export function allKeys(species: Species[], own: SavedKeys): Map<string, Species> {
   const keys = letterKeys(species, own.letters);
@@ -251,9 +284,9 @@ export function allKeys(species: Species[], own: SavedKeys): Map<string, Species
   return keys;
 }
 
-/** The keys that tag a species, upper-case, numbers before letters. */
+/** The keys that tag a species, as `keyName` shows them, numbers before letters. */
 export const keysOf = (s: Species, keys: Map<string, Species>): string[] =>
-  [...keys].filter(([, to]) => to === s).map(([key]) => key.toUpperCase()).sort((a, b) => a.localeCompare(b));
+  [...keys].filter(([, to]) => to === s).map(([key]) => keyName(key)).sort((a, b) => a.localeCompare(b));
 
 /** The key to show for a species: its first, or null when no key tags it. */
 export const keyOf = (s: Species, keys: Map<string, Species>): string | null => keysOf(s, keys)[0] ?? null;
@@ -275,7 +308,7 @@ export function withoutKeys(own: SavedKeys, lab: Map<string, Species>, s: Specie
 }
 
 /**
- * `own` with species `s` on `key`, from `keyPressed` but not 0, and on no other key. The species that had the key loses it;
+ * `own` with species `s` on `key`, from `keyPressed` but not 0, or Shift, and on no other key. The species that had the key loses it;
  * a lab letter given back to its own species is the lab's again.
  */
 export function withKey(own: SavedKeys, lab: Map<string, Species>, s: Species, key: string): SavedKeys {

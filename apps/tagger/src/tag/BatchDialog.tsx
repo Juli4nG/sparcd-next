@@ -3,7 +3,8 @@ import type { Species } from '@sparcd/bucket';
 import { Dialog, DialogHeader, focusRing, press } from '@sparcd/auth-ui';
 import { NOTHING, speciesKey, speciesTag, type PhotoTag } from '../data/tags';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
-import { keyOf, keyPressed } from './keys';
+import { SHIFT, keyOf, keyPressed } from './keys';
+import { useShiftTap } from './useKeys';
 import type { BatchCounts } from './select';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 
@@ -51,6 +52,10 @@ export function BatchDialog({ what, counts, oneBurst, pickable, common, keys, bl
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);
+  useShiftTap((e) => {
+    const keyed = !(e.target instanceof HTMLInputElement) && keys.get(SHIFT);
+    if (keyed) pick(keyed);
+  });
 
   const n = (k: number) => k.toLocaleString();
   return (

@@ -71,7 +71,7 @@ it('lists the species tagged most first, then the rest, each with its key, and n
 it('Set key takes the next letter pressed, saves it with the person\'s uploads, and gives focus back', async () => {
   await open();
   fireEvent.click(setKey('Mule deer'));
-  expect(within(row('Mule deer')).getByText('Press a letter, or a number from 1 to 9.')).toBeTruthy();
+  expect(within(row('Mule deer')).getByText('Press a letter, a number from 1 to 9, or Shift.')).toBeTruthy();
   expect(document.activeElement?.textContent).toBe('Cancel');
   press('X');
   expect(caps('Mule deer')).toEqual(['X']);
@@ -97,6 +97,27 @@ it('a key another species had moves, the dialog says which species lost it, and 
   await stored({ numbers: [], letters: {} });
 });
 
+it('Shift on its own is a key a species can take; Shift held for a capital gives the letter', async () => {
+  await open();
+  fireEvent.click(setKey('Mule deer'));
+  const target = document.activeElement!;
+  fireEvent.keyDown(target, { key: 'Shift', shiftKey: true });
+  fireEvent.keyDown(target, { key: 'X', shiftKey: true });
+  fireEvent.keyUp(target, { key: 'Shift' });
+  expect(caps('Mule deer')).toEqual(['X']);
+  fireEvent.click(setKey('Gray fox'));
+  fireEvent.keyDown(document.activeElement!, { key: 'Shift', shiftKey: true });
+  fireEvent.keyUp(document.activeElement!, { key: 'Shift' });
+  expect(caps('Gray fox')).toEqual(['Shift']);
+  await stored({ numbers: [], letters: { x: 'Odocoileus hemionus', Shift: 'Urocyon cinereoargenteus' } });
+  fireEvent.click(setKey('Mule deer'));
+  fireEvent.keyDown(document.activeElement!, { key: 'Shift', shiftKey: true });
+  fireEvent.keyUp(document.activeElement!, { key: 'Shift' });
+  expect(screen.getByText('Key Shift moved from Gray fox to Mule deer.')).toBeTruthy();
+  expect(caps('Mule deer')).toEqual(['Shift']);
+  await stored({ numbers: [], letters: { Shift: 'Odocoileus hemionus' } });
+});
+
 it('a number is a key like a letter: it takes the species off its lab letter, and Remove takes it off again', async () => {
   await open();
   fireEvent.click(setKey('Black bear'));
@@ -116,7 +137,7 @@ it('0 stays the blank key, and Escape stops waiting before it closes the dialog'
   const onClose = await open();
   fireEvent.click(setKey('Gray fox'));
   press('0');
-  expect(within(row('Gray fox')).getByText('0 is for Ghost. Press a letter, or a number from 1 to 9.')).toBeTruthy();
+  expect(within(row('Gray fox')).getByText('0 is for Ghost. Press a letter, a number from 1 to 9, or Shift.')).toBeTruthy();
   expect(caps('Ghost')).toEqual(['0', 'G']);
   press('Escape');
   expect(within(row('Gray fox')).getByText('No key')).toBeTruthy();

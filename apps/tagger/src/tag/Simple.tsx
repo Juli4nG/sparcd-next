@@ -17,8 +17,8 @@ import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
 import { commonSpecies, tagUses } from './favorites';
-import { keyOf, keyPressed, type LoadedKeys } from './keys';
-import { useKeys, type Keys } from './useKeys';
+import { SHIFT, keyOf, keyPressed, type LoadedKeys } from './keys';
+import { useKeys, useShiftTap, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, storedAdjust, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
@@ -302,12 +302,19 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     setReceipt('Undone', 'undone', back === undefined ? undefined : photos[back].mediaID);
   };
 
+  /** Keys pressed in the header, like the app menu, or in a dialog, aren't meant for the photo. */
+  const elsewhere = (e: KeyboardEvent) => dialogOpen() || (e.target instanceof Element && e.target !== document.body && !screen.current?.contains(e.target));
+  /**
+   * Keys on an Adjust slider move it, and never tag the photo. The filter handles its own Enter and Escape;
+   * everything else typed there is the query.
+   */
+  const inField = (e: KeyboardEvent) =>
+    e.target instanceof Element && (!!e.target.closest('input[type=range]') || (e.target instanceof HTMLInputElement && e.target.type === 'text'));
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     // Tab moves focus by keyboard wherever it goes next, so Space and Enter work on what it reaches.
     if (e.key === 'Tab') clicked.current = null;
-    // Keys pressed in the header, like the app menu, aren't meant for the photo.
-    if (dialogOpen() || (e.target instanceof Element && e.target !== document.body && !screen.current?.contains(e.target))) return;
+    if (elsewhere(e)) return;
     if (grid) {
       if (e.key === 'Escape') {
         if (selected) setSelected(null);
@@ -318,10 +325,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       }
       return;
     }
-    // Keys on an Adjust slider move it, and never tag the photo.
-    if (e.target instanceof Element && e.target.closest('input[type=range]')) return;
-    // The filter handles its own Enter and Escape; everything else typed there is the query.
-    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    if (inField(e)) return;
     // Space meant to play a video would otherwise press the button clicked last: the next photo or a species, tagging
     // the video unseen and moving past it. A button reached with Tab still takes Space and Enter.
     const fromClick = e.target === document.body || (!!clicked.current && e.target === clicked.current);
@@ -353,6 +357,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);
+  useShiftTap((e) => {
+    if (!elsewhere(e) && !grid && !inField(e)) pressKey(keyed.get(SHIFT));
+  });
 
   const applied = new Set(currentTags.map((t) => t.key));
   const searching = !!query.trim();

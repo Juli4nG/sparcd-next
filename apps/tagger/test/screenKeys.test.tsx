@@ -114,6 +114,42 @@ it('a number key tags only once the person sets it, a key pressed again adds one
   expect(receipt()).toBe('Photo 1 marked Ghost');
 });
 
+it('Shift on its own tags with the species put on it; held for another key, a click or typing, it tags nothing', async () => {
+  render(<Screen loaded={await keys({ numbers: [], letters: { Shift: 'Urocyon cinereoargenteus' } })} />);
+  expect(common()).toContainEqual(['Gray fox', 'Shift']);
+  await shown();
+  const shift = (up: Partial<KeyboardEventInit> = {}) => {
+    fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+    fireEvent.keyUp(document.body, { key: 'Shift', ...up });
+  };
+  // Shift+L is a capital L, which is the lab's Bobcat key as before.
+  fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+  fireEvent.keyDown(document.body, { key: 'L', shiftKey: true });
+  fireEvent.keyUp(document.body, { key: 'Shift' });
+  expect(receipt()).toBe('Bobcat on photo 1');
+  fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+  fireEvent.pointerDown(document.body);
+  fireEvent.keyUp(document.body, { key: 'Shift' });
+  expect(receipt()).toBe('Bobcat on photo 1');
+  shift();
+  expect(receipt()).toBe('Gray fox on photo 1');
+  shift();
+  expect(receipt()).toBe('Gray fox: 2 on photo 1');
+  // Typed into the filter, Shift is for capitals there.
+  const filter = screen.getByRole('textbox', { name: 'Filter species' });
+  fireEvent.keyDown(filter, { key: 'Shift', shiftKey: true });
+  fireEvent.keyUp(filter, { key: 'Shift' });
+  expect(receipt()).toBe('Gray fox: 2 on photo 1');
+});
+
+it('Shift with no species on it does nothing', async () => {
+  render(<Screen loaded={await keys({ numbers: [], letters: {} })} />);
+  await shown();
+  fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+  fireEvent.keyUp(document.body, { key: 'Shift' });
+  expect(receipt()).toBe('');
+});
+
 it('a tag removed or counted before the photo shows says nothing changed, and a tag pressed then says it tagged nothing', async () => {
   render(<Screen loaded={await keys({ numbers: [], letters: {} })} />);
   await shown();

@@ -1,13 +1,13 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { Species } from '@sparcd/bucket';
-import { allKeys, letterKeys, withKey, withoutKeys, type LoadedKeys, type SaveProblem } from './keys';
+import { allKeys, letterKeys, shiftTap, withKey, withoutKeys, type LoadedKeys, type SaveProblem } from './keys';
 
 export type Keys = {
-  /** Every key, lower-case, to the species it tags. */
+  /** Every key, lower-case but Shift, to the species it tags. */
   all: Map<string, Species>;
   /** The lab's letter keys. */
   lab: Map<string, Species>;
-  /** Puts the species on `key`, a letter or 1 to 9, and on no other key. */
+  /** Puts the species on `key`, a letter, 1 to 9 or Shift, and on no other key. */
   set: (s: Species, key: string) => void;
   /** Takes every key off the species, a lab letter included. */
   clear: (s: Species) => void;
@@ -27,4 +27,29 @@ export function useKeys(species: Species[], loaded: LoadedKeys): Keys {
     set: (s, key) => void loaded.save((k) => withKey(k, lab, s, key)),
     clear: (s) => void loaded.save((k) => withoutKeys(k, lab, s)),
   };
+}
+
+/** Calls `onShift` with the key release that ends a press of Shift on its own (`shiftTap`). */
+export function useShiftTap(onShift: (e: KeyboardEvent) => void): void {
+  const latest = useRef(onShift);
+  latest.current = onShift;
+  useEffect(() => {
+    const tap = shiftTap();
+    const down = (e: KeyboardEvent) => tap.down(e);
+    const up = (e: KeyboardEvent) => tap.up(e) && latest.current(e);
+    const cancel = () => tap.cancel();
+    // Capture, so a dialog that keeps a key press to itself still spoils a Shift held meanwhile.
+    window.addEventListener('keydown', down, true);
+    window.addEventListener('keyup', up, true);
+    window.addEventListener('pointerdown', cancel, true);
+    window.addEventListener('wheel', cancel, { capture: true, passive: true });
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('keydown', down, true);
+      window.removeEventListener('keyup', up, true);
+      window.removeEventListener('pointerdown', cancel, true);
+      window.removeEventListener('wheel', cancel, true);
+      window.removeEventListener('blur', cancel);
+    };
+  }, []);
 }

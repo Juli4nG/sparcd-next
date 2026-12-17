@@ -366,7 +366,7 @@ The person's own Tagger keys, so they follow them to any computer. It isn't a
 package resource.
 
 ```json
-{ "numbers": ["Lynx rufus", null, "Ursus americanus"], "letters": { "x": "Panthera onca", "l": null } }
+{ "numbers": ["Lynx rufus", null, "Ursus americanus"], "letters": { "x": "Panthera onca", "l": null, "Shift": "Canis latrans" } }
 ```
 
 - A species is named by its `scientificName`, or by its `observationType` for
@@ -376,7 +376,9 @@ package resource.
   person changes a key; nothing fills or moves one by itself. 0 always marks
   the photo with the lab's blank entry and isn't in the file.
 - `letters` are the person's own letter keys, lower-case, over the lab's
-  `keyBinding`s. null turns one of the lab's off.
+  `keyBinding`s. null turns one of the lab's off. `Shift`, spelled so, is
+  either Shift key, which tags when let go with nothing else pressed while it
+  was down; the lab's `keyBinding`s never use it.
 - The Tagger keeps a species on one key: giving it a key takes it off any
   other, the lab's letter included, and the species that had that key loses
   it. A lab letter given back to its own species is left out of `letters`.
