@@ -1,4 +1,4 @@
-/** `kept`: edits wait in the browser draft with no save running; `saving`: a save is running. */
+/** `kept`: edits wait in the browser draft while a slow save's hold runs; `saving`: a save is running or about to. */
 export type SaveStatus = 'idle' | 'kept' | 'saving' | 'saved' | 'error';
 
 /** A save that takes longer than `slowMs` holds the next timed one back for `holdFactor` times as long. */
@@ -39,8 +39,13 @@ export class Saver {
 
   mark(ids: Iterable<string>): void {
     for (const id of ids) this.pending.add(id);
-    if (!this.inFlight && this.status !== 'error') this.setStatus('kept');
+    if (!this.inFlight && this.status !== 'error') this.setStatus(this.waiting());
     this.schedule(this.options.debounceMs);
+  }
+
+  /** Edits held back after a slow save are `kept`; the short wait before an ordinary save already reads as saving. */
+  private waiting(): SaveStatus {
+    return this.holdUntil > Date.now() + this.options.debounceMs ? 'kept' : 'saving';
   }
 
   /** Save now. While a save is running, the next one starts as soon as it ends. */
@@ -106,7 +111,7 @@ export class Saver {
     } else if (this.pending.size) {
       if (again) void this.flush();
       else {
-        this.setStatus('kept');
+        this.setStatus(this.waiting());
         this.schedule(this.options.debounceMs);
       }
     } else this.setStatus('saved');
