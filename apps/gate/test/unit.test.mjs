@@ -283,17 +283,41 @@ test('gate HTTP requests and responses', async (t) => {
     }
   });
 
+  await t.test('a request the gate fails on before reading its body is cut off like a refusal', async () => {
+    // Under another master key ana's secret won't unwrap, so checking her signature throws.
+    const broken = await createGate({ ...gateConfig, masterKey: Buffer.alloc(32, 7).toString('base64'), lingerMs: 300 });
+    try {
+      const to = await broken.listen(0);
+      const req = await signed(new URL(`http://gate.test${bucket}/notes.txt`), { method: 'PUT', body: '0123456789' });
+      const head = [`PUT ${bucket}/notes.txt HTTP/1.1`, 'host: gate.test', 'content-length: 100000', ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
+      const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
+      const drip = setInterval(() => socket.writable && socket.write('x'), 100);
+      socket.on('error', () => {});
+      let text = '';
+      socket.on('data', (d) => { text += d; });
+      const closed = await Promise.race([once(socket, 'close').then(() => true), delay(2000).then(() => false)]);
+      clearInterval(drip);
+      socket.destroy();
+      assert.equal(closed, true);
+      assert.match(text, /^HTTP\/1.1 500 /);
+    } finally {
+      await broken.close();
+    }
+  });
+
   await t.test("a body must arrive in time, and only an upload of one's own photo gets as long as the Uploader gives it", async () => {
     const quick = await createGate({ ...gateConfig, receiveMs: 300 });
     try {
       const to = await quick.listen(0);
       /** Sends four bytes, then six more 600 ms later; the status line, or null when the gate hangs up first. */
-      const trickle = async (key, headers = {}) => {
+      const trickle = async (key, headers = {}, chunked = false) => {
         const req = await signed(new URL(`http://gate.test${bucket}/${key}`), { method: 'PUT', body: '0123456789', headers });
-        const head = [`PUT ${bucket}/${key} HTTP/1.1`, 'host: gate.test', 'content-length: 10', ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
+        const length = chunked ? 'transfer-encoding: chunked' : 'content-length: 10';
+        const [first, then] = chunked ? ['4\r\n0123\r\n', '6\r\n456789\r\n0\r\n\r\n'] : ['0123', '456789'];
+        const head = [`PUT ${bucket}/${key} HTTP/1.1`, 'host: gate.test', length, ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
         return new Promise((resolve) => {
-          const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
-          const rest = setTimeout(() => socket.write('456789'), 600);
+          const socket = connect(to, '127.0.0.1', () => socket.write(`${head}${first}`));
+          const rest = setTimeout(() => socket.write(then), 600);
           let text = '';
           socket.on('data', (d) => {
             text += d;
@@ -313,6 +337,9 @@ test('gate HTTP requests and responses', async (t) => {
       assert.equal(await trickle('notes.txt'), null);
       // Without If-None-Match: * it is no photo upload, which the rules would refuse anyway.
       assert.equal(await trickle('Media/slow.jpg'), null);
+      // Nor is a request the rules would refuse for its operation, nor one with no length to give it time for.
+      assert.equal(await trickle('Media/slow.jpg?tagging', { 'if-none-match': '*' }), null);
+      assert.equal(await trickle('Media/slow.jpg', { 'if-none-match': '*' }, true), null);
       assert.equal(await trickle('Media/slow.jpg', { 'if-none-match': '*' }), 'HTTP/1.1 200 OK');
       assert.deepEqual(puts.map(String), ['0123456789']);
     } finally {

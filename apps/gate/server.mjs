@@ -156,6 +156,7 @@ export async function createGate(input) {
       // The detail goes to the operator, never to the caller.
       log('request failed', err);
       if (res.headersSent) return res.destroy();
+      cutOffAfter(req, res, config.lingerMs);
       const [status, code, message] = err.name === 'TimeoutError'
         ? [504, 'GatewayTimeout', 'upstream request timed out']
         : [500, 'InternalError', 'the request could not be completed'];
@@ -169,19 +170,8 @@ export async function createGate(input) {
 
   async function handle(req, res) {
     const unread = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
-    const deadline = unread ? receiveBy(req, res, config.receiveMs) : () => {};
-    // Draining a refused body to its end would let anyone hold the connection by trickling it, and
-    // closing at once resets a client still sending before it reads the answer. What arrives is
-    // dropped, and a body still arriving lingerMs after the answer is cut off.
-    const closeAfter = () => {
-      if (!unread) return;
-      res.on('finish', () => {
-        if (req.complete) return;
-        const cut = setTimeout(() => req.destroy(), config.lingerMs);
-        req.once('end', () => clearTimeout(cut));
-        req.once('close', () => clearTimeout(cut));
-      });
-    };
+    const deadline = unread ? receiveBy(req, config.receiveMs) : () => {};
+    const closeAfter = () => unread && cutOffAfter(req, res, config.lingerMs);
 
     // origin-form only, judged on the raw bytes: an absolute-form or `//host`
     // target would change the Host the signature is checked against.
@@ -260,11 +250,16 @@ export async function createGate(input) {
     if (route?.admin && person.admin !== true) return refuse(403, 'AccessDenied', 'this login is not an admin');
     // An unsigned header is one someone else added to a captured request.
     const signedHeader = (name) => (verified.signedHeaders.has(name) ? headers.get(name) : null);
-    // An upload of one's own photo gets as long as the Uploader gives it (primaryPutMs in
-    // apps/uploader/src/send/shards.ts); a body that stops arriving is still the 408's.
-    if (req.method === 'PUT' && mayUpload(person) && bucketFromPath(url.pathname) === ownBucket(person.code)
-        && keyFromPath(url.pathname)?.startsWith('Media/') && signedHeader('if-none-match') === '*') {
-      deadline(60_000 + Math.ceil(Number(req.headers['content-length'] ?? maxBody) / 8));
+    // An upload of one's own photo that the rules let through gets as long as the Uploader gives its declared length
+    // (primaryPutMs in apps/uploader/src/send/shards.ts); a body that stops arriving is still the 408's.
+    if (req.headers['content-length'] !== undefined) {
+      const bucket = bucketFromPath(url.pathname);
+      const key = keyFromPath(url.pathname);
+      const op = classify({ method: req.method, bucket, key, query: url.searchParams, headers });
+      if (op === 'PutObject' && key.startsWith('Media/') && inNamespace(bucket) && safeKeySegments(key)
+          && decide(person, { op, bucket, key, settingsBucket: config.settingsBucket, ifNoneMatch: signedHeader('if-none-match') }).allow) {
+        deadline(60_000 + Math.ceil(Number(req.headers['content-length']) / 8));
+      }
     }
 
     // A client that leaves stops the upstream request, which may still be
@@ -555,7 +550,7 @@ function respond(res, status, contentType, content, headers = {}) {
  * Destroys a request whose body hasn't all arrived `ms` after it began, as Node's requestTimeout
  * would. The function it returns moves the deadline to another time after the start.
  */
-function receiveBy(req, res, ms) {
+function receiveBy(req, ms) {
   const start = Date.now();
   let timer;
   const set = (limit) => {
@@ -564,8 +559,20 @@ function receiveBy(req, res, ms) {
   };
   set(ms);
   req.once('end', () => clearTimeout(timer));
-  res.once('close', () => clearTimeout(timer));
+  req.once('close', () => clearTimeout(timer));
   return set;
+}
+
+// Draining a refused body to its end would let anyone hold the connection by trickling it, and closing at once
+// resets a client still sending before it reads the answer. What arrives is dropped, and a body still arriving ms
+// after the answer is cut off.
+function cutOffAfter(req, res, ms) {
+  res.on('finish', () => {
+    if (req.complete) return;
+    const cut = setTimeout(() => req.destroy(), ms);
+    req.once('end', () => clearTimeout(cut));
+    req.once('close', () => clearTimeout(cut));
+  });
 }
 
 // Buffered whole and hashed as it arrives, because the hash must match before

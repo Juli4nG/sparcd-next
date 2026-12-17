@@ -148,7 +148,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 
 | bucket | allowed |
 | --- | --- |
-| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below); nothing under `tags/`, whose files only their helpers write (**Lab tagging**, **Area access**); for a login with `canUpload: false`, no PutObject but a Tagger's `tagger-keys.json` (below) |
+| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below); no PutObject under `tags/`, whose files only their helpers write (**Lab tagging**, **Area access**); for a login with `canUpload: false`, no PutObject but a Tagger's `tagger-keys.json` (below) |
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/`; for a login with `canUpload: false`, only `lab.json`, `species.json` and a filtered `sites.csv` (below) |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below), by a person who can upload |
 | another active person's `sparcd-next-<code>`, with `labTagging` on, for a person who can upload | the reads and the one write under **Lab tagging** (below) |
