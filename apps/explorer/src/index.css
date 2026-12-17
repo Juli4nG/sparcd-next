@@ -938,11 +938,15 @@ dl.fields dd {
   font: 14px 'JetBrains Mono', monospace;
   overflow-wrap: anywhere;
 }
-.fullsize {
-  justify-self: start;
+.detail-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.detail-acts .btn {
   text-decoration: none;
 }
-.fullsize[aria-disabled='true'] {
+.detail-acts [aria-disabled='true'] {
   opacity: 0.5;
 }
 

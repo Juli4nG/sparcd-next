@@ -1,12 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoPlayer } from '@sparcd/auth-ui';
 import { formatTimestamp24, type Model } from '@/data';
+import { downloadName, isCrossOrigin, saveFrom } from '@/lib/download';
 import { fmtN, formatPosition } from '@/lib/format';
 import { originalOf, thumbJob, useFreshUrl, useThumb, viewJob } from '@/lib/thumbs';
 import { useStore } from '@/store';
 
 const FOCUSABLE = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+const DOWNLOAD_ICON = (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" />
+  </svg>
+);
 /** The video's seek bar takes the arrows. */
 const onSeekBar = (t: EventTarget | null) => t instanceof Element && !!t.closest('[role=slider]');
 
@@ -39,10 +45,25 @@ export function PhotoDetail({
   const { thumb, failed } = useThumb(photo.video ? null : thumbJob(model, i), -2);
   const { thumb: view } = useThumb(photo.video ? null : viewJob(model, i), -1);
   const full = view?.url ?? null;
-  // A link that outlives the panel's first minutes: Open full size and the video.
+  // A link that outlives the panel's first minutes: Open full size, Download and the video.
   const key = originalOf(model, i);
   const link = useFreshUrl(key);
   const [loaded, setLoaded] = useState<string | null>(null);
+  const showToast = useStore((s) => s.showToast);
+  const name = downloadName(photo);
+  const saveLabel = photo.video ? 'Download video' : 'Download photo';
+  // The link being fetched to save, when it can't be saved straight from its origin.
+  const [saving, setSaving] = useState<string | null>(null);
+  const download = (e: MouseEvent) => {
+    const url = link!;
+    if (!isCrossOrigin(url)) return;
+    e.preventDefault();
+    if (saving === url) return;
+    setSaving(url);
+    saveFrom(url, name)
+      .catch(() => showToast(photo.video ? 'This video could not be downloaded' : 'This photo could not be downloaded'))
+      .finally(() => setSaving((s) => (s === url ? null : s)));
+  };
 
   const step = (d: number) => onIndex((index + d + order.length) % order.length);
   const stepRef = useRef(step);
@@ -171,15 +192,28 @@ export function PhotoDetail({
               </div>
             ))}
           </dl>
-          {link ? (
-            <a className="btn sm fullsize" href={link} target="_blank" rel="noopener">
-              Open full size
-            </a>
-          ) : (
-            <span className="btn sm fullsize" aria-disabled="true">
-              Open full size
-            </span>
-          )}
+          <div className="detail-acts">
+            {link ? (
+              <a className="btn sm" href={link} target="_blank" rel="noopener">
+                Open full size
+              </a>
+            ) : (
+              <span className="btn sm" aria-disabled="true">
+                Open full size
+              </span>
+            )}
+            {link ? (
+              <a className="btn sm" href={link} download={name} aria-disabled={saving === link || undefined} onClick={download}>
+                {DOWNLOAD_ICON}
+                {saveLabel}
+              </a>
+            ) : (
+              <span className="btn sm" aria-disabled="true">
+                {DOWNLOAD_ICON}
+                {saveLabel}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </div>,
