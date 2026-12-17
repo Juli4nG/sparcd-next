@@ -54,8 +54,8 @@ export async function readPackageCached(bucket: Bucket): Promise<PackageRows> {
 
 type Change<T extends Table> = (current: PackageRows[T]) => PackageRows[T];
 export type Changes = {
-  /** `media` and `observations` are those files as read under the lock, before this save's own changes to them. */
-  deployments?: (current: PackageRows['deployments'], media: PackageRows['media'], observations: PackageRows['observations']) => PackageRows['deployments'];
+  /** `media` is media.csv as read under the lock, before this save's own media change. */
+  deployments?: (current: PackageRows['deployments'], media: PackageRows['media']) => PackageRows['deployments'];
   media?: Change<'media'>;
   observations?: Change<'observations'>;
 };
@@ -93,11 +93,11 @@ async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: Cha
 export function savePackage(bucket: Bucket, changes: Changes, about: About): Promise<PackageRows> {
   return exclusive(bucket, async () => {
     // Read first, so a deployment change can follow only the media rows this save really adds.
+    const before = await storedTable(bucket, 'media');
     const change = changes.deployments;
-    const [before, notes] = await Promise.all([storedTable(bucket, 'media'), change ? storedTable(bucket, 'observations') : undefined]);
-    const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, detach(before ?? []), detach(notes ?? []))));
+    const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, detach(before ?? []))));
     const media = await saveTable(bucket, 'media', changes.media, Promise.resolve(before));
-    const observations = await saveTable(bucket, 'observations', changes.observations, notes === undefined ? undefined : Promise.resolve(notes));
+    const observations = await saveTable(bucket, 'observations', changes.observations);
     const datapackage = buildDatapackage({ name: bucket.name, ...about, deployments, observations });
     await bucket.putText('datapackage.json', json(datapackage));
     return { deployments, media, observations };

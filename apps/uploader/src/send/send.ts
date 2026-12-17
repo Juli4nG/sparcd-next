@@ -3,8 +3,11 @@ import {
   mergeMedia,
   readTable,
   savePackage,
+  uploadingCount,
   type Changes,
+  type Deployment,
   type Lab,
+  type Media,
   type PackageRows,
   type Session,
   type Site,
@@ -135,6 +138,25 @@ const unlessAborted = <T>(p: Promise<T>, signal: AbortSignal) =>
 /** The path inside the chosen folder: "MISC/IMG_0011.JPG". */
 const inFolder = (path: string) => path.slice(path.indexOf('/') + 1);
 
+/**
+ * Takes away the row a run made when nothing came of it: its count is gone, and no photo, observation or file under
+ * `tags/<id>/` has it. A package keeps at least one row, and anything that goes wrong leaves the row.
+ */
+async function dropIfEmpty(session: Session, saved: PackageRows, id: string, lab: Lab) {
+  const row = saved.deployments.find((d) => d.deploymentID === id);
+  const has = (rows: { deploymentID: string }[]) => rows.some((r) => r.deploymentID === id);
+  if (!row || uploadingCount(row) !== undefined || saved.deployments.length < 2 || has(saved.media) || has(saved.observations)) return;
+  try {
+    if ((await session.bucket.listKeys(`tags/${id}/`)).length) return;
+    // Without photos the row can't gain an observation or tags file meanwhile; another run can still give it photos or a count.
+    const drop = (d: Deployment[], media: Media[]) =>
+      d.length < 2 || has(media) ? d : d.filter((x) => x.deploymentID !== id || uploadingCount(x) !== undefined);
+    await savePackage(session.bucket, { deployments: drop }, { personName: session.name, lab });
+  } catch {
+    // The package the last save wrote stands.
+  }
+}
+
 async function readAll(job: Job, pool: Pool, files: CardFile[], fail: (c: CardFile, reason: Reason) => void): Promise<void> {
   const total = job.card.length;
   const startedAt = performance.now();
@@ -215,8 +237,10 @@ export async function sendCard(job: Job): Promise<Outcome> {
     let opened = false;
     /** The run tried to save the upload's row before its photos, so its last save has a row to finish whatever came of it. */
     let attempted = false;
+    /** The upload's row as the run's first save found it: what finishing never narrows, and, when null, a row this run made. */
+    let before: Deployment | null | undefined;
     /** `end` on the run's last save. */
-    const save = (photos: Photo[], end?: Pick<UploadSave, 'finished' | 'unread' | 'tagsFiles'>): Promise<PackageRows> => {
+    const save = (photos: Photo[], end?: Pick<UploadSave, 'finished' | 'unread'>): Promise<PackageRows> => {
       const { site, deploymentID, comments } = details!;
       const rows = photos.map((p) => mediaRow(p, deploymentID));
       wrote ||= rows.length > 0;
@@ -224,7 +248,10 @@ export async function sendCard(job: Job): Promise<Outcome> {
       const upload = { site, deploymentID, comments, cameraModel, added: rows, planned: planned.map((p) => mediaRow(p, deploymentID)), finished: false, ...end };
       const changes: Changes = {
         // Another tab may have stored some of these photos since the plan; their rows stay, and only the rest count here.
-        deployments: (d, media, observations) => uploadDeployments(d, media, observations, upload),
+        deployments: (d, media) => {
+          if (before === undefined) before = d.find((x) => x.deploymentID === deploymentID) ?? null;
+          return uploadDeployments(d, media, { ...upload, before });
+        },
         media: rows.length ? (m) => mergeMedia(m, rows) : undefined,
       };
       const saved = saving.then(async () => {
@@ -278,24 +305,6 @@ export async function sendCard(job: Job): Promise<Outcome> {
     };
     const inFlight = byteBudget(IN_FLIGHT_BYTES, job.signal);
     let checkpoints = true;
-    const sendOne = async ({ photo, missing }: (typeof plan.send)[number]) => {
-      const result = await inFlight(photo.file.size, async () => (halted ? undefined : tryPhoto(photo, missing)));
-      if (!result) return void notTried.push(photo);
-      if (result === 'stored') pending.push(photo);
-      else failPhoto(photo, result);
-      settle(photo);
-      progress('sending');
-      // Long uploads save rows as they go, once the details are in.
-      if (details && checkpoints && pending.length >= (wrote ? CHECKPOINT_EVERY : FIRST_CHECKPOINT)) {
-        const batch = pending.splice(0);
-        await save(batch).catch(() => {
-          // Its rows wait for the last save, with the photos the other lanes finish meanwhile.
-          pending.push(...batch);
-          checkpoints = false;
-        });
-      }
-    };
-
     // The upload's row and its count go before its photos, or as soon as the details are in, so a run cut short still
     // says how many photos it had. A run already at its last saves leaves the row to them.
     early = planned.length > 0;
@@ -306,6 +315,26 @@ export async function sendCard(job: Job): Promise<Outcome> {
       return save([]).catch(() => void (checkpoints = false));
     });
     if (details) await first;
+
+    const due = () => details && checkpoints && pending.length >= (wrote ? CHECKPOINT_EVERY : FIRST_CHECKPOINT);
+    const sendOne = async ({ photo, missing }: (typeof plan.send)[number]) => {
+      const result = await inFlight(photo.file.size, async () => (halted ? undefined : tryPhoto(photo, missing)));
+      if (!result) return void notTried.push(photo);
+      if (result === 'stored') pending.push(photo);
+      else failPhoto(photo, result);
+      settle(photo);
+      progress('sending');
+      // Long uploads save rows as they go, once the details are in and the row's opening save has come through.
+      if (!due()) return;
+      await first;
+      if (!due()) return;
+      const batch = pending.splice(0);
+      await save(batch).catch(() => {
+        // Its rows wait for the last save, with the photos the other lanes finish meanwhile.
+        pending.push(...batch);
+        checkpoints = false;
+      });
+    };
 
     let next = 0;
     let failure: unknown;
@@ -338,13 +367,9 @@ export async function sendCard(job: Job): Promise<Outcome> {
     for (let i = 0; i < pending.length; i += CHECKPOINT_EVERY) await save(pending.slice(i, i + CHECKPOINT_EVERY));
     // The last save rewrites datapackage.json, repairing an earlier interrupted write, and takes the count away once
     // nothing planned could still go. A bucket with no rows at all has no package to describe yet.
-    const last = async () => {
-      const finished = ![...failedIDs.values()].some(mayGoLater);
-      // Looked at outside the lock: a tags file needs photos to tag, so a row without any can't gain one meanwhile.
-      const tagsFiles = finished && (await session.bucket.listKeys(`tags/${deploymentID}/`)).length > 0;
-      return save([], { finished, tagsFiles, unread: failed.some((f) => f.reason === 'unreadable') });
-    };
-    const saved = opened || attempted || known.size ? await last() : null;
+    const end = { finished: ![...failedIDs.values()].some(mayGoLater), unread: failed.some((f) => f.reason === 'unreadable') };
+    const saved = opened || attempted || known.size ? await save([], end) : null;
+    if (saved && before === null) await dropIfEmpty(session, saved, deploymentID, job.lab);
     const t2 = performance.now();
     const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
     const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Deployment, Media, Observation } from '@sparcd/bucket';
-import { uploadDeployments as merge, type UploadSave } from '../src/send/photos';
+import type { Deployment, Media } from '@sparcd/bucket';
+import { uploadDeployments, type UploadSave } from '../src/send/photos';
 
 const ID = 'x_2026-11-17';
 const site = { locationID: 'x', locationName: 'X', latitude: 31.5, longitude: -110.5, coordinateUncertainty: '', deploymentGroups: 'area:East' };
@@ -12,8 +12,7 @@ const row = (c: string, hour: number, deploymentID = ID): Media => ({
   filePublic: 'true',
   fileMediatype: 'image/jpeg',
 });
-const upload = (u: Partial<UploadSave>): UploadSave => ({ site, deploymentID: ID, comments: 'by the creek', cameraModel: 'Acme-T1', added: [], planned: [], finished: false, ...u });
-const uploadDeployments = (d: Deployment[], media: Media[], u: UploadSave, observations: Observation[] = []) => merge(d, media, observations, u);
+const upload = (u: Partial<UploadSave>): UploadSave => ({ site, deploymentID: ID, comments: 'by the creek', cameraModel: 'Acme-T1', added: [], planned: [], before: null, finished: false, ...u });
 const tags = (d: Deployment[]) => d.find((x) => x.deploymentID === ID)?.deploymentTags;
 const dates = (d: Deployment[]) => {
   const x = d.find((y) => y.deploymentID === ID)!;
@@ -84,23 +83,28 @@ describe('uploadDeployments', () => {
     expect(tags(d)).toBeUndefined();
   });
 
-  it('takes away a finished upload’s row that only ever had the count, unless it is the only one', () => {
+  it('leaves a finished row no photo landed in where it is, without its count, for the run to take away or keep', () => {
     const planned = [row('a', 6)];
-    const before = uploadDeployments([other], [], upload({ planned }));
-    expect(uploadDeployments(before, [], upload({ planned, finished: true }))).toEqual([other]);
-    const alone = uploadDeployments([], [], upload({ planned }));
-    expect(uploadDeployments(alone, [], upload({ planned, finished: true }))).toEqual([{ ...alone[0], deploymentTags: '' }]);
-  });
-
-  it('keeps a finished row with no photos that has tags or a tags file, without its count', () => {
-    const planned = [row('a', 6)];
-    const before = uploadDeployments([other], [], upload({ planned }));
-    const kept = [other, { ...before[1], deploymentTags: '' }];
-    const tag = { observationID: 'o', deploymentID: ID, mediaID: 'a'.repeat(64), eventStart: '', eventEnd: '', observationLevel: 'media', observationType: 'blank' } as Observation;
-    expect(uploadDeployments(before, [], upload({ planned, finished: true }), [tag])).toEqual(kept);
-    expect(uploadDeployments(before, [], upload({ planned, finished: true, tagsFiles: true }))).toEqual(kept);
+    const opened = uploadDeployments([other], [], upload({ planned }));
+    const kept = [other, { ...opened[1], deploymentTags: '' }];
+    expect(uploadDeployments(opened, [], upload({ planned, finished: true }))).toEqual(kept);
     // A row without the count stays as it is.
     expect(uploadDeployments(kept, [], upload({ planned, finished: true }))).toEqual(kept);
+  });
+
+  it('never narrows the dates of a row the run found, even when none of its photos landed', () => {
+    const wide = { ...other, deploymentID: ID, deploymentStart: '2026-11-16T01:00:00-07:00', deploymentEnd: '2026-11-16T23:00:00-07:00' };
+    const planned = [row('b', 10)];
+    const opened = uploadDeployments([other, wide], [row('a', 9)], upload({ planned, before: wide }));
+    expect([tags(opened), ...dates(opened)]).toEqual(['uploading:2', '01', '23']);
+    // b couldn't be uploaded at all.
+    const d = uploadDeployments(opened, [row('a', 9)], upload({ planned, before: wide, finished: true }));
+    expect([tags(d), ...dates(d)]).toEqual(['', '01', '23']);
+    expect(d).toHaveLength(2);
+    // Photos that landed outside them still widen them.
+    const late = { ...row('b', 10), timestamp: '2026-11-17T02:00:00-07:00' };
+    const later = uploadDeployments(opened, [row('a', 9)], upload({ planned, added: [late], before: wide, finished: true }));
+    expect(later.find((x) => x.deploymentID === ID)).toMatchObject({ deploymentStart: wide.deploymentStart, deploymentEnd: late.timestamp, deploymentTags: '' });
   });
 
   it('writes a row for the package to describe when a fresh bucket’s first save never landed', () => {
@@ -113,11 +117,12 @@ describe('uploadDeployments', () => {
     const big = [row('a', 6), row('b', 7), row('c', 8), row('d', 9), row('e', 23)];
     const small = [row('f', 12)];
     let d = uploadDeployments([], [], upload({ planned: big }));
-    d = uploadDeployments(d, [], upload({ planned: small }));
+    const found = d[0];
+    d = uploadDeployments(d, [], upload({ planned: small, before: found }));
     d = uploadDeployments(d, [], upload({ planned: big, added: big.slice(0, 2) }));
-    // The small run finishes first: no count, and the dates of the photos in so far.
-    d = uploadDeployments(d, big.slice(0, 2), upload({ planned: small, added: small, finished: true }));
-    expect([tags(d), ...dates(d)]).toEqual(['', '06', '12']);
+    // The small run finishes first: no count, and dates no narrower than the row it found.
+    d = uploadDeployments(d, big.slice(0, 2), upload({ planned: small, added: small, before: found, finished: true }));
+    expect([tags(d), ...dates(d)]).toEqual(['', '06', '23']);
     const sofar = [...big.slice(0, 2), ...small];
     d = uploadDeployments(d, sofar, upload({ planned: big, added: big.slice(2, 4) }));
     expect([tags(d), ...dates(d)]).toEqual(['uploading:6', '06', '23']);

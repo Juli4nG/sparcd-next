@@ -11,7 +11,6 @@ import {
   withUploading,
   type Deployment,
   type Media,
-  type Observation,
   type Site,
 } from '@sparcd/bucket';
 import type { ReadResult } from '../workers/photo.worker';
@@ -95,23 +94,22 @@ export type UploadSave = {
   cameraModel?: string;
   added: Media[];
   planned: Media[];
+  /** The upload's row as this run's first save found it, null when there was none. */
+  before: Deployment | null;
   /** The run's last save, with nothing it planned that could still go on another try. */
   finished: boolean;
   /** A file of the folder couldn't be read this time, so a count an earlier run wrote may still be waiting on it. */
   unread?: boolean;
-  /** Something is stored under `tags/<deploymentID>/`. */
-  tagsFiles?: boolean;
 };
 
 /**
- * deployments.csv as one save of an upload leaves it; `media` and `observations` are those files before the save. Until the
- * run is `finished`, the upload's row says in `uploading:<n>` how many photos and videos it should end up with: those it has
- * and those planned it doesn't have yet, or the larger count another run wrote, and its dates take in the planned ones too.
- * Finishing a row with the tag takes the tag away and gives it its photos' own dates, unless a file that couldn't be read may
- * be what the count still waits on. A row that only ever had the tag, with no photo, tag or tags file, goes; a package keeps
- * at least one row. Any other save only widens, as it always has.
+ * deployments.csv as one save of an upload leaves it; `media` is media.csv before the save. Until the run is `finished`, the
+ * upload's row says in `uploading:<n>` how many photos and videos it should end up with: those it has and those planned it
+ * doesn't have yet, or the larger count another run wrote, and its dates take in the planned ones too. Finishing a row with
+ * the tag takes the tag away and gives it its photos' own dates, never narrower than the row the run found, unless a file
+ * that couldn't be read may be what the count still waits on. Any other save only widens, as it always has.
  */
-export function uploadDeployments(deployments: Deployment[], media: Media[], observations: Observation[], u: UploadSave): Deployment[] {
+export function uploadDeployments(deployments: Deployment[], media: Media[], u: UploadSave): Deployment[] {
   const id = u.deploymentID;
   const have = new Set(media.map((m) => m.mediaID));
   const here = media.filter((m) => m.deploymentID === id);
@@ -126,14 +124,12 @@ export function uploadDeployments(deployments: Deployment[], media: Media[], obs
   }
   const landed = [...here, ...added];
   if (u.finished && !(u.unread && count! > landed.length)) {
-    const others = deployments.filter((d) => d !== old);
-    const done = { ...old!, deploymentTags: withUploading(old!.deploymentTags) };
-    if (landed.length) {
-      const [deploymentStart, deploymentEnd] = timeRange(landed.map((m) => m.timestamp));
-      return [...others, { ...done, deploymentStart, deploymentEnd }];
-    }
-    const provisional = !observations.some((o) => o.deploymentID === id) && !u.tagsFiles;
-    return provisional && others.length ? others : [...others, done];
+    const kept = u.before ? [u.before.deploymentStart, u.before.deploymentEnd] : [];
+    const times = [...landed.map((m) => m.timestamp), ...kept];
+    // A row this run made and nothing landed in keeps the dates it had; the run's caller decides whether it goes.
+    const [deploymentStart, deploymentEnd] = times.length ? timeRange(times) : [old!.deploymentStart, old!.deploymentEnd];
+    const done = { ...old!, deploymentTags: withUploading(old!.deploymentTags), deploymentStart, deploymentEnd };
+    return deployments.map((d) => (d === old ? done : d));
   }
   const ahead = u.planned.filter((m) => !have.has(m.mediaID));
   if (!ahead.length) return deployments;

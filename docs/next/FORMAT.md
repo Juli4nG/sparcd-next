@@ -273,9 +273,11 @@ The Uploader fills:
     rows. Uploading the same folder again with the same site and date counts
     `n` again and finishes it.
   - When the last save takes the tag away, the dates become the media rows'
-    own. A tagged row with no media rows, observations or files under
-    `tags/<deploymentID>/` goes instead, unless it is the only row in the file.
-    A row without the tag is only ever widened.
+    own, never narrower than the row's dates before that run began. A row the
+    run itself added then goes in one more save if it has no media rows,
+    observations or files under `tags/<deploymentID>/` and isn't the only row
+    in the file; when storage can't say, it stays. A row without the tag is
+    only ever widened.
 
 The rest are empty.
 

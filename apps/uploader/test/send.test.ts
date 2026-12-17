@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { S3Error, parseTable, uploadingCount, type Session } from '@sparcd/bucket';
+import { S3Error, parseTable, serializeTable, uploadingCount, type Observation, type Session } from '@sparcd/bucket';
 import { FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard, type Failure, type Progress } from '../src/send/send';
 
 const sha = (name: string) => createHash('sha256').update(name).digest('hex');
@@ -518,18 +518,18 @@ describe('sendCard', () => {
   });
 });
 
-describe('the count in an upload’s row', () => {
-  /** What each write of deployments.csv said the upload's count was, and how many photo files were stored by then. */
-  const watch = (session: Session, store: Map<string, string>) => {
-    const writes: { puts: number; count?: number }[] = [];
-    const { putCached } = session.bucket;
-    session.bucket.putCached = async (key, text, value) => {
-      await putCached(key, text, value);
-      if (key === 'deployments.csv') writes.push({ puts: puts.length, count: countOf(store) });
-    };
-    return writes;
+/** What each write of deployments.csv said the upload's count was, and how many photo files were stored by then. */
+const watch = (session: Session, store: Map<string, string>) => {
+  const writes: { puts: number; count?: number }[] = [];
+  const { putCached } = session.bucket;
+  session.bucket.putCached = async (key, text, value) => {
+    await putCached(key, text, value);
+    if (key === 'deployments.csv') writes.push({ puts: puts.length, count: countOf(store) });
   };
+  return writes;
+};
 
+describe('the count in an upload’s row', () => {
   it('is written before the first photo goes: the photos the upload has, and those this run plans for it', async () => {
     const { store, session } = fakeSession();
     await send(session, 'x_2026-11-17', [at('DCIM/IMG_0.JPG')]);
@@ -691,5 +691,96 @@ describe('the count in an upload’s row', () => {
     await send(session, 'x_2026-11-17', [at('CARD2/IMG_3.JPG'), at('CARD2/IMG_4.JPG')]);
     expect(writes[0].count).toBe(4);
     expect(countOf(store)).toBe(4);
+  });
+
+  it('takes no checkpoint while the save before the photos is going, nor after it fails', async () => {
+    const { store, session } = fakeSession();
+    const { putCached } = session.bucket;
+    let refused = 0;
+    const saves: number[] = [];
+    session.bucket.putCached = async (key, text, value) => {
+      if (key === 'deployments.csv' && !refused++) {
+        await new Promise((r) => setTimeout(r, 200));
+        throw new S3Error(503, 'S3 503');
+      }
+      if (key === 'media.csv') saves.push(text.trim().split('\n').length - 1);
+      await putCached(key, text, value);
+    };
+    let answer!: () => void;
+    await sendCard({
+      session,
+      lab,
+      details: new Promise((r) => (answer = () => r({ site, deploymentID: 'x_2026-11-17', comments: '' }))),
+      card: Array.from({ length: 30 }, (_, i) => sized(`IMG_${i}.JPG`, 1)),
+      reads: new Map(),
+      mine: new Set(),
+      onProgress: (p) => p.phase === 'sending' && answer(),
+      signal: new AbortController().signal,
+    });
+    expect(saves).toEqual([30]);
+    expect(countOf(store)).toBeUndefined();
+  });
+});
+
+describe('a row a run made that nothing came of', () => {
+  const bad = card.filter((c) => c.file.name === 'BAD.JPG');
+  const ids = (store: Map<string, string>) => deployments(store).map((d) => [d.deploymentID, d.deploymentTags]);
+  /** A bucket that already has an upload, so a package without the new row still describes one. */
+  const withUpload = async () => {
+    const s = fakeSession();
+    await send(s.session, 'y_2026-11-16', [at('DCIM/IMG_9.JPG')]);
+    return s;
+  };
+
+  it('goes, unless a tag or a tags file has it', async () => {
+    const { store, session } = await withUpload();
+    await send(session, 'x_2026-11-17', bad);
+    expect(ids(store)).toEqual([['y_2026-11-16', '']]);
+
+    store.set('tags/x_2026-11-18/Ben.json', '{}');
+    await send(session, 'x_2026-11-18', bad);
+    expect(ids(store)).toContainEqual(['x_2026-11-18', '']);
+
+    // As a package from before could have: a tag in an upload without a row.
+    const tag = { observationID: 'o', deploymentID: 'x_2026-11-19', mediaID: sha('IMG_9.JPG'), observationLevel: 'media', observationType: 'blank' } as Observation;
+    store.set('observations.csv', serializeTable('observations', [tag]));
+    await send(session, 'x_2026-11-19', bad);
+    expect(ids(store)).toContainEqual(['x_2026-11-19', '']);
+  });
+
+  it('never means one the upload had before the run, nor dates narrower than it had', async () => {
+    const { store, session } = await withUpload();
+    const found = { ...deployments(store)[0], deploymentID: 'x_2026-11-17', deploymentStart: '2026-11-16T01:00:00-07:00', deploymentEnd: '2026-11-18T23:00:00-07:00' };
+    store.set('deployments.csv', serializeTable('deployments', [...deployments(store), found]));
+    const writes = watch(session, store);
+    await send(session, 'x_2026-11-17', bad);
+    expect(writes[0].count).toBe(1);
+    expect(deployments(store).find((d) => d.deploymentID === found.deploymentID)).toMatchObject({
+      deploymentStart: found.deploymentStart,
+      deploymentEnd: found.deploymentEnd,
+      deploymentTags: '',
+    });
+  });
+
+  it('is the only kind of row tags/ is listed for, and stays, finished, when the listing fails', async () => {
+    const { store, session } = await withUpload();
+    const listed: string[] = [];
+    const { listKeys } = session.bucket;
+    session.bucket.listKeys = async (prefix: string) => {
+      if (prefix.startsWith('tags/')) {
+        listed.push(prefix);
+        throw new S3Error(503, 'S3 503');
+      }
+      return listKeys(prefix);
+    };
+    await send(session, 'y_2026-11-16', [at('DCIM/IMG_9.JPG'), ...bad]);
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_5.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined);
+    await send(session, 'x_2026-11-20', [at('DCIM/IMG_5.JPG')]);
+    expect(countOf(store, 'x_2026-11-20')).toBe(1);
+    expect(listed).toEqual([]);
+
+    await send(session, 'x_2026-11-17', bad);
+    expect(listed).toEqual(['tags/x_2026-11-17/']);
+    expect(ids(store)).toContainEqual(['x_2026-11-17', '']);
   });
 });
