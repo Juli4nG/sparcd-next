@@ -51,11 +51,20 @@ it("counts everyone's tags on each upload, and this person's apart", async () =>
   expect(failed).toEqual([]);
 });
 
-it('is empty with lab tagging off, after asking only that', async () => {
-  ben = { ...ben, gate: labWith(false) };
+it('is empty when /-/lab lists nobody, after asking only that', async () => {
+  ben = { ...ben, gate: async () => Response.json({ tagging: false, people: [] }) };
   const before = s3.current.requests.length;
   expect(await readLabUploads(ben)).toEqual({ uploads: [], failed: [] });
   expect(s3.current.requests.length).toBe(before);
+});
+
+it('lists the uploads of someone who only sees an area, with none to tag', async () => {
+  ben = { ...ben, gate: labWith(false) };
+  const { uploads } = await readLabUploads(ben);
+  expect(uploads.map((u) => [u.by.code, u.taggable])).toEqual([
+    ['ana', false],
+    ['cal', false],
+  ]);
 });
 
 it("lists a paused person's uploads for an admin, marked as taking no tags", async () => {
@@ -63,9 +72,9 @@ it("lists a paused person's uploads for an admin, marked as taking no tags", asy
   const people = [{ code: 'ana', status: 'paused' }, { code: 'cal', status: 'active' }];
   ben = { ...ben, admin: true, gate: async (path) => (path === '/-/admin/people' ? Response.json(people) : lab()) };
   const { uploads } = await readLabUploads(ben);
-  expect(uploads.map((u) => [u.by.code, u.paused])).toEqual([
-    ['ana', true],
-    ['cal', false],
+  expect(uploads.map((u) => [u.by.code, u.taggable])).toEqual([
+    ['ana', false],
+    ['cal', true],
   ]);
 });
 

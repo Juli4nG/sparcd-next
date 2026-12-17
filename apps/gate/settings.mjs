@@ -20,8 +20,9 @@ const storedKey = (name) => (name === 'sites.csv' ? EXACT_SITES : name);
  * 8000 m as in a share.
  */
 const UNCERTAINTY_M = [80000, 8000, 800, 80, 8, 1];
-const LOCATION_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const LOCATION_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const OBSERVATION_TYPES = ['animal', 'human', 'unknown', 'blank'];
+const SHARE_LINKS = ['everyone', 'admins'];
 
 const refuse = (message) => { throw refusal(400, message); };
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -91,6 +92,7 @@ export function checkLab(bytes) {
   for (const name of ['volunteerSites', 'labTagging']) {
     if (lab[name] !== undefined && typeof lab[name] !== 'boolean') refuse(`lab.json: ${name} is true or false`);
   }
+  if (lab.shareLinks !== undefined && !SHARE_LINKS.includes(lab.shareLinks)) refuse('lab.json: shareLinks is "everyone" or "admins"');
   return lab;
 }
 

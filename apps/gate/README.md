@@ -4,8 +4,13 @@ A small SigV4 access proxy for object storage that has one key for a whole
 project. Each person signs in with their own login and password, and reaches
 only their own bucket `sparcd-next-<code>` plus the readable part of
 `sparcd-next-settings`. Into another person's bucket it lets through a helper's
-tags file for a live share and, with lab tagging on, the reads and the tags
-file that takes; an admin may read every person's bucket. The gate checks each request's
+tags file for a live share and, with lab tagging on for someone who uploads,
+the reads and the tags file that takes. A person given areas or sites gets the
+same, filtered to the uploads there and the photos taken in the dates they were
+given, and a login that can't upload gets only that, a Tagger its tags file
+and its own `tagger-keys.json` too; an admin may read every person's bucket
+and tag anyone's uploads.
+A lab may keep share links to its admins. The gate checks each request's
 signature against the person's password, checks it against the rules, and
 signs it again with the project key, which never leaves the process.
 
@@ -19,11 +24,11 @@ layout is [`docs/next/FORMAT.md`](../../docs/next/FORMAT.md).
 | `namespace.mjs` | bucket guard, path parsing, response bucket checks |
 | `rules.mjs` | request → S3 operation, and the access table |
 | `dropbox.mjs` | tags back from a share, and the limits on any tags file |
-| `labtagging.mjs` | lab tagging and an admin's reads of other people's buckets |
+| `labtagging.mjs` | lab tagging, area access, an admin's reads of other people's buckets, and who may make share links |
 | `admin.mjs` | the `/-/` endpoints, the admin ones included |
 | `settings.mjs` | checking and storing the lab's settings files |
 | `csv.mjs` | CSV rows in and out |
-| `listing.mjs` | settings-bucket listings with `access/` stepped over |
+| `listing.mjs` | settings-bucket listings of only what the caller may read, with `access/` stepped over |
 | `people.mjs` | people records and the registry that changes them, passwords |
 | `upstream.mjs` | the one upstream client |
 | `cli.mjs` | lab admin commands |
@@ -44,6 +49,7 @@ Environment variables, kept in a 0600 file:
 | `PORT` | `8787` | always bound to 127.0.0.1 |
 | `MAX_BODY_BYTES` | 256 MiB | one request body |
 | `MAX_BUFFERED_BYTES` | 512 MiB | all bodies in flight; per person a quarter, or one whole body if that is more |
+| `TABLE_CACHE_BYTES` | 192 MiB | owners' tables kept for lab tagging and area access; the least recently read owners go first |
 
 If the upstream's certificate chain fails, run with
 `NODE_OPTIONS=--use-system-ca`.

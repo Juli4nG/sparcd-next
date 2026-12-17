@@ -1,6 +1,7 @@
-// Listings of the settings bucket, built here with `access/` stepped over.
-// The gate paginates the upstream itself: handing back a filtered page with
-// the upstream's continuation token would let a caller count what was removed.
+// Listings of the settings bucket, built here of only what the caller may
+// read. The gate paginates the upstream itself: handing back a filtered page
+// with the upstream's continuation token would let a caller count what was
+// removed.
 
 import { ACCESS_PREFIX } from './rules.mjs';
 import { escapeXml } from './sigv4.mjs';
@@ -25,14 +26,16 @@ export function decodeListingToken(token) {
 }
 
 export function buildListing({
-  bucket, prefix = '', delimiter = '', keys, commonPrefixes,
+  bucket, prefix = '', delimiter = '', maxKeys = 1000, keys, commonPrefixes,
   truncated = false, nextToken = null,
 }) {
+  // An entry without a time, tag or size is one whose stored values would tell
+  // the caller of changes they can't see, so they are left out.
   const contents = keys.map((k) =>
     `<Contents><Key>${escapeXml(k.key)}</Key>`
-    + `<LastModified>${escapeXml(k.lastModified ?? '1970-01-01T00:00:00.000Z')}</LastModified>`
-    + `<ETag>${escapeXml(k.etag ?? '""')}</ETag>`
-    + `<Size>${Number(k.size ?? 0)}</Size>`
+    + (k.lastModified === undefined ? '' : `<LastModified>${escapeXml(k.lastModified)}</LastModified>`)
+    + (k.etag === undefined ? '' : `<ETag>${escapeXml(k.etag)}</ETag>`)
+    + (k.size === undefined ? '' : `<Size>${Number(k.size)}</Size>`)
     + '<StorageClass>STANDARD</StorageClass></Contents>').join('');
   const prefixes = commonPrefixes
     .map((p) => `<CommonPrefixes><Prefix>${escapeXml(p)}</Prefix></CommonPrefixes>`).join('');
@@ -40,7 +43,7 @@ export function buildListing({
     + '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
     + `<Name>${escapeXml(bucket)}</Name><Prefix>${escapeXml(prefix)}</Prefix>`
     + `<Delimiter>${escapeXml(delimiter)}</Delimiter>`
-    + `<KeyCount>${keys.length + commonPrefixes.length}</KeyCount><MaxKeys>1000</MaxKeys>`
+    + `<KeyCount>${keys.length + commonPrefixes.length}</KeyCount><MaxKeys>${maxKeys}</MaxKeys>`
     + `<IsTruncated>${truncated ? 'true' : 'false'}</IsTruncated>`
     + (truncated && nextToken
       ? `<NextContinuationToken>${escapeXml(encodeListingToken(nextToken))}</NextContinuationToken>`
@@ -49,60 +52,84 @@ export function buildListing({
     + '</ListBucketResult>';
 }
 
+/** The folder `key` is listed as under `delimiter`, or null for a key listed as itself. */
+function folderOf(key, prefix, delimiter) {
+  const at = delimiter ? key.indexOf(delimiter, prefix.length) : -1;
+  return at < 0 ? null : key.slice(0, at + delimiter.length);
+}
+
 /**
- * One page of a settings listing. When the walk reaches `access/`, the cursor
- * jumps past the whole tree in one move rather than paging through it.
+ * One page of a settings listing for a login that reads every key outside
+ * `access/`. Folders are grouped here, never upstream, so `access/` never
+ * shows. When the walk reaches `access/`, the cursor jumps past the whole tree
+ * in one move rather than paging through it.
  */
-export async function listAroundAccess({
+export async function listSettings({
   upstream, bucket, prefix, delimiter, maxKeys, after, signal,
 }) {
-  const hidden = (name) => name.startsWith(ACCESS_PREFIX);
   const keys = [];
   const commonPrefixes = [];
+  // The folder `after` is in, which sorts before it and so was listed already.
+  let folder = after ? folderOf(after, prefix, delimiter) : null;
   let cursor = after ?? undefined;
+  // The last key taken, so the next page starts after it.
+  let resumeAt = after;
   let truncated = false;
-  // Where the caller got to. A folder is resumed past rather than into.
-  let resumeAt = null;
-  const entries = () => keys.length + commonPrefixes.length;
 
   for (let page = 0; page < 20; page += 1) {
-    const got = await upstream.listPage(bucket, {
-      prefix, delimiter, startAfter: cursor, maxKeys: 1000, signal,
-    });
-
-    // Folders and keys are two halves of one page and both count against
-    // max-keys. The upstream sorts UTF-8 bytes, which JS string comparison
-    // does not, so the merge compares bytes.
-    const items = [
-      ...got.commonPrefixes.map((name) => ({ name })),
-      ...got.keys.map((entry) => ({ name: entry.key, entry })),
-    ].sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
-
+    const got = await upstream.listPage(bucket, { prefix, startAfter: cursor, maxKeys: 1000, signal });
     let jumped = false;
-    for (const { name, entry } of items) {
-      if (hidden(name)) {
+    for (const entry of got.keys) {
+      if (entry.key.startsWith(ACCESS_PREFIX)) {
         cursor = afterTree(ACCESS_PREFIX);
-        if (entry) { jumped = true; break; }
-        continue;
+        jumped = true;
+        break;
       }
-      if (entries() >= maxKeys) { truncated = true; break; }
-      if (entry) {
-        keys.push(entry);
-        cursor = name;
-        resumeAt = name;
-      } else {
-        commonPrefixes.push(name);
-        resumeAt = afterTree(name);
-        cursor = resumeAt;
+      cursor = entry.key;
+      const within = folderOf(entry.key, prefix, delimiter);
+      if (within === null || within !== folder) {
+        if (keys.length + commonPrefixes.length >= maxKeys) { truncated = true; break; }
+        if (within === null) keys.push(entry);
+        else commonPrefixes.push(within);
+        folder = within;
       }
+      resumeAt = entry.key;
     }
     if (truncated) break;
-    if (!jumped && (!got.nextToken || items.length === 0)) break;
+    if (!jumped && (!got.nextToken || got.keys.length === 0)) break;
     if (page === 19) {
       truncated = true;
-      resumeAt = resumeAt ?? cursor ?? after ?? '';
+      resumeAt = cursor;
     }
   }
 
-  return { keys, commonPrefixes, truncated, nextToken: truncated && resumeAt ? resumeAt : null };
+  return { keys, commonPrefixes, truncated, nextToken: truncated ? resumeAt : null };
+}
+
+/**
+ * A settings listing of `names` alone, for a login that reads only those. Each
+ * is looked up rather than the bucket walked, so no key it can't read ever
+ * bounds a page. One page, with no continuation token.
+ */
+export async function listNamed({
+  upstream, bucket, names, prefix, delimiter, maxKeys, startAfter = '', signal,
+}) {
+  const found = await Promise.all(names.filter((name) => name.startsWith(prefix)).map(async (name) => {
+    const { keys } = await upstream.listPage(bucket, { prefix: name, maxKeys: 1, signal });
+    return keys.find((entry) => entry.key === name);
+  }));
+  // What each lists as, with its entry, or null for a folder.
+  const shown = new Map();
+  for (const entry of found) {
+    if (!entry) continue;
+    const folder = folderOf(entry.key, prefix, delimiter);
+    if ((folder ?? entry.key) > startAfter) shown.set(folder ?? entry.key, folder === null ? entry : null);
+  }
+  const page = [...shown.keys()].sort().slice(0, maxKeys);
+  return {
+    keys: page.map((name) => shown.get(name)).filter(Boolean),
+    commonPrefixes: page.filter((name) => shown.get(name) === null),
+    truncated: page.length < shown.size,
+    nextToken: null,
+  };
 }

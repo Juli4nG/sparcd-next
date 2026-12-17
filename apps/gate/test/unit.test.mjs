@@ -17,9 +17,9 @@ import {
   namesOtherBucket,
 } from '../namespace.mjs';
 import {
-  classify, decide, presignLimit, cacheControl, settingsPrefixAllowed,
+  classify, decide, presignLimit, cacheControl, settingsPrefixAllowed, VIEWER_SETTINGS,
 } from '../rules.mjs';
-import { afterTree, decodeListingToken, encodeListingToken, listAroundAccess } from '../listing.mjs';
+import { afterTree, decodeListingToken, encodeListingToken, listNamed, listSettings } from '../listing.mjs';
 import { loadMasterKey, wrapSecret, unwrapSecret, newPassword } from '../people.mjs';
 import { WORDS } from '../words.mjs';
 import { normalizeIfMatch, withoutEncoding, entityTag, bucketKeyHeaders, makeUpstream } from '../upstream.mjs';
@@ -260,6 +260,94 @@ test('gate HTTP requests and responses', async (t) => {
     assert.equal(res.status, 403);
     assert.match(res.text, /<Code>SignatureDoesNotMatch<\/Code><Message>body does not match x-amz-content-sha256</);
     assert.deepEqual(puts, []);
+  });
+
+  /** Sends `head` and four bytes of body, then a byte every 100 ms; what came back, and whether the gate hung up within 2 s. */
+  const dripInto = (to, head) => new Promise((resolve) => {
+    const socket = connect(to, '127.0.0.1', () => socket.write(`${head}0123`));
+    const drip = setInterval(() => socket.writable && socket.write('x'), 100);
+    let gaveUp = false;
+    const limit = setTimeout(() => { gaveUp = true; socket.destroy(); }, 2000);
+    let text = '';
+    socket.on('data', (d) => { text += d; });
+    // On Linux the hang-up is a reset when a dripped byte reaches the gate as it closes; 'close' follows either way.
+    socket.on('error', () => {});
+    socket.on('close', () => {
+      clearInterval(drip);
+      clearTimeout(limit);
+      resolve({ hungUp: !gaveUp, text });
+    });
+  });
+
+  await t.test('a refusal made before the body is read waits a moment for the body, not for all of it', async () => {
+    const quick = await createGate({ ...gateConfig, lingerMs: 300 });
+    try {
+      const to = await quick.listen(0);
+      // 200 MB declared and no login, then a byte every 100 ms: draining it all would let anyone hold the connection.
+      const head = [`PUT ${bucket}/big.bin HTTP/1.1`, 'host: gate.test', 'content-length: 200000000', '', ''].join('\r\n');
+      const { hungUp, text } = await dripInto(to, head);
+      assert.equal(hungUp, true);
+      assert.match(text, /^HTTP\/1.1 403 /);
+    } finally {
+      await quick.close();
+    }
+  });
+
+  await t.test('a request the gate fails on before reading its body is cut off like a refusal', async () => {
+    // Under another master key ana's secret won't unwrap, so checking her signature throws.
+    const broken = await createGate({ ...gateConfig, masterKey: Buffer.alloc(32, 7).toString('base64'), lingerMs: 300 });
+    try {
+      const to = await broken.listen(0);
+      const req = await signed(new URL(`http://gate.test${bucket}/notes.txt`), { method: 'PUT', body: '0123456789' });
+      const head = [`PUT ${bucket}/notes.txt HTTP/1.1`, 'host: gate.test', 'content-length: 100000', ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
+      const { hungUp, text } = await dripInto(to, head);
+      assert.equal(hungUp, true);
+      assert.match(text, /^HTTP\/1.1 500 /);
+    } finally {
+      await broken.close();
+    }
+  });
+
+  await t.test("a body must arrive in time, and only an upload of one's own photo gets as long as the Uploader gives it", async () => {
+    const quick = await createGate({ ...gateConfig, receiveMs: 300 });
+    try {
+      const to = await quick.listen(0);
+      /** Sends four bytes, then six more 600 ms later; the status line, or null when the gate hangs up first. */
+      const trickle = async (key, headers = {}, chunked = false) => {
+        const req = await signed(new URL(`http://gate.test${bucket}/${key}`), { method: 'PUT', body: '0123456789', headers });
+        const length = chunked ? 'transfer-encoding: chunked' : 'content-length: 10';
+        const [first, then] = chunked ? ['4\r\n0123\r\n', '6\r\n456789\r\n0\r\n\r\n'] : ['0123', '456789'];
+        const head = [`PUT ${bucket}/${key} HTTP/1.1`, 'host: gate.test', length, ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
+        return new Promise((resolve) => {
+          const socket = connect(to, '127.0.0.1', () => socket.write(`${head}${first}`));
+          const rest = setTimeout(() => socket.write(then), 600);
+          let text = '';
+          socket.on('data', (d) => {
+            text += d;
+            if (!text.includes('\r\n')) return;
+            clearTimeout(rest);
+            socket.destroy();
+            resolve(text.slice(0, text.indexOf('\r\n')));
+          });
+          socket.on('error', () => {});
+          socket.on('close', () => {
+            clearTimeout(rest);
+            resolve(null);
+          });
+        });
+      };
+      puts.length = 0;
+      assert.equal(await trickle('notes.txt'), null);
+      // Without If-None-Match: * it is no photo upload, which the rules would refuse anyway.
+      assert.equal(await trickle('Media/slow.jpg'), null);
+      // Nor is a request the rules would refuse for its operation, nor one with no length to give it time for.
+      assert.equal(await trickle('Media/slow.jpg?tagging', { 'if-none-match': '*' }), null);
+      assert.equal(await trickle('Media/slow.jpg', { 'if-none-match': '*' }, true), null);
+      assert.equal(await trickle('Media/slow.jpg', { 'if-none-match': '*' }), 'HTTP/1.1 200 OK');
+      assert.deepEqual(puts.map(String), ['0123456789']);
+    } finally {
+      await quick.close();
+    }
   });
 
   await t.test('a body shorter than its declared length stalls into 408; bytes past it are not body', async () => {
@@ -667,11 +755,35 @@ describe('the rules', () => {
     assert.equal(settingsPrefixAllowed('acc'), false);
   });
 
+  test('settings: a login that only views reads lab.json, species.json and its sites, and lists', () => {
+    const partner = { ...ana, canUpload: false, areas: ['Area 1'] };
+    const ask = (person, op, key) => decide(person, { op, bucket: 'sparcd-next-settings', key, settingsBucket: 'sparcd-next-settings', ifNoneMatch: null });
+    for (const op of ['GetObject', 'HeadObject']) {
+      for (const key of ['lab.json', 'species.json']) assert.deepEqual(ask(partner, op, key), { allow: true }, `${op} ${key}`);
+      assert.deepEqual(ask(partner, op, 'sites.csv'), { allow: true, rebuilt: 'sites.csv', areas: ['Area 1'], sites: [] }, op);
+      assert.deepEqual(ask({ ...partner, sites: ['north-wash'] }, op, 'sites.csv'), { allow: true, rebuilt: 'sites.csv', areas: ['Area 1'], sites: ['north-wash'] }, op);
+      for (const key of ['notes/a.txt', 'lab.json.bak', 'Lab.json', 'sites.csv/x']) {
+        assert.equal(ask(partner, op, key).allow, false, `${op} ${key}`);
+        assert.equal(ask(ana, op, key).allow, true, `${op} ${key}`);
+      }
+      assert.equal(ask({ ...partner, admin: true }, op, 'notes/a.txt').allow, true, op);
+    }
+    assert.equal(ask(partner, 'ListObjectsV2', '').allow, true);
+  });
+
   test('Media/ PUTs need a signed If-None-Match: *', () => {
     assert.equal(allow('PutObject', 'sparcd-next-ana', 'Media/abc/IMG_1.JPG'), false);
     assert.equal(allow('PutObject', 'sparcd-next-ana', 'Media/abc/IMG_1.JPG', { ifNoneMatch: '"x"' }), false);
     assert.equal(allow('PutObject', 'sparcd-next-ana', 'Media/abc/IMG_1.JPG', { ifNoneMatch: '*' }), true);
     assert.equal(allow('PutObject', 'sparcd-next-ana', 'observations.csv'), true);
+  });
+
+  test("an owner can't write a helper's tags file in their own bucket; a share's drop box stays", () => {
+    assert.equal(allow('PutObject', 'sparcd-next-ana', 'tags/owl-canyon_2026-01-01/ben.csv'), false);
+    assert.equal(allow('PutObject', 'sparcd-next-ana', 'tags/owl-canyon_2026-01-01/ana.csv'), false);
+    assert.equal(decide({ ...ana, admin: true }, { op: 'PutObject', bucket: 'sparcd-next-ana', key: 'tags/x/ben.csv', settingsBucket: 'sparcd-next-settings', ifNoneMatch: null }).allow, false);
+    assert.equal(allow('GetObject', 'sparcd-next-ana', 'tags/owl-canyon_2026-01-01/ben.csv'), true);
+    assert.equal(allow('PutObject', 'sparcd-next-ana', 'shared/abc/tags/ben.csv'), true);
   });
 
   test('a paused person gets nothing', () => {
@@ -698,30 +810,81 @@ describe('the rules', () => {
   });
 });
 
-describe('settings listings step over access/', () => {
-  const page = (keys, prefixes = [], nextToken = null) => ({
-    keys: keys.map((key) => ({ key, size: 1, etag: '"e"' })), commonPrefixes: prefixes, nextToken,
+describe('settings listings show only what the caller may read', () => {
+  const page = (keys, nextToken = null) => ({ keys: keys.map((key) => ({ key, size: 1, etag: '"e"' })), commonPrefixes: [], nextToken });
+  const STORED = ['access/people/ana.json', 'access/sites.csv', 'lab.json', 'notes/a.txt', 'notes/b.txt', 'sites.csv', 'species.json'];
+  /** A bucket of `STORED`, in pages of `size`, that never groups by a delimiter. */
+  const upstream = (size = 1000, calls = []) => ({
+    async listPage(bucket, { prefix, delimiter, startAfter, maxKeys }) {
+      calls.push({ prefix, delimiter, startAfter, maxKeys });
+      const after = STORED.filter((key) => key.startsWith(prefix) && (startAfter === undefined || key > startAfter));
+      return page(after.slice(0, size), after.length > size ? 'more' : null);
+    },
+  });
+  const list = (options = {}) => listSettings({ upstream: upstream(), bucket: 's', prefix: '', delimiter: '', maxKeys: 1000, ...options });
+  const names = ({ keys, commonPrefixes }) => [...keys.map((k) => k.key), ...commonPrefixes];
+
+  test('access/ never comes back, and the walk jumps the tree in one move', async () => {
+    const calls = [];
+    const got = await list({ upstream: upstream(2, calls) });
+    assert.deepEqual(names(got), ['lab.json', 'notes/a.txt', 'notes/b.txt', 'sites.csv', 'species.json']);
+    assert.deepEqual(calls.map((c) => c.startAfter), [undefined, afterTree('access/'), 'notes/a.txt', 'sites.csv']);
+    assert.equal(calls.every((c) => c.delimiter === undefined), true);
   });
 
-  test('access/ keys and folders never come back, and the walk jumps the tree', async () => {
-    const calls = [];
-    const upstream = {
-      async listPage(bucket, { startAfter }) {
-        calls.push(startAfter);
-        return startAfter === afterTree('access/')
-          ? page(['lab.json', 'sites.csv', 'species.json'])
-          : page(['access/people/ana.json', 'access/people/ben.json'], [], 'more');
-      },
-    };
-    const got = await listAroundAccess({ upstream, bucket: 's', prefix: '', delimiter: '', maxKeys: 1000 });
-    assert.deepEqual(got.keys.map((k) => k.key), ['lab.json', 'sites.csv', 'species.json']);
-    assert.deepEqual(calls, [undefined, 'access0']);
-    const folders = await listAroundAccess({
-      upstream: { listPage: async () => page(['lab.json'], ['access/']) },
-      bucket: 's', prefix: '', delimiter: '/', maxKeys: 1000,
+  test('folders are grouped from the keys outside access/ alone, whatever the delimiter', async () => {
+    assert.deepEqual(names(await list({ delimiter: '/' })), ['lab.json', 'sites.csv', 'species.json', 'notes/']);
+    // Grouped upstream, "acce" would show that access/ is there.
+    assert.deepEqual(names(await list({ delimiter: 'e' })), ['lab.json', 'note', 'site', 'spe']);
+  });
+
+  test('a page ends at max-keys and the next starts after it, a folder listed once', async () => {
+    const first = await list({ delimiter: '/', maxKeys: 2 });
+    assert.deepEqual([names(first), first.truncated, first.nextToken], [['lab.json', 'notes/'], true, 'notes/b.txt']);
+    const next = await list({ delimiter: '/', maxKeys: 2, after: first.nextToken });
+    assert.deepEqual([names(next), next.truncated], [['sites.csv', 'species.json'], false]);
+    // A page that ended inside a folder doesn't list it again.
+    assert.deepEqual(names(await list({ delimiter: '/', after: 'notes/a.txt' })), ['sites.csv', 'species.json']);
+  });
+
+  test('start-after holds for keys and folders alike: a folder at or before it is not listed', async () => {
+    assert.deepEqual(names(await list({ delimiter: '/', after: 'm' })), ['sites.csv', 'species.json', 'notes/']);
+    assert.deepEqual(names(await list({ delimiter: '/', after: 'notes/' })), ['sites.csv', 'species.json']);
+    assert.deepEqual(names(await list({ delimiter: 'e', after: 'site' })), ['spe']);
+  });
+
+  describe('for a login that reads only lab.json, species.json and sites.csv', () => {
+    const named = (options = {}, calls = []) => listNamed({
+      upstream: upstream(1000, calls), bucket: 's', names: [...VIEWER_SETTINGS], prefix: '', delimiter: '', maxKeys: 1000, ...options,
     });
-    assert.deepEqual(folders.commonPrefixes, []);
-    assert.deepEqual(folders.keys.map((k) => k.key), ['lab.json']);
+
+    test('each is looked up by name, with its time, tag and size, and the bucket is never walked', async () => {
+      const calls = [];
+      const got = await named({}, calls);
+      assert.deepEqual([names(got), got.truncated, got.nextToken], [['lab.json', 'sites.csv', 'species.json'], false, null]);
+      assert.deepEqual(got.keys[0], { key: 'lab.json', size: 1, etag: '"e"' });
+      assert.deepEqual(calls.map((c) => [c.prefix, c.maxKeys, c.startAfter]).sort(),
+        [['lab.json', 1, undefined], ['sites.csv', 1, undefined], ['species.json', 1, undefined]]);
+      // Only the names under the prefix are looked up, and a name is listed only when it is a key.
+      const under = [];
+      assert.deepEqual(names(await named({ prefix: 'sp' }, under)), ['species.json']);
+      assert.deepEqual(under.map((c) => c.prefix), ['species.json']);
+      assert.deepEqual(names(await named({ names: ['lab', 'notes/'] })), []);
+    });
+
+    test('one page, from start-after, at most max-keys long, with no continuation token', async () => {
+      const first = await named({ maxKeys: 1 });
+      assert.deepEqual([names(first), first.truncated, first.nextToken], [['lab.json'], true, null]);
+      const next = await named({ startAfter: 'lab.json', maxKeys: 1 });
+      assert.deepEqual([names(next), next.truncated, next.nextToken], [['sites.csv'], true, null]);
+      assert.deepEqual([names(await named({ startAfter: 'sites.csv' })), names(await named({ startAfter: 'species.json' }))], [['species.json'], []]);
+    });
+
+    test('grouped by the delimiter as any listing is, start-after included', async () => {
+      assert.deepEqual(names(await named({ delimiter: '/' })), ['lab.json', 'sites.csv', 'species.json']);
+      assert.deepEqual(names(await named({ delimiter: 'e' })), ['lab.json', 'site', 'spe']);
+      assert.deepEqual(names(await named({ delimiter: 'e', startAfter: 'site' })), ['spe']);
+    });
   });
 
   test('the continuation token is ours and round-trips', () => {

@@ -4,8 +4,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { makeFolder, type Folder } from './photos';
 import { signIn } from './tagging';
 
-// A person's keys: chosen in the Keys panel, kept however common other species get, the same on another computer,
-// and a key pressed again adds one to the count.
+// A person's keys: set from the species in the Keys dialog by pressing the key, never moved by tagging, the same
+// on another computer, and a key pressed again adds one to the count.
 test.describe.configure({ mode: 'serial' });
 
 let page: Page;
@@ -28,19 +28,19 @@ async function showing(p: Page, n: number) {
   await expect(p.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
 }
 
-const keysSaved = (p: Page) => p.waitForResponse((r) => r.url().endsWith('/keys.json') && r.request().method() === 'PUT' && r.ok());
+const keysSaved = (p: Page) => p.waitForResponse((r) => r.url().endsWith('/tagger-keys.json') && r.request().method() === 'PUT' && r.ok());
+const dialog = (p: Page) => p.getByRole('dialog', { name: 'Keys' });
+const row = (p: Page, species: string) => dialog(p).getByRole('listitem').filter({ has: p.getByText(species, { exact: true }) });
+const caps = (p: Page, species: string) => row(p, species).locator('kbd');
 
-async function choose(p: Page, key: string, species: string) {
-  const dialog = p.getByRole('dialog', { name: 'Keys' });
-  await dialog.getByRole('button', { name: `Change key ${key}` }).click();
-  await expect(dialog.getByRole('heading', { name: `Choose a species for key ${key}` })).toBeVisible();
-  await dialog.getByRole('textbox', { name: 'Filter species' }).fill(species);
+async function setKey(p: Page, species: string, key: string) {
+  await dialog(p).getByRole('textbox', { name: 'Filter species' }).fill(species);
+  await dialog(p).getByRole('button', { name: `Set key for ${species}` }).click();
+  await expect(row(p, species)).toContainText('Press a letter, a number from 1 to 9, or Shift.');
   const saved = keysSaved(p);
-  await p.keyboard.press('Enter');
+  await p.keyboard.press(key);
   await saved;
 }
-
-const row = (p: Page, list: 'Number keys' | 'Letter keys', n: number) => p.getByRole('dialog', { name: 'Keys' }).getByRole('region', { name: list }).getByRole('listitem').nth(n);
 
 test('uploads a folder', async () => {
   test.setTimeout(120_000);
@@ -57,23 +57,19 @@ test('uploads a folder', async () => {
   href = (await page.getByRole('link', { name: 'Tag them now' }).getAttribute('href'))!;
 });
 
-test('the Keys panel shows what each key tags, and sets a number and a letter key', async () => {
+test('the Keys dialog lists each species with its key, and Set key takes the next key pressed', async () => {
   await page.goto(href);
   await showing(page, 1);
   await page.getByRole('button', { name: 'Keys', exact: true }).click();
-  await expect(row(page, 'Number keys', 0)).toContainText('Badger');
-  await expect(row(page, 'Number keys', 0)).toContainText('For now');
-  await expect(row(page, 'Number keys', 6)).toContainText('0Ghost');
-  await expect(row(page, 'Letter keys', 11)).toContainText('LBobcat');
+  await expect(caps(page, 'Bobcat')).toHaveText(['L']);
+  await expect(caps(page, 'Ghost')).toHaveText(['0', 'G']);
+  await expect(row(page, 'Jaguar')).toContainText('No key');
 
-  await choose(page, '1', 'Jaguar');
-  await expect(row(page, 'Number keys', 0)).toContainText('Jaguar');
-  await expect(row(page, 'Number keys', 0)).not.toContainText('For now');
-  await choose(page, 'X', 'Ocelot');
-  await expect(row(page, 'Letter keys', 23)).toContainText('XOcelot');
-  await expect(row(page, 'Letter keys', 23)).toContainText("Your choice. The lab's is nothing.");
+  await setKey(page, 'Jaguar', '1');
+  await expect(caps(page, 'Jaguar')).toHaveText(['1']);
+  await setKey(page, 'Ocelot', 'x');
+  await expect(caps(page, 'Ocelot')).toHaveText(['X']);
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('group', { name: 'Common species' }).getByRole('button').nth(1)).toContainText('Jaguar');
 });
 
 test('a key tags, and pressed again adds one to the count', async () => {
@@ -90,10 +86,7 @@ test('a key tags, and pressed again adds one to the count', async () => {
   await expect(page.getByText('Photo 1 of 5', { exact: true })).toBeVisible();
 });
 
-test('a species tagged more often never takes a key, and fills only a free one', async () => {
-  // This session's tags count at once: Ocelot, tagged with X before, already took key 2 and keeps it,
-  // so Puma takes the next free key while she tags, however often she tags it.
-  const saved = keysSaved(page);
+test('tagging a species often never gives it a key or moves one', async () => {
   for (const n of [3, 4, 5]) {
     await page.getByTestId('strip').getByRole('button', { name: new RegExp(`^Photo ${n}`) }).click();
     await showing(page, n);
@@ -102,16 +95,40 @@ test('a species tagged more often never takes a key, and fills only a free one',
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('strip').getByRole('button', { name: `Photo ${n}, tagged` })).toBeVisible();
   }
-  await saved;
   await expect(page.locator('[data-save-status="saved"]')).toBeVisible();
   await page.reload();
   await showing(page, 1);
   await page.getByRole('button', { name: 'Keys', exact: true }).click();
-  await expect(row(page, 'Number keys', 0)).toContainText('Jaguar');
-  await expect(row(page, 'Number keys', 1)).toContainText('Ocelot');
-  await expect(row(page, 'Number keys', 2)).toContainText('Puma');
-  await expect(row(page, 'Number keys', 2)).not.toContainText('For now');
+  await expect(dialog(page).getByRole('region', { name: 'Tagged most often' }).getByRole('listitem').first()).toContainText('Puma');
+  await expect(caps(page, 'Puma')).toHaveText(['P']);
+  await expect(caps(page, 'Jaguar')).toHaveText(['1']);
+  await expect(caps(page, 'Ocelot')).toHaveText(['X']);
+  await expect(dialog(page).locator('kbd', { hasText: /^[2-9]$/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Done' }).click();
+});
+
+test('Shift on its own tags the species put on it; held for a capital or a click it tags nothing', async () => {
+  await page.getByRole('button', { name: 'Keys', exact: true }).click();
+  await setKey(page, 'Opossum', 'Shift');
+  await expect(caps(page, 'Opossum')).toHaveText(['Shift']);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await showing(page, 1);
+  const receipt = page.getByTestId('receipt');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('P');
+  await page.keyboard.up('Shift');
+  await expect(receipt).toContainText('Puma on photo 1');
+  await page.keyboard.down('Shift');
+  await page.getByRole('button', { name: 'Brighten the photo: off' }).click();
+  await page.keyboard.up('Shift');
+  await expect(receipt).toContainText('Puma on photo 1');
+  await page.keyboard.press('Shift');
+  await expect(receipt).toContainText('Opossum on photo 1');
+  // → held, and Shift pressed before → repeats: the photo moved to isn't tagged.
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.press('Shift');
+  await page.keyboard.up('ArrowRight');
+  await expect(receipt).not.toContainText('photo 2');
 });
 
 test('the keys are the same on another computer', async ({ browser }) => {
@@ -122,9 +139,9 @@ test('the keys are the same on another computer', async ({ browser }) => {
   await signIn(there, 'keyer');
   await showing(there, 1);
   await there.getByRole('button', { name: 'Keys', exact: true }).click();
-  await expect(row(there, 'Number keys', 0)).toContainText('Jaguar');
-  await expect(row(there, 'Number keys', 1)).toContainText('Ocelot');
-  await expect(row(there, 'Number keys', 2)).toContainText('Puma');
-  await expect(row(there, 'Letter keys', 23)).toContainText('XOcelot');
+  await expect(caps(there, 'Jaguar')).toHaveText(['1']);
+  await expect(caps(there, 'Ocelot')).toHaveText(['X']);
+  await expect(caps(there, 'Puma')).toHaveText(['P']);
+  await expect(caps(there, 'Opossum')).toHaveText(['Shift']);
   await other.close();
 });

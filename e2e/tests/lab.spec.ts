@@ -24,16 +24,20 @@ let folder: Folder;
 const tagSaves: Response[] = [];
 const helper = () => person('labHelper').code;
 
+/** A gate answer for one of the people, signed as them. */
+async function gateAs(role: 'labHelper' | 'labAdmin', path: string) {
+  const { code, password } = person(role);
+  const aws = new AwsClient({ accessKeyId: code, secretAccessKey: password, service: 's3', region: 'us-east-1' });
+  return (await aws.fetch(`${ORIGIN}${path}`, { headers: { 'x-amz-content-sha256': EMPTY_SHA } })).json();
+}
+
 async function labTagging(on: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'sparcd-lab-'));
   const file = join(dir, 'lab.json');
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(SETTINGS, 'utf8')), labTagging: on }));
   await openAdmin(localGateEnv()).putSettings([file]);
   rmSync(dir, { recursive: true, force: true });
-  const { code, password } = person('labHelper');
-  const aws = new AwsClient({ accessKeyId: code, secretAccessKey: password, service: 's3', region: 'us-east-1' });
-  const tagging = async () => (await (await aws.fetch(`${ORIGIN}/-/lab`, { headers: { 'x-amz-content-sha256': EMPTY_SHA } })).json()).tagging;
-  await expect.poll(tagging, { timeout: SETTLES }).toBe(on);
+  await expect.poll(async () => (await gateAs('labHelper', '/-/lab')).tagging, { timeout: SETTLES }).toBe(on);
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -42,8 +46,8 @@ test.beforeAll(async ({ browser }) => {
   lea = await (await browser.newContext()).newPage();
   gus = await (await browser.newContext()).newPage();
   for (const page of [lea, gus]) await page.context().route(SPECIES_PICTURES, (route) => route.abort());
-  // His keys.json goes to his own bucket, so it isn't a save into Lea's.
-  gus.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/keys.json') && tagSaves.push(r));
+  // His tagger-keys.json goes to his own bucket, so it isn't a save into Lea's.
+  gus.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/tagger-keys.json') && tagSaves.push(r));
   folder = await makeFolder(lea, 'owl-canyon', 3, 12);
   await labTagging(true);
 });
@@ -118,4 +122,39 @@ test("a photo Lea tags Human leaves Gus's Home by itself", async () => {
   await gus.getByRole('button', { name: /^Tagged/ }).click();
   // Everyone's lists done uploads too, so an earlier run's Lea may be here as well.
   await expect(leasRow().filter({ hasText: 'You tagged 2 here' })).toContainText('Done');
+});
+
+test("with lab tagging off, an admin still tags in Lea's new upload", async ({ browser }) => {
+  test.setTimeout(3 * SETTLES);
+  await labTagging(false);
+  await openAdmin(localGateEnv()).setAdmin(person('labAdmin').code, true);
+  // The gate re-reads people every 5 s.
+  await expect.poll(async () => (await gateAs('labAdmin', '/-/whoami')).admin, { timeout: 20_000 }).toBe(true);
+  const owner = await (await browser.newContext()).newPage();
+  const ada = await (await browser.newContext()).newPage();
+  for (const page of [owner, ada]) await page.context().route(SPECIES_PICTURES, (route) => route.abort());
+  const saves: Response[] = [];
+  ada.on('response', (r) => r.request().method() === 'PUT' && !r.url().endsWith('/tagger-keys.json') && saves.push(r));
+  const more = await makeFolder(owner, 'owl-canyon', 2, 13);
+  try {
+    await uploadFolder(owner, 'labOwner', more);
+    await ada.goto(`/tag/#list=everyone&by=${person('labOwner').code}`);
+    await signIn(ada, 'labAdmin');
+    const row = ada.getByTestId('lab-row').filter({ hasText: '2 left' });
+    await expect(row).toHaveCount(1, { timeout: 30_000 });
+    await row.getByRole('link').click();
+    await expect(ada.getByText(/^Uploaded by Lea\./)).toBeVisible();
+    await tagFromFilter(ada, 1, 'Bobcat');
+    await expect(ada.locator('[data-save-status]')).toHaveText('Saved ✓');
+    const path = new RegExp(`^/sparcd-next-${person('labOwner').code}/tags/[a-z0-9-]+_\\d{4}-\\d{2}-\\d{2}/${person('labAdmin').code}\\.csv$`);
+    expect(saves.length).toBeGreaterThan(0);
+    for (const r of saves) {
+      expect(new URL(r.url()).pathname).toMatch(path);
+      expect(r.status()).toBe(200);
+    }
+  } finally {
+    await owner.context().close();
+    await ada.context().close();
+    rmSync(dirname(more.dir), { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Session } from '@sparcd/bucket';
-import { formOf, putSite, rangeOf, readSites, removeSite, siteId, siteProblem, splitPosition, writeSites, type SiteForm, type SiteList } from './siteList';
-import { ConfirmDialog, EditDialog, Page, Search, TextField, Waiting, mainButton, smallButton } from './ui';
+import { formOf, putSite, rangesOf, readSites, removeSite, sameRange, siteId, siteProblem, splitPosition, writeSites, type SiteForm, type SiteList } from './siteList';
+import { ConfirmDialog, EditDialog, Field, Page, Search, TextField, Waiting, inputClass, mainButton, smallButton } from './ui';
 import { useSettingsFile, type Settings } from './useSettingsFile';
 
 const GONE = 'Someone else took this site off the list. Close this and add it again if it should stay.';
@@ -83,6 +83,8 @@ export function Sites({ session }: { session: Session }) {
 }
 
 const EMPTY: SiteForm = { locationID: '', locationName: '', latitude: '', longitude: '', range: '' };
+/** The choice that opens a field for an area the list doesn't have yet. An area's name can't hold a | (siteProblem). */
+const NEW = '|';
 
 function EditSite({ settings, list, before, onClose }: { settings: Settings; list: SiteList; before?: SiteForm; onClose: () => void }) {
   const [form, setForm] = useState<SiteForm>(before ?? EMPTY);
@@ -91,7 +93,10 @@ function EditSite({ settings, list, before, onClose }: { settings: Settings; lis
   const set = (change: Partial<SiteForm>) => setForm((f) => ({ ...f, ...change }));
   const next = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()])) as SiteForm;
   const gone = before && !list.rows.some((r) => r.locationID.trim() === before.locationID);
-  const ranges = useMemo(() => [...new Set(list.rows.map((r) => rangeOf(r.deploymentGroups)).filter(Boolean))].sort(), [list]);
+  const ranges = useMemo(() => rangesOf(list), [list]);
+  const [choice, setChoice] = useState(form.range);
+  const [typed, setTyped] = useState('');
+  const match = choice === NEW && ranges.includes(sameRange(ranges, typed)) ? sameRange(ranges, typed) : null;
   const position = (key: 'latitude' | 'longitude', label: string, hint: string) => (
     <TextField
       label={label}
@@ -110,7 +115,7 @@ function EditSite({ settings, list, before, onClose }: { settings: Settings; lis
     <EditDialog
       title={before ? `Edit ${before.locationName}` : 'Add a site'}
       dirty={JSON.stringify(next) !== JSON.stringify(before ?? EMPTY)}
-      problem={() => (gone ? GONE : siteProblem(list, next, before?.locationID))}
+      problem={() => (gone ? GONE : choice === NEW && !typed.trim() ? 'Give the new area a name.' : siteProblem(list, next, before?.locationID))}
       onSave={() => settings.save(writeSites(putSite(list, next, before?.locationID)))}
       onReload={async () => {
         await settings.reload();
@@ -140,12 +145,38 @@ function EditSite({ settings, list, before, onClose }: { settings: Settings; lis
         {position('latitude', 'Latitude', 'Such as 31.84213')}
         {position('longitude', 'Longitude', 'Such as -110.61942')}
       </div>
-      <TextField label="Range or area" hint="Optional. Groups sites together, such as East Range." value={form.range} onText={(range) => set({ range })} list="ranges" />
-      <datalist id="ranges">
-        {ranges.map((r) => (
-          <option key={r} value={r} />
-        ))}
-      </datalist>
+      <Field label="Range or area" hint="Groups sites together. A person can be given a whole area at once.">
+        {(ids) => (
+          <select
+            {...ids}
+            value={choice}
+            onChange={(e) => {
+              setChoice(e.target.value);
+              set({ range: e.target.value === NEW ? sameRange(ranges, typed) : e.target.value });
+            }}
+            className={inputClass}
+          >
+            <option value="">No area</option>
+            {ranges.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+            <option value={NEW}>New area…</option>
+          </select>
+        )}
+      </Field>
+      {choice === NEW && (
+        <TextField
+          label="New area"
+          hint={match ? `Saved as ${match}, the area already on the list.` : 'Such as East Range.'}
+          value={typed}
+          onText={(text) => {
+            setTyped(text);
+            set({ range: sameRange(ranges, text) });
+          }}
+        />
+      )}
       {before && <p className="text-small text-inkSoft">Uploads already made here keep the name and position they were made with.</p>}
     </EditDialog>
   );

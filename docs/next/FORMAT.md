@@ -9,7 +9,7 @@ the gate and `packages/bucket` are built against.
 
 | bucket | holds | who writes |
 | --- | --- | --- |
-| `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing and Lab tagging) |
+| `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing, Lab tagging and Area access) |
 | `sparcd-next-settings` | lab settings | the lab admin (gate CLI) |
 
 Apps never hard-code a bucket name. With the gate they learn both names from
@@ -26,10 +26,11 @@ Media/<sha256>/<original file name>   the photo or video without its camera data
 Media/<sha256>/thumb.jpg              320 px long side, no EXIF; a still frame for a video
 Media/<sha256>/view.jpg               1600 px long side, no EXIF; a still frame for a video
 shares.json                           share recipes (sharing only)
-keys.json                             the person's own Tagger keys (below)
+tagger-keys.json                      the person's own Tagger keys (below)
+keys.json                             their Tagger keys before 2026-12-16, read once (below)
 shared/<share id>/...                 one generated package per share
 shared/<share id>/tags/<code>.csv     one helper's tags for that share (drop box)
-tags/<deploymentID>/<code>.csv        one lab member's tags on that upload (lab tagging)
+tags/<deploymentID>/<code>.csv        one lab member's tags on that upload (lab tagging, area access)
 ```
 
 An empty bucket has no package files yet. The first saved card writes all four
@@ -38,7 +39,7 @@ package files.
 ### The settings bucket
 
 ```
-lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites", "labTagging", "oldSparcdStorage" }
+lab.json        { "title", "timeZone", "shareLicenses", "sitePositionDecimals", "volunteerSites", "labTagging", "shareLinks", "oldSparcdStorage" }
 sites.csv       the site list people read
 species.json    the species list
 access/         gate only: people, their wrapped passwords and the exact site list. No person can read it.
@@ -65,7 +66,13 @@ access/         gate only: people, their wrapped passwords and the exact site li
 - `volunteerSites` is optional and defaults to `true`. `false` hides "Add a
   new site" in the Uploader.
 - `labTagging` is optional and defaults to `false`. `true` lets everyone in the
-  lab see and tag everyone's uploads (Lab tagging, below).
+  lab who can upload see and tag everyone's uploads (Lab tagging, below). With
+  it off, admins still see and tag everything, and a person given areas or
+  sites sees, and may tag, the uploads there (Area access, below). A Tagger or
+  a partner, who can't upload, sees only what it was given either way.
+- `shareLinks` is optional: `everyone`, the default, or `admins`, which lets
+  only the lab's admins make share links (Sharing, below). A login that can't
+  upload makes none either way.
 - `oldSparcdStorage` is optional: the https URL of an old SPARC'd storage
   server, such as `https://old.example.org`. When it's set, the Explorer offers
   to add that server's data, read in the browser with the person's old SPARC'd
@@ -84,14 +91,17 @@ juniper-draw,Juniper Draw,31.84213,-110.61942,area:East Range
 - `latitude` and `longitude` are decimal degrees, from -90 to 90 and -180 to
   180. The CLI refuses a list with any other position.
 - `deploymentGroups` uses the Camtrap form: `key:value` pairs joined by ` | `.
-  It may be empty.
+  It may be empty. Its `area:` entry is the site's area, which Admin offers
+  when it gives a person areas or sites (Area access, below).
 
 The CLI keeps the list exactly as given at `access/sites.csv` and publishes
 `sites.csv` from it (see GATE.md). Without `sitePositionDecimals` the two are
 the same. With it, `sites.csv` has `latitude` and `longitude` rounded to that
 many decimals and a `coordinateUncertainty` column after `longitude`, in
 meters: half a rounding step each way at the equator, rounded up, as for a
-share.
+share. A login that can't upload reads only the sites in its areas and the
+sites given it, and of the rest of the settings bucket only `lab.json` and
+`species.json` (GATE.md).
 
 | `sitePositionDecimals` | 0 | 1 | 2 | 3 | 4 | 5 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -350,27 +360,47 @@ It's rewritten whenever the CSVs change.
   pin is needed because the 1.0 profile's `#$defs/version` reference is
   rejected by newer `jsonschema` releases.
 
-### keys.json
+### tagger-keys.json
 
 The person's own Tagger keys, so they follow them to any computer. It isn't a
-package resource, and a bucket without it has no keys of its own yet.
+package resource.
 
 ```json
-{ "numbers": ["Lynx rufus", "Ursus americanus", null, null, null, null], "letters": { "x": "Panthera onca", "l": null } }
+{ "numbers": ["Lynx rufus", null, "Ursus americanus"], "letters": { "x": "Panthera onca", "l": null, "Shift": "Canis latrans" } }
 ```
 
 - A species is named by its `scientificName`, or by its `observationType` for
   the `unknown` and `blank` entries, as in `species.json`.
-- `numbers` holds keys 1 to 6 in order. A key keeps its species, however
-  common others get. null is a key still free: it takes the species tagged
-  most at the site being tagged that has no key yet, and until then shows one
-  of the lab's keyboard species, which keeps it once it's tagged.
+- `numbers` holds keys 1 to 9 in order, at most nine entries: the species the
+  person put on each. null, or no entry, is a key that tags nothing. Only the
+  person changes a key; nothing fills or moves one by itself. 0 always marks
+  the photo with the lab's blank entry and isn't in the file.
 - `letters` are the person's own letter keys, lower-case, over the lab's
-  `keyBinding`s. null turns one of the lab's off.
+  `keyBinding`s. null turns one of the lab's off. `Shift`, spelled so, is
+  either Shift key, which tags when let go with nothing else pressed while it
+  was down; the lab's `keyBinding`s never use it.
+- The Tagger keeps a species on one key: giving it a key takes it off any
+  other, the lab's letter included, and the species that had that key loses
+  it. A lab letter given back to its own species is left out of `letters`.
 - The Tagger rewrites the whole file when a key changes, with `If-Match` on
   the copy it read, and re-reads and re-applies the change on `412`, so two
   tabs don't erase each other's keys. A file that doesn't have this shape
   counts as no keys of their own, and the next change replaces it.
+- **Starting it.** A Tagger tab that finds no `tagger-keys.json` writes one with
+  `If-None-Match: *`, so the first tab to do it wins. It starts from
+  `keys.json`, the file the Tagger app kept the keys in before 2026-12-16, which has
+  the same shape:
+  - Its number keys with a species were ones the person kept, and stay theirs,
+    beside any letter that species has. A null number key there showed a
+    common species "for now" and passed to whatever was tagged more; it starts
+    as a key that tags nothing.
+  - When `keys.json` is missing or has no number keys, the number keys come
+    from the browser, where the Tagger app kept them per site before `keys.json`:
+    those of the site with the most photos the person tagged.
+  - Its letters carry over as they are.
+
+  After that `keys.json` is never read again. A Tagger tab left open from
+  before keeps rewriting it, moving number keys, and that changes nothing.
 
 ## Writing safely
 
@@ -428,6 +458,13 @@ package resource, and a bucket without it has no keys of its own yet.
 
 A share lets another volunteer tag one card without any access to the owner's
 bucket.
+
+lab.json's `shareLinks` says who may make one. With `admins`, the gate refuses
+a volunteer's writes of `shares.json` and `shared/` in their own bucket, and
+the Tagger offers Share only where `/-/whoami` says `canShare` (GATE.md), which
+it never does for a login that can't upload. Links
+made before keep working until they expire, and helpers' tags still come back
+through them.
 
 `shares.json` holds the recipes:
 
@@ -524,24 +561,32 @@ The owner's bucket holds one drop box file per helper per share:
 
 ## Lab tagging
 
-With lab.json's `labTagging` on, everyone who signs in can tag everyone's
-uploads, with nothing to share first. An upload appears for the others as soon
-as its rows are in the owner's package.
+With lab.json's `labTagging` on, everyone who can upload can tag everyone's
+uploads, with nothing to share first. The lab's admins can tag them either
+way. A login that can't upload still sees only what it was given (Area access, below).
+An upload appears for the others as soon as its rows are in the owner's
+package.
 
 - The gate lets lab members read the owner's three tables and public photos
   (GATE.md), so nothing is copied: no share package, no signed links, and no
   rows in the helper's own package. `media.csv` and `observations.csv` come as
   stored. `deployments.csv` is rebuilt for them: positions rounded, and no
-  `share:` rows.
+  `share:` rows. Another helper's tags file comes with only its rows on that
+  upload's photos offered to the reader, and not at all with none; a
+  helper's own comes as stored.
 - Only photos and videos with `filePublic=true`, no `human` observation and a
   `filePath` under `Media/<their own mediaID>/` are offered to others. A
   `human` observation counts whoever made it, the owner or any helper, and
   whoever's tags win below; the helper who made it still has the photo.
+  The gate enforces a helper's: a photo with a `human` row in their tags file
+  for its own upload isn't offered to anyone else.
 - A helper's tags on an upload are one file in the owner's bucket,
   `tags/<deploymentID>/<helper code>.csv`: the `observations.csv` header and
   that helper's current rows for the upload, with the owner's deploymentIDs.
   This file is the only copy, so a failed write is a failed save and is
-  retried. Each save reads the file and its ETag, replaces the rows of the
+  retried. A save may add, change or take away rows only on photos offered
+  to that helper, against the version it read; rows it leaves as they were
+  may be on any. An upload with no photo offered to them takes no file. Each save reads the file and its ETag, replaces the rows of the
   photos edited in that save, and writes the whole file with `If-Match` (or
   `If-None-Match: *` when there was none). On a 412 it reads the file again and
   reapplies the same photos, a few times at most, then fails.
@@ -563,3 +608,48 @@ rebuilds the rest from the owner's media row and the code in the file's name,
 which is the `classifiedBy`. `eventID` is empty. A file it can't use is
 skipped. The owner's Tagger offers them to adopt, which writes ordinary owner
 rows. The Explorer and the Admin app count them without adopting.
+
+## Area access
+
+Most people see only their own uploads. An admin sees and tags everyone's.
+Admin gives the others one of three kinds, and picks the areas and sites of
+others' uploads each sees:
+
+- A **volunteer** uploads and tags their own, and also sees and tags others'
+  uploads at the sites picked: `canUpload` `true`, `areaAccess` `tag`.
+- A **Tagger** tags others' uploads at the sites picked and uploads nothing:
+  `canUpload` `false`, `areaAccess` `tag`.
+- A **partner** is read-only, an Explorer login that sees the sites picked:
+  `canUpload` `false`, `areaAccess` `view`.
+
+These are fields of the person's record (GATE.md, People and buckets), set in
+Admin. An upload is given when its area is in the person's `areas`, or its
+site's `locationID` is in their `sites`. An upload's area is its site's
+`area:` group in the lab's exact site list; for a site a volunteer added, the
+`area:` group the upload was made with. A whole area given covers sites added
+to it later.
+
+`dataFrom` and `dataTo`, both optional, limit what is given to photos taken
+on those days and between, by the date a photo's `timestamp` is written with.
+They don't limit the login itself, nor anyone's own uploads. A photo whose
+`timestamp` isn't written as under Times, or is on a day that doesn't exist,
+is outside any dates, and so is an upload whose `deploymentEnd` is before
+its `deploymentStart`.
+
+The gate serves the owner's files filtered to the uploads given and the
+photos in those dates, in the same layout lab tagging uses (GATE.md, Area
+access): `deployments.csv` rebuilt with rounded positions, the allowed rows
+of `media.csv` and `observations.csv`, their public photos and their
+`tags/<deploymentID>/` files. An observation on a photo comes only with that
+photo, and one on none, an event's, with its upload and, given dates, by its
+`eventStart`. A volunteer or Tagger who tags writes their own
+`tags/<deploymentID>/<code>.csv` exactly as under lab tagging, and is read
+back the same way, whole, even rows outside what they're given now. A
+Tagger's only other write is `tagger-keys.json` in its own bucket, its
+Tagger keys. Taking a site off the lab's list takes nothing away: a site
+given by `locationID` stays given, and an upload at a site not on the list
+counts in the area it was made with.
+Nothing is copied, and the bucket layout is the same. While lab tagging is
+on, everyone who can upload sees everything it offers, whatever they were
+given and on any day. Taggers and partners see only what they were given with
+it on or off.

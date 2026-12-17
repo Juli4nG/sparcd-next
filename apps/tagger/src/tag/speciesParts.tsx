@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import type { Species } from '@sparcd/bucket';
 import { focusRing, press } from '@sparcd/auth-ui';
 import { speciesTag } from '../data/tags';
-import { letterOf } from './keys';
+import { keyOf } from './keys';
 
 const MAX_COUNT = 999;
 
@@ -26,12 +26,14 @@ export function Keycap({ children }: { children: ReactNode }) {
  * Always there: `/` focuses it, typing narrows every species by common and scientific name,
  * Enter tags the top match, Escape lets go. While it holds a query its matches stand in for the buttons.
  */
-export function SpeciesFilter({ inputRef, query, onQuery, top, onPick }: {
+export function SpeciesFilter({ inputRef, query, onQuery, top, onPick, autoFocus }: {
   inputRef: React.RefObject<HTMLInputElement>;
   query: string;
   onQuery: (q: string) => void;
   top: Species | undefined;
   onPick: (s: Species) => boolean;
+  /** Focused when its dialog opens. */
+  autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
   return (
@@ -39,6 +41,7 @@ export function SpeciesFilter({ inputRef, query, onQuery, top, onPick }: {
       <div className="relative">
         <input
           ref={inputRef}
+          data-autofocus={autoFocus || undefined}
           type="text"
           value={query}
           onChange={(e) => onQuery(e.target.value)}
@@ -71,10 +74,10 @@ export function SpeciesFilter({ inputRef, query, onQuery, top, onPick }: {
   );
 }
 
-export function SpeciesRows({ species, applied, letters, onPick, empty }: {
+export function SpeciesRows({ species, applied, keys, onPick, empty }: {
   species: Species[];
   applied: Set<string>;
-  letters: Map<string, Species>;
+  keys: Map<string, Species>;
   onPick: (s: Species) => void;
   empty?: string;
 }) {
@@ -83,7 +86,7 @@ export function SpeciesRows({ species, applied, letters, onPick, empty }: {
     <ul className="border-y border-rule divide-y divide-ruleSoft">
       {species.map((s) => {
         const on = applied.has(speciesTag(s).key);
-        const letter = letterOf(s, letters);
+        const key = keyOf(s, keys);
         return (
           <li key={s.scientificName + s.name}>
             <button
@@ -101,7 +104,7 @@ export function SpeciesRows({ species, applied, letters, onPick, empty }: {
                   ✓
                 </span>
               )}
-              {letter && <Keycap>{letter}</Keycap>}
+              {key && <Keycap>{key}</Keycap>}
             </button>
           </li>
         );
@@ -111,7 +114,7 @@ export function SpeciesRows({ species, applied, letters, onPick, empty }: {
 }
 
 /** The lab's picture of a species. Its space is kept while it loads, so names stay lined up; a picture that can't load gives it back. */
-function Picture({ species: s }: { species: Species }) {
+export function Picture({ species: s }: { species: Species }) {
   const [state, setState] = useState<'loading' | 'ok' | 'none'>(s.speciesIconURL ? 'loading' : 'none');
   if (state === 'none') return null;
   return (
@@ -127,7 +130,7 @@ function Picture({ species: s }: { species: Species }) {
   );
 }
 
-export function Favorite({ species: s, on, keycap, onClick }: { species: Species; on: boolean; keycap: string; onClick: () => void }) {
+export function Favorite({ species: s, on, keycap, onClick }: { species: Species; on: boolean; keycap: string | null; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
@@ -140,9 +143,11 @@ export function Favorite({ species: s, on, keycap, onClick }: { species: Species
         <span className="truncate text-body font-[600] leading-tight text-ink">{s.name}</span>
         <span className="truncate font-display italic text-small leading-tight text-inkSoft">{s.scientificName}</span>
       </span>
-      <span className="self-start pt-0.5">
-        <Keycap>{keycap}</Keycap>
-      </span>
+      {keycap && (
+        <span className="self-start pt-0.5">
+          <Keycap>{keycap}</Keycap>
+        </span>
+      )}
     </button>
   );
 }

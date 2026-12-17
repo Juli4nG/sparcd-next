@@ -19,7 +19,7 @@ export default {
     },
     extend: {
       colors: Object.fromEntries(
-        ['paper', 'paperHover', 'panel', 'panelHover', 'ink', 'inkSoft', 'inkMute', 'rule', 'ruleSoft', 'accent', 'accentSoft', 'warn', 'ok', 'mark'].map(
+        ['paper', 'paperHover', 'panel', 'panelHover', 'ink', 'inkSoft', 'inkMute', 'rule', 'ruleSoft', 'accent', 'accentSoft', 'warn', 'ok', 'mark', 'frame', 'frameInk'].map(
           (name) => [name, token(name)],
         ),
       ),

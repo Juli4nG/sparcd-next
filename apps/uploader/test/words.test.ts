@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { count, files, formatBytes, number, tally, timeLeft, uploadedLine, wasWere } from '../src/send/words';
+import { count, files, formatBytes, number, tally, timeLeft, uploadedLine, uploadedOf, wasWere } from '../src/send/words';
 
 const MIN = 60_000;
 
@@ -74,5 +74,19 @@ describe('uploadedLine', () => {
   it('says was for one file and were for more', () => {
     expect(wasWere(['a.jpg'])).toBe('was');
     expect(wasWere(['a.jpg', 'b.jpg'])).toBe('were');
+  });
+});
+
+describe('uploadedOf', () => {
+  it('says how many of the folder uploaded', () => {
+    expect(uploadedOf({ photos: 200, videos: 0 }, { photos: 203, videos: 0 })).toBe('200 of 203 photos are uploaded');
+    expect(uploadedOf({ photos: 0, videos: 1 }, { photos: 0, videos: 2 })).toBe('1 of 2 videos is uploaded');
+    expect(uploadedOf({ photos: 1200, videos: 2 }, { photos: 1200, videos: 4 })).toBe('1,202 of 1,204 photos and videos are uploaded');
+  });
+
+  it('says none were uploaded', () => {
+    expect(uploadedOf({ photos: 0, videos: 0 }, { photos: 1, videos: 0 })).toBe('The photo wasn’t uploaded');
+    expect(uploadedOf({ photos: 0, videos: 0 }, { photos: 0, videos: 1 })).toBe('The video wasn’t uploaded');
+    expect(uploadedOf({ photos: 0, videos: 0 }, { photos: 3, videos: 0 })).toBe('None of the 3 photos were uploaded');
   });
 });

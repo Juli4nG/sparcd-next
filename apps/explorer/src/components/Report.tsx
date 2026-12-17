@@ -27,7 +27,7 @@ import { basemapOf } from '@/lib/basemaps';
 import { hourCounts, linear, niceTicks } from '@/lib/charts';
 import { saveBlob } from '@/lib/download';
 import { filterWords, matchLegend } from '@/lib/filterLabels';
-import { fmtN, formatPosition, whoLabel } from '@/lib/format';
+import { fmtN, formatPosition, ownName, whoLabel } from '@/lib/format';
 import { countByMonth, monthLabel, yearOf } from '@/lib/months';
 import { storageUrl } from '@/lib/opening';
 import { ACTIVE_DAYS_HELP, IDENTIFIABLE_HELP, INDEPENDENT_HELP, tableOrder } from '@/lib/tables';
@@ -184,6 +184,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
   const prepared = useMemo(() => new Date(), []);
 
   const names = model.people.map((c) => c.name);
+  const own = ownName(model.people, session.code);
   const words = filterWords(model, filters, grouping.separate, tagShown);
   const coordinates = precisionWords(display.coords, display.precision);
   const order = useMemo(
@@ -297,14 +298,14 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
     setProblem(null);
     try {
       if (format === 'xlsx') {
-        saveBlob(exportFileName(names, 'report.xlsx', prepared), await xlsxBlob(spreadsheetTables(model, result, opts, facts, filters.people.hidden)));
+        saveBlob(exportFileName(own, 'report.xlsx', prepared), await xlsxBlob(spreadsheetTables(model, result, opts, facts, filters.people.hidden)));
       } else if (format === 'csv') {
-        saveBlob(exportFileName(names, 'csv.zip', prepared), await zipBlob(csvFiles(model, result, opts, facts, filters.people.hidden)));
+        saveBlob(exportFileName(own, 'csv.zip', prepared), await zipBlob(csvFiles(model, result, opts, facts, filters.people.hidden)));
       } else {
-        const name = exportFileName(names, 'camtrap-dp.zip', prepared);
+        const name = exportFileName(own, 'camtrap-dp.zip', prepared);
         const files = camtrapPackage(model, counted, result, display, {
           name: slug(name.replace(/\.zip$/, '')),
-          title: names.length > 1 ? lab.title : `Photos from ${names[0]}`,
+          title: own === null ? lab.title : `Photos from ${own}`,
           lab,
           created: prepared,
           storage: await storageUrl(session),

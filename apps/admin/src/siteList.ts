@@ -21,6 +21,15 @@ const AREA = /^area:\s*/i;
 
 export const rangeOf = (groups = ''): string => pairs(groups).find((g) => AREA.test(g))?.replace(AREA, '') ?? '';
 
+/** The lab's areas, A to Z. */
+export const rangesOf = ({ rows }: SiteList): string[] => [...new Set(rows.map((r) => rangeOf(r.deploymentGroups)).filter(Boolean))].sort();
+
+/** A new area's name, or the area already on the list that it is apart from case and spaces. */
+export function sameRange(ranges: string[], typed: string): string {
+  const key = (name: string) => name.replace(/\s+/g, '').toLowerCase();
+  return ranges.find((r) => key(r) === key(typed)) ?? typed.trim();
+}
+
 /** The groups with this range; any other group stays. */
 export function withRange(groups: string, range: string): string {
   if (rangeOf(groups) === range) return groups;

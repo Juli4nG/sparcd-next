@@ -17,16 +17,16 @@ import {
   safeKeySegments, safeRequestTarget,
 } from './namespace.mjs';
 import {
-  classify, decide, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
-  BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES,
+  classify, decide, mayUpload, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
+  BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES, SITES, VIEWER_SETTINGS,
 } from './rules.mjs';
 import { dropTooLarge, makeDropbox, TOO_LARGE } from './dropbox.mjs';
 import { makeLabTagging } from './labtagging.mjs';
-import { buildListing, decodeListingToken, listAroundAccess } from './listing.mjs';
+import { buildListing, decodeListingToken, listNamed, listSettings } from './listing.mjs';
 import { makePeople, makeRegistry, loadMasterKey, wrapSecret } from './people.mjs';
 import { makeSettings } from './settings.mjs';
 import { apiRoute, makeApi } from './admin.mjs';
-import { makeUpstream, normalizeIfMatch, withoutEncoding, loadDataKey, discardBody } from './upstream.mjs';
+import { makeUpstream, normalizeIfMatch, withoutEncoding, loadDataKey, discardBody, entityTag } from './upstream.mjs';
 
 // Ordinary headers that may travel upstream, and only when the caller signed
 // them. `range` on a GET is the one exception, in proxyFetch.
@@ -67,6 +67,7 @@ export function configFromEnv(env = process.env) {
     port: env.PORT && Number(env.PORT),
     maxBodyBytes: env.MAX_BODY_BYTES && Number(env.MAX_BODY_BYTES),
     maxBufferedBytes: env.MAX_BUFFERED_BYTES && Number(env.MAX_BUFFERED_BYTES),
+    tableCacheBytes: env.TABLE_CACHE_BYTES && Number(env.TABLE_CACHE_BYTES),
   };
 }
 
@@ -79,6 +80,8 @@ export function withDefaults(input) {
     maxBodyBytes: 268435456,
     maxBufferedBytes: 536870912,
     bodyIdleMs: 10000,
+    receiveMs: 300000,
+    lingerMs: 5000,
     pollMs: 5000,
     staleMs: 30000,
     ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v !== '')),
@@ -125,7 +128,7 @@ export async function createGate(input) {
   });
   await people.refresh();
   const decideDrop = makeDropbox({ upstream, people });
-  const labTagging = makeLabTagging({ upstream, people, settingsBucket, log });
+  const labTagging = makeLabTagging({ upstream, people, settingsBucket, log, tableBytes: config.tableCacheBytes });
   const api = makeApi({
     settingsBucket,
     people,
@@ -153,6 +156,7 @@ export async function createGate(input) {
       // The detail goes to the operator, never to the caller.
       log('request failed', err);
       if (res.headersSent) return res.destroy();
+      cutOffAfter(req, res, config.lingerMs);
       const [status, code, message] = err.name === 'TimeoutError'
         ? [504, 'GatewayTimeout', 'upstream request timed out']
         : [500, 'InternalError', 'the request could not be completed'];
@@ -160,21 +164,35 @@ export async function createGate(input) {
     });
   });
   server.on('clientError', (err, socket) => socket.destroy());
+  // Node's one deadline for every request would have to be as long as the biggest upload. Each
+  // request with a body gets its own instead, in handle.
+  server.requestTimeout = 0;
 
   async function handle(req, res) {
+    const unread = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
+    const deadline = unread ? receiveBy(req, config.receiveMs) : () => {};
+    const closeAfter = () => unread && cutOffAfter(req, res, config.lingerMs);
+
     // origin-form only, judged on the raw bytes: an absolute-form or `//host`
     // target would change the Host the signature is checked against.
     if (!safeRequestTarget(req.url)) {
+      closeAfter();
       return respondXml(res, 400, 'InvalidURI', 'request target must be origin-form');
     }
     const host = String(req.headers.host ?? '').toLowerCase();
-    if (!allowedHosts.has(host)) return respondXml(res, 403, 'AccessDenied', 'unknown host');
+    if (!allowedHosts.has(host)) {
+      closeAfter();
+      return respondXml(res, 403, 'AccessDenied', 'unknown host');
+    }
     const url = new URL(req.url, `http://${host}`);
-    if (url.host !== host) return respondXml(res, 400, 'InvalidURI', 'request target must be origin-form');
+    if (url.host !== host) {
+      closeAfter();
+      return respondXml(res, 400, 'InvalidURI', 'request target must be origin-form');
+    }
 
     const isApi = url.pathname.startsWith('/-/');
     const refuse = (status, code, message) => {
-      req.resume();
+      closeAfter();
       return isApi ? respondJson(res, status, { error: message }) : respondXml(res, status, code, message);
     };
     if (new Set(url.searchParams.keys()).size !== url.searchParams.size) {
@@ -232,6 +250,17 @@ export async function createGate(input) {
     if (route?.admin && person.admin !== true) return refuse(403, 'AccessDenied', 'this login is not an admin');
     // An unsigned header is one someone else added to a captured request.
     const signedHeader = (name) => (verified.signedHeaders.has(name) ? headers.get(name) : null);
+    // An upload of one's own photo that the rules let through gets as long as the Uploader gives its declared length
+    // (primaryPutMs in apps/uploader/src/send/shards.ts); a body that stops arriving is still the 408's.
+    if (req.headers['content-length'] !== undefined) {
+      const bucket = bucketFromPath(url.pathname);
+      const key = keyFromPath(url.pathname);
+      const op = classify({ method: req.method, bucket, key, query: url.searchParams, headers });
+      if (op === 'PutObject' && key.startsWith('Media/') && inNamespace(bucket) && safeKeySegments(key)
+          && decide(person, { op, bucket, key, settingsBucket: config.settingsBucket, ifNoneMatch: signedHeader('if-none-match') }).allow) {
+        deadline(60_000 + Math.ceil(Number(req.headers['content-length']) / 8));
+      }
+    }
 
     // A client that leaves stops the upstream request, which may still be
     // sending its body; the body's charge is released once that has settled.
@@ -308,39 +337,48 @@ export async function createGate(input) {
     }
 
     const op = classify({ method: req.method, bucket, key, query: url.searchParams, headers });
-    let verdict = decide(person, {
+    const request = {
       op, bucket, key,
-      settingsBucket: config.settingsBucket,
+      presigned: verified.presigned,
+      query: url.searchParams,
+      // Unsigned ones never go upstream, and a browser adds some itself,
+      // such as Cache-Control on a no-store fetch.
+      forwards: [...headers.keys()].filter((name) => verified.signedHeaders.has(name)
+        && (FORWARD_HEADERS.has(name) || forwardableAmz(name))),
+      bytes: body?.reduce((n, part) => n + part.length, 0) ?? 0,
+      body,
+      contentType: signedHeader('content-type'),
+      ifMatch: signedHeader('if-match'),
       ifNoneMatch: signedHeader('if-none-match'),
-    });
+    };
+    let verdict = decide(person, { ...request, settingsBucket: config.settingsBucket });
+    // A share link is the share's files in the owner's own bucket; a helper's tags back are dropbox.mjs's.
+    if (verdict.allow && op === 'PutObject' && bucket === ownBucket(person.code)
+        && (key === 'shares.json' || key.startsWith('shared/')) && !(await labTagging.mayShare(person))) {
+      return denied('in this lab only admins make share links');
+    }
     if (verdict.reason === NOT_YOURS) {
-      const request = {
-        op, bucket, key,
-        presigned: verified.presigned,
-        query: url.searchParams,
-        // Unsigned ones never go upstream, and a browser adds some itself,
-        // such as Cache-Control on a no-store fetch.
-        forwards: [...headers.keys()].filter((name) => verified.signedHeaders.has(name)
-          && (FORWARD_HEADERS.has(name) || forwardableAmz(name))),
-        bytes: body?.reduce((n, part) => n + part.length, 0) ?? 0,
-        contentType: signedHeader('content-type'),
-        ifMatch: signedHeader('if-match'),
-        ifNoneMatch: signedHeader('if-none-match'),
-      };
       verdict = await labTagging.decideLab(person, request);
       if (verdict.reason === NOT_YOURS) verdict = await decideDrop(person, request);
     }
+    if (verdict.status === 412) return respondXml(res, 412, 'PreconditionFailed', verdict.reason);
     if (!verdict.allow) return denied(verdict.reason);
 
     if (op === 'ListObjectsV2' && bucket === config.settingsBucket) {
-      return handleSettingsListing({ res, url, bucket, denied, signal });
+      return handleSettingsListing({ res, url, bucket, person, denied, signal });
     }
 
     if (verdict.rebuilt) {
-      const csv = await labTagging.deployments(bucket, signal);
-      if (csv === undefined) return respondXml(res, 404, 'NoSuchKey', 'Not Found');
-      if (csv === null) return denied('deployments.csv in that bucket is unusable');
-      return respond(res, 200, 'text/csv; charset=utf-8', csv, { 'content-security-policy': OBJECT_CSP });
+      const got = await labTagging.answer(verdict, bucket, url.searchParams.get('prefix') ?? '');
+      if (got === undefined) return respondXml(res, 404, 'NoSuchKey', 'Not Found');
+      if (got === null) return denied(`${verdict.rebuilt} in that bucket is unusable`);
+      if (!got.etag) return respond(res, 200, got.contentType, got.body);
+      const tagged = { etag: got.etag, 'content-security-policy': OBJECT_CSP };
+      if (entityTag(headers.get('if-none-match')) === entityTag(got.etag)) {
+        res.writeHead(304, { ...tagged, 'cache-control': 'no-store' });
+        return res.end();
+      }
+      return respond(res, 200, got.contentType, got.body, tagged);
     }
 
     // Only the query changes on the way upstream; the path goes as signed, and
@@ -367,8 +405,8 @@ export async function createGate(input) {
     if (body) out.set('x-amz-content-sha256', verified.payloadHash);
     const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal })
       .finally(() => {
-        // So others see new photos, and lose ones just tagged Human, at once.
-        if (op === 'PutObject' && key === 'media.csv') labTagging.forgetMedia(bucket);
+        // So others see new photos and rows, and lose ones just tagged Human, at once.
+        if (op === 'PutObject') labTagging.forget(bucket, key);
       });
 
     try {
@@ -407,20 +445,27 @@ export async function createGate(input) {
     }
   }
 
-  async function handleSettingsListing({ res, url, bucket, denied, signal }) {
+  async function handleSettingsListing({ res, url, bucket, person, denied, signal }) {
     const prefix = url.searchParams.get('prefix') ?? '';
     if (!settingsPrefixAllowed(prefix)) return denied('access/ belongs to the gate');
     if (settingsListings >= 4) return respondXml(res, 503, 'SlowDown', 'too many listings in flight');
     settingsListings += 1;
     try {
       const delimiter = url.searchParams.get('delimiter') ?? '';
-      const requested = Number(url.searchParams.get('max-keys') ?? 1000);
-      const maxKeys = Math.min(Math.max(Number.isFinite(requested) ? requested : 1000, 1), 1000);
-      const page = await listAroundAccess({
-        upstream, bucket, prefix, delimiter, maxKeys, signal,
-        after: decodeListingToken(url.searchParams.get('continuation-token')),
-      });
-      const xml = buildListing({ bucket, prefix, delimiter, ...page });
+      const startAfter = url.searchParams.get('start-after') ?? '';
+      const requested = url.searchParams.get('max-keys') ?? '';
+      const maxKeys = /^\d+$/.test(requested) ? Math.min(Number(requested), 1000) : 1000;
+      // As S3 answers max-keys=0: no entries, and not truncated.
+      const page = maxKeys === 0 ? { keys: [], commonPrefixes: [] }
+        : mayUpload(person)
+          ? await listSettings({
+            upstream, bucket, prefix, delimiter, maxKeys, signal,
+            after: decodeListingToken(url.searchParams.get('continuation-token')) ?? startAfter,
+          })
+          : await listNamed({ upstream, bucket, prefix, delimiter, maxKeys, startAfter, signal, names: [...VIEWER_SETTINGS] });
+      // The stored list's size and tag are the whole list's, which a login that can't upload doesn't read.
+      if (!mayUpload(person)) page.keys = page.keys.map((entry) => (entry.key === SITES ? { key: SITES } : entry));
+      const xml = buildListing({ bucket, prefix, delimiter, maxKeys, ...page });
       res.writeHead(200, {
         'content-type': 'application/xml',
         'content-length': Buffer.byteLength(xml),
@@ -499,6 +544,35 @@ function respond(res, status, contentType, content, headers = {}) {
     ...headers,
   });
   res.end(content);
+}
+
+/**
+ * Destroys a request whose body hasn't all arrived `ms` after it began, as Node's requestTimeout
+ * would. The function it returns moves the deadline to another time after the start.
+ */
+function receiveBy(req, ms) {
+  const start = Date.now();
+  let timer;
+  const set = (limit) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => req.complete || req.destroy(), Math.max(0, start + limit - Date.now()));
+  };
+  set(ms);
+  req.once('end', () => clearTimeout(timer));
+  req.once('close', () => clearTimeout(timer));
+  return set;
+}
+
+// Draining a refused body to its end would let anyone hold the connection by trickling it, and closing at once
+// resets a client still sending before it reads the answer. What arrives is dropped, and a body still arriving ms
+// after the answer is cut off.
+function cutOffAfter(req, res, ms) {
+  res.on('finish', () => {
+    if (req.complete) return;
+    const cut = setTimeout(() => req.destroy(), ms);
+    req.once('end', () => clearTimeout(cut));
+    req.once('close', () => clearTimeout(cut));
+  });
 }
 
 // Buffered whole and hashed as it arrives, because the hash must match before

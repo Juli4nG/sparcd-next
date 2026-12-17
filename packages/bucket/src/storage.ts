@@ -250,6 +250,14 @@ export type Session = {
   settings: Bucket;
   /** May read every person's package and use the Admin app. Always false without a gate. */
   admin: boolean;
+  /** May upload, tag and share. False for a Tagger and for a login that only views data (GATE.md, `canUpload`). */
+  canUpload: boolean;
+  /** A Tagger: tags other people's uploads at the areas and sites given it, and uploads nothing (GATE.md, People and buckets). */
+  tagger: boolean;
+  /** Has areas or sites of other people's uploads given it (GATE.md, Area access). */
+  granted: boolean;
+  /** May make share links. Lab settings can keep them to admins; without a gate, or with one from before that, anyone may. */
+  canShare: boolean;
   /** A signed call to one of the gate's own endpoints, such as `/-/lab`. */
   gate: (path: string, options?: SendOptions) => Promise<Response>;
   /** Signs requests as this sign-in, for the gate's extra upload ports. */
@@ -344,7 +352,18 @@ export async function signIn(config: Config, login: string, password: string): P
   login = login.trim().toLowerCase();
   password = password.trim();
   const connection = new Connection(config.endpoint, config.region, login, password);
-  let who: { name: string; code: string; bucket: string; settingsBucket: string; admin?: boolean };
+  let who: {
+    name: string;
+    code: string;
+    bucket: string;
+    settingsBucket: string;
+    admin?: boolean;
+    canUpload?: boolean;
+    canShare?: boolean;
+    areaAccess?: 'view' | 'tag';
+    areas?: string[];
+    sites?: string[];
+  };
   if (config.gate) {
     who = await (await ok(await connection.send('/-/whoami'))).json();
   } else {
@@ -357,6 +376,10 @@ export async function signIn(config: Config, login: string, password: string): P
     bucket: new Bucket(connection, who.bucket),
     settings: new Bucket(connection, who.settingsBucket),
     admin: who.admin === true,
+    canUpload: who.canUpload !== false,
+    tagger: who.canUpload === false && who.areaAccess === 'tag',
+    granted: !!(who.areas?.length || who.sites?.length),
+    canShare: who.canShare !== false,
     gate: async (path, options) => (config.gate ? connection.send(path, options) : new Response(null, { status: 404 })),
     signer: connection.aws,
   };

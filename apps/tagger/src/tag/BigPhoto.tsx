@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import type { Media } from '@sparcd/bucket';
-import { PawTrail, focusRing } from '@sparcd/auth-ui';
+import { PawTrail, VideoPlayer, focusRing, type VideoHandle } from '@sparcd/auth-ui';
 import type { Card } from '../data/card';
 import { BrightenFilters, useImageUrl } from './Photo';
 import { DOUBLE_TAP_ZOOM, NO_ZOOM, ORIGINAL_AT, clampZoom, contained, isVideo, zoomAt, type Size, type Zoom } from './view';
@@ -18,7 +18,14 @@ const mid = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
  * Past 1.5× the full-size original loads over view.jpg. A new photo remounts it, which resets the zoom.
  * A video plays over its view.jpg instead, without zoom; the still stays when it can't play.
  */
-export function BigPhoto({ card, photo, alt, filter, onShown }: { card: Card; photo: Media; alt: string; filter: string | undefined; onShown: () => void }) {
+export function BigPhoto({ card, photo, alt, filter, player, onShown }: {
+  card: Card;
+  photo: Media;
+  alt: string;
+  filter: string | undefined;
+  player: Ref<VideoHandle>;
+  onShown: () => void;
+}) {
   // A failed load signs a fresh link once by itself; after that the person asks for it.
   const { url, failed, retry, onError } = useImageUrl(card, photo.mediaID, 'view');
   const video = isVideo(photo);
@@ -160,8 +167,11 @@ export function BigPhoto({ card, photo, alt, filter, onShown }: { card: Card; ph
             />
           )}
           {big && image && <Original card={card} mediaID={photo.mediaID} aspect={image.w / image.h} />}
-          {video && url && !cantPlay && <Playback card={card} mediaID={photo.mediaID} poster={url} onError={() => setCantPlay(true)} />}
         </div>
+        {/* Beside the photo layer, not in it, so Brighten and Adjust reach the picture and not its controls. */}
+        {video && url && !cantPlay && (
+          <Playback card={card} mediaID={photo.mediaID} poster={url} alt={alt} filter={filter} player={player} onError={() => setCantPlay(true)} />
+        )}
       </div>
       {video && cantPlay && (card.own || card.lab) && (
         <p className="absolute bottom-3 inset-x-3 mx-auto w-fit max-w-full px-3 py-1.5 bg-frame/85 border border-frameInk/30 text-center text-detail text-frameInk">
@@ -181,20 +191,18 @@ export function BigPhoto({ card, photo, alt, filter, onShown }: { card: Card; ph
 }
 
 /** The stored video, streamed: preload="metadata" and the gate's Range support mean seeking fetches only what it needs. */
-function Playback({ card, mediaID, poster, onError }: { card: Card; mediaID: string; poster: string; onError: () => void }) {
+function Playback({ card, mediaID, poster, alt, filter, player, onError }: {
+  card: Card;
+  mediaID: string;
+  poster: string;
+  alt: string;
+  filter: string | undefined;
+  player: Ref<VideoHandle>;
+  onError: () => void;
+}) {
   const { url } = useImageUrl(card, mediaID, 'original');
   if (!url) return null;
-  return (
-    <video
-      src={url}
-      poster={poster}
-      controls
-      playsInline
-      preload="metadata"
-      onError={onError}
-      className="absolute inset-0 w-full h-full object-contain"
-    />
-  );
+  return <VideoPlayer src={url} poster={poster} label={alt} filter={filter} onError={onError} handle={player} />;
 }
 
 /** The full-size photo, shown over view.jpg once it has loaded. */

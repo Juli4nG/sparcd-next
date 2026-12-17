@@ -4,12 +4,11 @@
 // a tags file are the same for lab tagging (labtagging.mjs), which uses them
 // from here.
 
-import { NOT_YOURS, bucketOwner, deny, ownBucket } from './rules.mjs';
+import { LAB_TAGS_KEY, NOT_YOURS, bucketOwner, deny, ownBucket } from './rules.mjs';
 import { discardBody, readCapped } from './upstream.mjs';
 
 const DROP_KEY = /^shared\/([a-z2-7]{26})\/tags\/([a-z][a-z0-9]{1,19})\.csv$/;
-/** `tags/<deploymentID>/<code>.csv`, with both as its groups. */
-export const LAB_TAGS_KEY = /^tags\/([a-z0-9]+(?:-[a-z0-9]+)*_\d{4}-\d{2}-\d{2})\/([a-z][a-z0-9]{1,19})\.csv$/;
+export { LAB_TAGS_KEY };
 export const DROP_MAX_BYTES = 5 * 1024 * 1024;
 export const DROP_CONTENT_TYPE = 'text/csv; charset=utf-8';
 /** Lab tagging's file covers a whole upload: 5,000 photos with several species each. */

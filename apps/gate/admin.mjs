@@ -3,7 +3,8 @@
 // code as the CLI.
 
 import { ownBucket } from './rules.mjs';
-import { refusal } from './people.mjs';
+import { access, refusal } from './people.mjs';
+import { LOCATION_ID } from './settings.mjs';
 import { entityTag } from './upstream.mjs';
 
 const PEOPLE_BODY = 64 * 1024;
@@ -19,6 +20,7 @@ const ROUTES = [
   ['PUT', /^\/-\/admin\/settings\/(lab\.json|species\.json|sites\.csv)$/, { name: 'putSettings', admin: true, maxBody: SETTINGS_BODY }],
 ];
 const CHANGES_PEOPLE = new Set(['add', 'edit', 'password']);
+const ACCESS_FIELDS = ['canUpload', 'areas', 'sites', 'areaAccess', 'dataFrom', 'dataTo'];
 
 /** `{ name, target, admin, maxBody }` for a signed endpoint, or null. */
 export function apiRoute(method, pathname) {
@@ -58,6 +60,19 @@ function settingsGuard(ifMatch, ifNoneMatch) {
  * `headers`. `ifMatch` and `ifNoneMatch` are the headers' values only when signed.
  */
 export function makeApi({ settingsBucket, people, registry, settings, labTagging, log }) {
+  /** Refuses an area or a site that isn't in the lab's exact site list as it is now. Their shape is the registry's to check. */
+  async function checkGiven({ areas, sites }) {
+    const named = (list) => (Array.isArray(list) ? list.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim()) : []);
+    const malformed = named(sites).find((id) => !LOCATION_ID.test(id));
+    if (malformed !== undefined) throw refusal(400, `"${malformed}" is not a site ID: lowercase letters and digits joined by hyphens`);
+    if (!named(areas).length && !named(sites).length) return;
+    const known = await labTagging.known();
+    const area = named(areas).find((a) => !known.areas.has(a));
+    if (area !== undefined) throw refusal(400, `"${area}" is not an area in the lab's site list`);
+    const site = named(sites).find((id) => !known.sites.has(id));
+    if (site !== undefined) throw refusal(400, `"${site}" is not a site in the lab's site list`);
+  }
+
   async function answer(route, person, { body, ifMatch, ifNoneMatch }) {
     // Another admin's record is the CLI's to change.
     const allow = ({ admin }) => {
@@ -73,12 +88,13 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
             bucket: ownBucket(person.code),
             settingsBucket,
             admin: person.admin === true,
+            ...access(person),
+            canShare: await labTagging.mayShare(person),
           },
         };
       case 'lab': {
-        const { tagging } = await labTagging.settings();
-        const readable = people.all()
-          .filter((p) => p.code !== person.code && (person.admin === true || (tagging && p.status === 'active')))
+        const tagging = await labTagging.mayTag(person);
+        const readable = (await labTagging.readable(person))
           .map(({ code, name }) => ({ code, name, bucket: ownBucket(code) }))
           .sort((a, b) => a.name.localeCompare(b.name) || (a.code < b.code ? -1 : 1));
         return { status: 200, json: { tagging, people: readable } };
@@ -86,12 +102,16 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
       case 'list':
         return { status: 200, json: await registry.list() };
       case 'add': {
-        const { code, name } = fieldsOf(body, ['code', 'name']);
-        return { status: 200, json: { password: await registry.add(code, name) } };
+        const { code, name, ...more } = fieldsOf(body, ['code', 'name', ...ACCESS_FIELDS]);
+        await checkGiven(more);
+        return { status: 200, json: { password: await registry.add(code, name, { more }) } };
       }
       case 'edit': {
-        const fields = fieldsOf(body, ['name', 'status']);
+        const fields = fieldsOf(body, ['name', 'status', ...ACCESS_FIELDS]);
+        await checkGiven(fields);
         if (route.target === person.code && fields.status === 'paused') throw refusal(400, 'you cannot pause yourself');
+        // canUpload has no effect on an admin, and another admin is the CLI's to change.
+        if (route.target === person.code && fields.canUpload === false) throw refusal(400, 'an admin always uploads');
         return { status: 200, json: await registry.edit(route.target, fields, allow) };
       }
       case 'password':

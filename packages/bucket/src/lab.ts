@@ -7,7 +7,7 @@ import type { ObservationType, Species } from './settings';
 import { S3Error, type Bucket, type LabMember, type Session } from './storage';
 import { instant } from './times';
 
-/** The people whose packages this person may read besides their own, and whether the lab tags together. */
+/** The people whose packages this person may read besides their own, and whether they may tag those uploads. */
 export async function readLab(session: Session): Promise<{ tagging: boolean; people: LabMember[] }> {
   const res = await session.gate('/-/lab');
   // Without a gate, or with one from before lab tagging, everyone works alone.
@@ -116,13 +116,13 @@ async function dropBoxes(bucket: Bucket, deploymentID?: string): Promise<TagsFil
  *
  * Every share counts, ended ones too, so finished work stays. A tag is credited
  * to the code in its file's name, never the file's own classifiedBy; rows for a
- * photo not in that upload are skipped, and so is a file that doesn't parse or
- * holds more than 20 rows per photo of the upload. Only a row's type, species,
- * count and time come from the file; the rest is rebuilt from the owner's
- * photo. For a photo one helper tagged in several files, the later share wins,
- * and lab tagging wins over a share unless the share's tags are newer. Helpers
- * come by code. Only the owner and an admin may read shares; anyone else passes
- * `shares` false.
+ * photo not in that upload are skipped, and so is a file the gate refuses, one
+ * that doesn't parse or one that holds more than 20 rows per photo of the
+ * upload. Only a row's type, species, count and time come from the file; the
+ * rest is rebuilt from the owner's photo. For a photo one helper tagged in
+ * several files, the later share wins, and lab tagging wins over a share unless
+ * the share's tags are newer. Helpers come by code. Only the owner and an admin
+ * may read shares; anyone else passes `shares` false.
  */
 export async function helperObservations(
   bucket: Bucket,
@@ -142,7 +142,14 @@ export async function helperObservations(
   for (const m of media) photosIn.set(m.deploymentID, (photosIn.get(m.deploymentID) ?? 0) + 1);
   const [shared, lab] = await Promise.all([shares ? dropBoxes(bucket, deploymentID) : [], labFiles(bucket, deploymentID)]);
   const read = await limited([...shared, ...lab], DOWNLOADS, async (file) => {
-    const text = (await bucket.getCached(file.key, (t) => t)) ?? '';
+    let text: string;
+    try {
+      text = (await bucket.getCached(file.key, (t) => t)) ?? '';
+    } catch (err) {
+      // The gate refuses someone else's file it can't filter (GATE.md, Lab tagging); the other helpers' still count.
+      if (err instanceof S3Error && err.status === 403) return { file, rows: [] };
+      throw err;
+    }
     const size = file.uploads.reduce((n, id) => n + (photosIn.get(id) ?? 0), 0);
     // Lines are counted before parsing: 5 MiB of tiny rows would otherwise build millions of row objects.
     if (lines(text) > MAX_ROWS_PER_PHOTO * size + 1) return { file, rows: [] };

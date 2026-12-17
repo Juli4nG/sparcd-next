@@ -18,9 +18,9 @@ export default async function globalSetup() {
   const run = randomBytes(4).toString('hex');
   const admin = openAdmin(localGateEnv());
   const people: Record<string, { code: string; password: string }> = {};
-  for (const [role, [prefix, name]] of Object.entries(PEOPLE)) {
+  for (const [role, [prefix, name, ...grant]] of Object.entries(PEOPLE)) {
     const code = `${prefix}${run}`;
-    people[role] = { code, password: await admin.add(code, name) };
+    people[role] = { code, password: await admin.add(code, name, { more: grant[0] }) };
   }
   mkdirSync(dirname(PERSON_FILE), { recursive: true });
   writeFileSync(PERSON_FILE, JSON.stringify(people), { mode: 0o600 });

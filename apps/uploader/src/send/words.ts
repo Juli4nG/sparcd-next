@@ -22,6 +22,14 @@ export function uploadedLine(saved: Tally, all: Tally): string {
   return one(all) ? `The ${all.photos ? 'photo' : 'video'} is uploaded` : `All ${files(all)} are uploaded`;
 }
 
+/** "200 of 203 photos are uploaded", "1 of 2 videos is uploaded", "None of the 3 photos were uploaded", for a folder where some didn't upload. */
+export function uploadedOf(saved: Tally, all: Tally): string {
+  const n = saved.photos + saved.videos;
+  const of = !all.videos ? count(all.photos, 'photo') : !all.photos ? count(all.videos, 'video') : `${number(all.photos + all.videos)} photos and videos`;
+  if (n) return `${number(n)} of ${of} ${n === 1 ? 'is' : 'are'} uploaded`;
+  return all.photos + all.videos === 1 ? `The ${all.photos ? 'photo' : 'video'} wasn’t uploaded` : `None of the ${of} were uploaded`;
+}
+
 /** "was" for one file, "were" for more. */
 export const wasWere = (names: string[]) => (names.length === 1 ? 'was' : 'were');
 

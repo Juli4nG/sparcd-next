@@ -85,6 +85,19 @@ export function TextField({
   );
 }
 
+export function Check({ label, checked, onChange, disabled, children }: { label: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; children: ReactNode }) {
+  const id = useId();
+  return (
+    <label className={`flex items-start gap-3 ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
+      <input type="checkbox" aria-labelledby={id} aria-describedby={`${id}-hint`} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className={`mt-0.5 shrink-0 w-5 h-5 accent-accent ${focusRing}`} />
+      <span className="flex flex-col gap-1 max-w-[44rem]">
+        <span id={id} className="text-body font-[600] text-ink">{label}</span>
+        <span id={`${id}-hint`} className="text-small text-inkSoft">{children}</span>
+      </span>
+    </label>
+  );
+}
+
 export function Search({ label, query, onQuery }: { label: string; query: string; onQuery: (q: string) => void }) {
   return (
     <input

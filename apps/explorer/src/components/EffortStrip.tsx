@@ -52,6 +52,8 @@ export function EffortStrip() {
   const counts = useMemo(() => countByMonth(model, effort.effort, legend ? effort.photos : []), [model, effort, legend]);
   const max = Math.max(1, ...[...counts.values()].map((c) => c[0]));
   const range = axis && datesToMonths(filters.dateFrom, filters.dateTo, axis);
+  // A range outside the axis dims every month and has no bracket to draw.
+  const picked = range === 'none' ? null : range;
 
   if (!axis) {
     return (
@@ -70,7 +72,7 @@ export function EffortStrip() {
   const cw = (W - X0 - 4) / axis.count;
   const last = axis.first + axis.count - 1;
   const xOf = (m: number) => X0 + (m - axis.first) * cw;
-  const at = cursor ?? range?.[0] ?? last;
+  const at = cursor ?? picked?.[0] ?? last;
 
   const monthAt = (clientX: number): number | null => {
     const x = clientX - svg.current!.getBoundingClientRect().left;
@@ -84,7 +86,7 @@ export function EffortStrip() {
   const clearMonths = () => setFilters((f) => ({ ...f, dateFrom: null, dateTo: null }));
   /** A click picks one month; a second click on the same month lets it go. */
   const pick = (m: number) => {
-    if (range && range[0] === m && range[1] === m) clearMonths();
+    if (picked && picked[0] === m && picked[1] === m) clearMonths();
     else setMonths(m, m);
   };
 
@@ -185,8 +187,8 @@ export function EffortStrip() {
   };
 
   const [cp, cu, cm] = counts.get(at) ?? [0, 0, 0];
-  const shown = drag ? ([Math.min(drag.a, drag.b), Math.max(drag.a, drag.b)] as [number, number]) : range;
-  const bracketEnd = range && !drag ? xOf(range[1] + 1) : null;
+  const shown = drag ? ([Math.min(drag.a, drag.b), Math.max(drag.a, drag.b)] as [number, number]) : picked;
+  const bracketEnd = picked && !drag ? xOf(picked[1] + 1) : null;
   const clearW = clearRef.current?.offsetWidth ?? 72;
 
   return (

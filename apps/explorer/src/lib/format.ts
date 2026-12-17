@@ -9,15 +9,20 @@ export const fmtN = (n: number): string => Math.round(n).toLocaleString('en-US')
 
 export const plural = (n: number, one: string, many = `${one}s`): string => `${fmtN(n)} ${n === 1 ? one : many}`;
 
+/** The viewer's name when the page shows only their own uploads; null when it shows the lab's. */
+export const ownName = (people: PersonInfo[], viewer: string): string | null =>
+  people.length === 1 && people[0].key === viewer ? people[0].name : null;
+
 /**
- * The page's title: the one person's or collection's name, else the lab's,
- * and how many people when more than one. Old SPARC'd collections aren't people.
+ * The page's title: the viewer's name over their own uploads, else the lab's,
+ * as for a helper or partner who has none, and how many people when more than
+ * one. Old SPARC'd collections aren't people.
  */
-export function pageTitle(people: PersonInfo[], lab: string): { title: string; more: string | null; old: string | null } {
+export function pageTitle(people: PersonInfo[], lab: string, viewer: string): { title: string; more: string | null; old: string | null } {
   const next = people.filter((p) => !p.old).length;
   const old = people.length - next;
   return {
-    title: people.length > 1 ? lab : people[0].name,
+    title: ownName(people, viewer) ?? lab,
     more: next > 1 ? `${fmtN(next)} people` : null,
     old: old ? `+ ${plural(old, 'old collection')}` : null,
   };

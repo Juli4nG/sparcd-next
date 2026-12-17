@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { type Media, type Session, type Species } from '@sparcd/bucket';
+import { type Media, type Species } from '@sparcd/bucket';
 import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
@@ -8,17 +8,18 @@ import { addTag, incrementTag, NOTHING, removeTag, setCount as setTagCount, spec
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
-import { bigPrimary, dialogOpen, focusRing, press, quietLink } from '@sparcd/auth-ui';
+import { bigPrimary, dialogOpen, focusRing, press, quietLink, type VideoHandle } from '@sparcd/auth-ui';
 import { AdjustPanel } from './AdjustPanel';
 import { BatchDialog } from './BatchDialog';
 import { BigPhoto } from './BigPhoto';
-import { PlayBadge, TaggedMark, Thumb } from './Photo';
+import { PlayBadge, TaggedMark, Thumb, useWarm } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
 import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
-import { letterOf, type LoadedKeys } from './keys';
-import { useKeys, type Keys } from './useKeys';
-import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, storedAdjust, type GridFilter } from './view';
+import { commonSpecies, tagUses } from './favorites';
+import { SHIFT, keyOf, keyPressed, type LoadedKeys } from './keys';
+import { useKeys, useShiftTap, type Keys } from './useKeys';
+import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, storedAdjust, type GridFilter } from './view';
 import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
@@ -30,6 +31,8 @@ const NONE: PhotoTag[] = [];
 const NO_HELPERS: Helper[] = [];
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
 const SETTLE_MS = 300;
+/** Photos loaded ahead: enough to tag on through while a save of a big package has the connection. */
+const AHEAD = 10;
 const MOVE_ON = 'sparcd-tagger-move-on';
 const ADJUST_KEPT = 'sparcd-tagger-adjust-kept';
 const WIDE = '(min-width: 900px)';
@@ -53,7 +56,6 @@ export type QueueStep = { at: number; total: number; next: string | null; onNext
  * photos, offered on untagged ones. `actions` sit in the top bar; `note` is a line under it.
  */
 type Props = {
-  session: Session;
   species: Species[];
   card: Card;
   title: string;
@@ -71,7 +73,7 @@ type Props = {
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const keys = useKeys(props.session, props.species, props.card, props.tagging.tags, props.savedKeys, FAVORITES);
+  const keys = useKeys(props.species, props.savedKeys);
   return <Screen {...props} keys={keys} />;
 }
 
@@ -121,12 +123,18 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
   // The lab's blank entry is listed under its own name too, so looking for that name finds it.
   const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
-  const { numbers: favorites, letters } = keys;
-  const [keysOpen, setKeysOpen] = useState(false);
-  // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its letter key.
+  const keyed = keys.all;
+  // A shared upload, or one with no site, has no history to rank by.
+  const history = card.own || !!card.lab;
+  // Counted once, as the upload opens, so the buttons stay put while someone tags.
+  const [siteUses] = useState(() => tagUses(card.site.observations, history && card.deployment.locationID ? card.site.cards : new Set(), photos, tags));
+  const common = useMemo(() => commonSpecies(species, siteUses, FAVORITES, keyed), [species, siteUses, keyed]);
+  // Counted as the Keys dialog opens, over every upload stored with this one; null while it's closed.
+  const [keysUses, setKeysUses] = useState<Map<string, number> | null>(null);
+  // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its own key.
   const blankEntry = species.find((s) => s.observationType === 'blank');
   const blankName = blankEntry?.name ?? 'Blank';
-  const blankLetter = blankEntry && letterOf(blankEntry, letters);
+  const blankKey = blankEntry && keyOf(blankEntry, keyed);
   const [query, setQuery] = useState('');
   const results = useSpeciesResults(pickable, query);
 
@@ -155,6 +163,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const undoFocus = useRef<number[]>([]);
   /** The button last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
   const clicked = useRef<Element | null>(null);
+  /** The open video's player; null on a photo, or on a video that can't play. */
+  const player = useRef<VideoHandle>(null);
   const latest = useRef(tags);
   useEffect(() => {
     latest.current = tags;
@@ -183,14 +193,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     const timer = setTimeout(() => setSettled(id), SETTLE_MS);
     return () => clearTimeout(timer);
   }, [current?.mediaID]);
-  // The next few large photos, so moving on shows them at once.
-  useEffect(() => {
-    for (const p of photos.slice(focus + 1, focus + 7))
-      card.imageUrl(p.mediaID, 'view').then(
-        (url) => void (new Image().src = url),
-        () => {},
-      );
-  }, [card, photos, focus]);
+  useWarm(card, useMemo(() => photosAhead(photos, tags, focus, moveOn, AHEAD).map((i) => photos[i].mediaID), [photos, tags, focus, moveOn]));
 
   const no = (i: number) => (i + 1).toLocaleString();
   const nameOf = (t: PhotoTag) => (t.observationType === 'blank' ? blankName : (byKey.get(t.key)?.name ?? (t.scientificName || 'Unknown')));
@@ -213,11 +216,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     setLoaded(undefined);
   };
 
-  /** A press before the photo shows tags nothing, and says so: a fast run of keys would otherwise vanish. */
-  const tooEarly = () => setReceipt(`Not tagged: ${word} ${no(focus)} hadn't shown yet.`, 'early', current?.mediaID);
-  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string) => {
+  /** A press before the photo shows changes nothing, and says what it didn't do: a fast run of keys would otherwise vanish. */
+  const tooEarly = (undone = 'Not tagged') => setReceipt(`${undone}: ${word} ${no(focus)} hadn't shown yet.`, 'early', current?.mediaID);
+  const change = (ids: string[], fn: (list: PhotoTag[]) => PhotoTag[], note: string, undone?: string) => {
     if (shown) return record(ids, fn, note, current?.mediaID);
-    tooEarly();
+    tooEarly(undone);
     return null;
   };
   /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
@@ -241,7 +244,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (next !== null) moveTo(next);
   };
   const pickSpecies = (s: Species) => {
-    if (shown && s.observationType !== 'blank') keys.used(s);
     apply(s.observationType === 'blank' ? NOTHING : speciesTag(s, count));
   };
   /** A species key: tags the photo, or adds one to the count when the species is on it already. */
@@ -300,12 +302,19 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     setReceipt('Undone', 'undone', back === undefined ? undefined : photos[back].mediaID);
   };
 
+  /** Keys pressed in the header, like the app menu, or in a dialog, aren't meant for the photo. */
+  const elsewhere = (e: KeyboardEvent) => dialogOpen() || (e.target instanceof Element && e.target !== document.body && !screen.current?.contains(e.target));
+  /**
+   * Keys on an Adjust slider move it, and never tag the photo. The filter handles its own Enter and Escape;
+   * everything else typed there is the query.
+   */
+  const inField = (e: KeyboardEvent) =>
+    e.target instanceof Element && (!!e.target.closest('input[type=range]') || (e.target instanceof HTMLInputElement && e.target.type === 'text'));
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     // Tab moves focus by keyboard wherever it goes next, so Space and Enter work on what it reaches.
     if (e.key === 'Tab') clicked.current = null;
-    // Keys pressed in the header, like the app menu, aren't meant for the photo.
-    if (dialogOpen() || (e.target instanceof Element && e.target !== document.body && !screen.current?.contains(e.target))) return;
+    if (elsewhere(e)) return;
     if (grid) {
       if (e.key === 'Escape') {
         if (selected) setSelected(null);
@@ -316,18 +325,13 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       }
       return;
     }
-    // Keys on an Adjust slider move it, and never tag the photo.
-    if (e.target instanceof Element && e.target.closest('input[type=range]')) return;
-    // The filter handles its own Enter and Escape; everything else typed there is the query.
-    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    if (inField(e)) return;
     // Space meant to play a video would otherwise press the button clicked last: the next photo or a species, tagging
     // the video unseen and moving past it. A button reached with Tab still takes Space and Enter.
     const fromClick = e.target === document.body || (!!clicked.current && e.target === clicked.current);
-    const video = current && isVideo(current) ? screen.current?.querySelector('video') : null;
-    if (e.key === ' ' && video && fromClick) {
+    if (e.key === ' ' && player.current && fromClick) {
       e.preventDefault();
-      if (video.paused) void video.play().catch(() => {});
-      else video.pause();
+      player.current.toggle();
       return;
     }
     if ((e.key === ' ' || e.key === 'Enter') && fromClick && e.target !== document.body) {
@@ -339,13 +343,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       return undo();
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const digit = /^[0-9]$/.test(e.key) && !e.repeat ? Number(e.key) : -1;
-    const letter = e.key.length === 1 && !e.repeat ? letters.get(e.key.toLowerCase()) : undefined;
-    if (digit > 0 && digit <= favorites.length) pressKey(favorites[digit - 1]);
-    else if (digit === 0) apply(NOTHING);
-    else if (letter) pressKey(letter);
-    // On a video the arrows seek.
-    else if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('video')) return;
+    const key = e.repeat ? null : keyPressed(e);
+    if (key === '0') apply(NOTHING);
+    else if (key && keyed.has(key)) pressKey(keyed.get(key));
     else if (e.key === 'ArrowRight') go(focus + 1);
     else if (e.key === 'ArrowLeft') go(focus - 1);
     else if (e.key === '/') filterInput.current?.focus();
@@ -357,6 +357,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);
+  useShiftTap((e) => {
+    if (!elsewhere(e) && !grid && !inField(e)) pressKey(keyed.get(SHIFT));
+  });
 
   const applied = new Set(currentTags.map((t) => t.key));
   const searching = !!query.trim();
@@ -375,7 +378,15 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const photoPane = current && (
     <section key="photo" className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
       <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
-        <BigPhoto key={current.mediaID} card={card} photo={current} alt={`${Word} ${no(focus)}`} filter={photoFilter(brighten, adjust)} onShown={() => setLoaded(current.mediaID)} />
+        <BigPhoto
+          key={current.mediaID}
+          card={card}
+          photo={current}
+          alt={`${Word} ${no(focus)}`}
+          filter={photoFilter(brighten, adjust)}
+          player={player}
+          onShown={() => setLoaded(current.mediaID)}
+        />
         <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
         <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
       </div>
@@ -576,11 +587,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                           inChip
                           value={t.count}
                           label={`Count of ${nameOf(t)}`}
-                          onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`)}
+                          onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`, 'Count not changed')}
                         />
                       )}
                       <button
-                        onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`)}
+                        onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`, 'Nothing removed')}
                         aria-label={`Remove ${nameOf(t)} from this ${word}`}
                         title={`Remove ${nameOf(t)}`}
                         className={`w-8 shrink-0 grid place-items-center border-l border-ruleSoft text-body text-inkSoft hover:text-warn hover:bg-paperHover ${focusRing}`}
@@ -613,7 +624,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
             {searching ? (
               <div>
-                <SpeciesRows species={results} applied={applied} letters={letters} onPick={pickFound} empty={`No species matches “${query.trim()}”.`} />
+                <SpeciesRows species={results} applied={applied} keys={keyed} onPick={pickFound} empty={`No species matches “${query.trim()}”.`} />
               </div>
             ) : (
               <>
@@ -621,7 +632,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                   <div className="flex items-end justify-between gap-3">
                     <Kicker>Common species</Kicker>
                     <button
-                      onClick={() => setKeysOpen(true)}
+                      onClick={() => setKeysUses(tagUses(card.site.observations, history ? null : new Set(), photos, tags))}
                       title="What each key tags, and how to change it"
                       className={`-mb-1 h-9 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`}
                     >
@@ -629,10 +640,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                     </button>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-2 gap-1.5">
-                    {favorites.map(
-                      (s, i) =>
-                        s && <Favorite key={speciesKey(s)} species={s} on={applied.has(speciesTag(s).key)} keycap={String(i + 1)} onClick={() => pickSpecies(s)} />,
-                    )}
+                    {common.map((s) => (
+                      <Favorite key={speciesKey(s)} species={s} on={applied.has(speciesTag(s).key)} keycap={keyOf(s, keyed)} onClick={() => pickSpecies(s)} />
+                    ))}
                   </div>
                 </div>
 
@@ -645,7 +655,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                     {blankName}
                     <span className="flex gap-1">
                       <Keycap>0</Keycap>
-                      {blankLetter && <Keycap>{blankLetter}</Keycap>}
+                      {blankKey && <Keycap>{blankKey}</Keycap>}
                     </span>
                   </button>
                   <label className="sm:col-span-2 min-[900px]:col-span-1 min-h-8 flex items-center gap-2 pl-1 text-small text-inkSoft cursor-pointer">
@@ -656,7 +666,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
                 <div role="group" aria-label="All species" className="flex flex-col gap-1.5">
                   <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
-                  <SpeciesRows species={pickable} applied={applied} letters={letters} onPick={pickSpecies} />
+                  <SpeciesRows species={pickable} applied={applied} keys={keyed} onPick={pickSpecies} />
                 </div>
               </>
             )}
@@ -666,17 +676,17 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ) : (
         <p className="p-8 text-body text-inkSoft">This upload has no photos.</p>
       )}
-      {keysOpen && <KeysDialog keys={keys} pickable={pickable} blankName={blankName} onClose={() => setKeysOpen(false)} />}
+      {keysUses && <KeysDialog keys={keys} pickable={pickable} uses={keysUses} blankName={blankName} onClose={() => setKeysUses(null)} />}
       {batch && (
         <BatchDialog
           what={batch.what}
           counts={batch.counts}
           oneBurst={!!batch.event}
           pickable={pickable}
-          favorites={favorites}
-          letters={letters}
+          common={common}
+          keys={keyed}
           blankName={blankName}
-          blankLetter={blankLetter}
+          blankKey={blankKey}
           onPick={applyBatch}
           onClose={() => setBatching(false)}
         />
@@ -760,7 +770,8 @@ function SaveIndicator({ status }: { status: SaveStatus }) {
       data-save-status={status}
       className={`shrink-0 text-detail ${status === 'error' ? 'max-w-[12rem] leading-tight text-warn max-sm:text-small' : 'text-ok whitespace-nowrap'}`}
     >
-      {status === 'saving' ? 'Saving…' : status === 'saved' ? (
+      {/* A phone's header has no room for it beside the title. */}
+      {status === 'kept' ? <span className="max-sm:sr-only">Saved on this computer</span> : status === 'saving' ? 'Saving…' : status === 'saved' ? (
         <>
           <span className="max-sm:sr-only">Saved </span>✓
         </>

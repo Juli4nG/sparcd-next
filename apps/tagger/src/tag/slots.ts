@@ -1,7 +1,7 @@
 /**
  * A first-come queue that lets at most `limit` jobs run at once. `take` calls `start` when a slot
  * is free and returns `done`, which frees the slot, or leaves the queue if `start` hasn't run yet.
- * A job still running `deadlineMs` after it started loses its slot, and then `expire` is called.
+ * A job still running `deadlineMs` after it started is told to stop (`expire`), then loses its slot.
  */
 export function slots(limit: number, deadlineMs = Infinity) {
   let busy = 0;
@@ -19,8 +19,8 @@ export function slots(limit: number, deadlineMs = Infinity) {
       state = 'running';
       if (deadlineMs < Infinity) {
         timer = setTimeout(() => {
-          done();
           expire();
+          done();
         }, deadlineMs);
       }
       start();
@@ -43,3 +43,6 @@ export function slots(limit: number, deadlineMs = Infinity) {
  * One that hasn't loaded in 20 s gives up its slot, so a stalled request can't hold up the rest.
  */
 export const thumbSlots = slots(6, 20_000);
+
+/** The large photos loaded ahead of the one on screen go two at a time, so loading ahead adds no burst of its own. */
+export const warmSlots = slots(2, 20_000);

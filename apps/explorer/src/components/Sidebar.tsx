@@ -90,7 +90,7 @@ function SidePicker({ dim, onClose }: { dim: PickerDim; onClose: (refocus: boole
 
   useEffect(() => {
     const el = ref.current!;
-    (el.querySelector<HTMLElement>('input[type="search"]') ?? el.querySelector<HTMLElement>('.pk-body input, .pk-body button:not([disabled]):not([tabindex="-1"])'))?.focus({
+    (el.querySelector<HTMLElement>('input[type="search"]') ?? el.querySelector<HTMLElement>('.pk-body input, .pk-body select:not([disabled]), .pk-body button:not([disabled]):not([tabindex="-1"])'))?.focus({
       preventScroll: true,
     });
     const down = (e: PointerEvent) => {
@@ -334,7 +334,8 @@ export function Sidebar() {
           Show {plural(result.photos.length, 'photo')}
         </button>
       </div>
-      {open && <SidePicker dim={open} onClose={closePicker} />}
+      {/* Keyed so a switch from one picker straight to another opens it afresh, focus included. */}
+      {open && <SidePicker key={open} dim={open} onClose={closePicker} />}
     </aside>
   );
 }

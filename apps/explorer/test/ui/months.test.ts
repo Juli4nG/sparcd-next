@@ -6,8 +6,10 @@ import {
   countByMonth,
   datesOffered,
   datesToMonths,
+  datesWords,
   enterDate,
   monthAxis,
+  monthPasses,
   monthIndex,
   monthKey,
   monthLabel,
@@ -165,7 +167,14 @@ describe('months and the Dates filter', () => {
     expect(datesToMonths('2024-01-15', null, axis)).toEqual([NOV_2023 + 2, NOV_2023 + 15]);
     expect(datesToMonths('2020-01-01', '2023-12-02', axis)).toEqual([NOV_2023, NOV_2023 + 1]);
     expect(datesToMonths(null, null, axis)).toBeNull();
-    expect(datesToMonths('2030-01-01', null, axis)).toBeNull();
+    expect(datesToMonths('2030-01-01', null, axis)).toBe('none');
+  });
+
+  it('keeps no month for a range that misses the axis, where an unset range keeps them all', () => {
+    const axis = monthAxis(model)!;
+    const off: FilterState = { ...NO_FILTERS, dateFrom: '2030-01-01' };
+    expect(monthPasses(off, NOV_2023, datesToMonths(off.dateFrom, off.dateTo, axis))).toBe(false);
+    expect(monthPasses(NO_FILTERS, NOV_2023, datesToMonths(null, null, axis))).toBe(true);
   });
 });
 
@@ -179,37 +188,96 @@ describe('Dates that cannot contradict themselves', () => {
     expect(toggleYear(state({ years: [2023, 2025] }), 2025).years).toEqual([2023]);
   });
 
-  it('a From or To entry lets the years go', () => {
-    const years = state({ years: [2023], months: [4] });
-    expect(enterDate(years, 'from', '2024-02')).toMatchObject({ dateFrom: '2024-02-01', dateTo: null, years: [], months: [] });
-    expect(enterDate(years, 'to', '2024-02')).toMatchObject({ dateFrom: null, dateTo: '2024-02-29', years: [], months: [] });
+  const M = (month: string) => monthIndex(`${month}-01`);
+
+  it('a From or To pick turns the picked years into the range From and To showed, with that end changed', () => {
+    const years = state({ years: [2024, 2023], months: [4] });
+    expect(enterDate(years, 'from', M('2023-05'))).toMatchObject({ dateFrom: '2023-05-01', dateTo: '2024-12-31', years: [], months: [] });
+    expect(enterDate(years, 'to', M('2024-02'))).toMatchObject({ dateFrom: '2023-01-01', dateTo: '2024-02-29', years: [], months: [] });
   });
 
-  it('keeps From on the first of its month and To on the last, whichever end was entered', () => {
-    expect(enterDate(state({ dateTo: '2024-05-31' }), 'from', '2024-02')).toMatchObject({ dateFrom: '2024-02-01', dateTo: '2024-05-31' });
-    expect(enterDate(state({ dateFrom: '2024-02-01' }), 'to', '2024-05')).toMatchObject({ dateFrom: '2024-02-01', dateTo: '2024-05-31' });
-  });
-
-  it('swaps a From later than To, and a To earlier than From', () => {
-    expect(enterDate(state({ dateFrom: '2024-02-01', dateTo: '2024-05-31' }), 'from', '2024-09')).toMatchObject({ dateFrom: '2024-05-01', dateTo: '2024-09-30' });
-    expect(enterDate(state({ dateFrom: '2024-02-01', dateTo: '2024-05-31' }), 'to', '2023-11')).toMatchObject({ dateFrom: '2023-11-01', dateTo: '2024-02-29' });
-  });
-
-  it('an emptied field lets only its own end go', () => {
+  it('leaves the other end open when it was, and an end set to null open', () => {
+    expect(enterDate(NO_FILTERS, 'from', M('2024-02'))).toMatchObject({ dateFrom: '2024-02-01', dateTo: null });
+    expect(enterDate(NO_FILTERS, 'to', M('2024-02'))).toMatchObject({ dateFrom: null, dateTo: '2024-02-29' });
     const range = state({ dateFrom: '2024-02-01', dateTo: '2024-05-31' });
-    expect(enterDate(range, 'from', '')).toMatchObject({ dateFrom: null, dateTo: '2024-05-31' });
-    expect(enterDate(range, 'to', '')).toMatchObject({ dateFrom: '2024-02-01', dateTo: null });
+    expect(enterDate(range, 'from', null)).toMatchObject({ dateFrom: null, dateTo: '2024-05-31' });
+    expect(enterDate(range, 'to', null)).toMatchObject({ dateFrom: '2024-02-01', dateTo: null });
+    expect(enterDate(state({ years: [2023, 2024] }), 'from', null)).toMatchObject({ dateFrom: null, dateTo: '2024-12-31', years: [] });
   });
 
-  it('offers the years in view plus any picked, with month bounds spanning them and the range', () => {
-    const inView = { first: '2024-02-10', last: '2025-03-01', years: new Set([2024, 2025]) };
-    expect(datesOffered(inView, NO_FILTERS)).toEqual({ years: [2024, 2025], min: '2024-02', max: '2025-03' });
-    expect(datesOffered(inView, state({ years: [2021] }))).toEqual({ years: [2021, 2024, 2025], min: '2021-01', max: '2025-03' });
-    expect(datesOffered(inView, state({ dateFrom: '2023-05-01', dateTo: '2026-01-31' }))).toEqual({ years: [2024, 2025], min: '2023-05', max: '2026-01' });
-    expect(datesOffered({ first: null, last: null, years: new Set() }, NO_FILTERS)).toEqual({ years: [], min: undefined, max: undefined });
+  it('keeps From on the first of its month and To on the last, whichever end was picked', () => {
+    expect(enterDate(state({ dateTo: '2024-05-31' }), 'from', M('2024-02'))).toMatchObject({ dateFrom: '2024-02-01', dateTo: '2024-05-31' });
+    expect(enterDate(state({ dateFrom: '2024-02-01' }), 'to', M('2024-05'))).toMatchObject({ dateFrom: '2024-02-01', dateTo: '2024-05-31' });
   });
 
-  it('clearing dates keeps an hour picked in Charts', () => {
+  it('keeps the month picked and moves the other end to meet it when it passes', () => {
+    const range = state({ dateFrom: '2024-02-01', dateTo: '2024-05-31' });
+    expect(enterDate(range, 'from', M('2024-09'))).toMatchObject({ dateFrom: '2024-09-01', dateTo: '2024-09-30' });
+    expect(enterDate(range, 'to', M('2023-11'))).toMatchObject({ dateFrom: '2023-11-01', dateTo: '2023-11-30' });
+    expect(enterDate(state({ years: [2024] }), 'from', M('2025-03'))).toMatchObject({ dateFrom: '2025-03-01', dateTo: '2025-03-31' });
+  });
+
+  it('counts photos and untagged photos per year, and offers the years with photos plus any picked', () => {
+    const offer = datesOffered(model, NO_FILTERS);
+    expect([...offer.perYear]).toEqual([
+      [2023, [2, 1]],
+      [2024, [1, 1]],
+      [2025, [1, 0]],
+    ]);
+    expect(offer.years).toEqual([2023, 2024, 2025]);
+    expect(datesOffered(model, state({ years: [2021] })).years).toEqual([2021, 2023, 2024, 2025]);
+    expect(datesOffered(model, state({ dateFrom: '2024-01-01', dateTo: '2024-12-31' })).perYear.size).toBe(3);
+  });
+
+  it('counts only the photos at an hour picked in Charts, as many as picking that year then shows', () => {
+    const atTen = state({ hours: [10, 10] });
+    expect([...datesOffered(model, atTen).perYear]).toEqual([[2023, [1, 0]]]);
+    expect(datesOffered(model, atTen).years).toEqual([2023]);
+    expect(filter(model, toggleYear(atTen, 2023)).photos).toHaveLength(1);
+  });
+
+  it('shows the range set in From and To, else the picked years, and leaves an open end open', () => {
+    expect(datesOffered(model, NO_FILTERS)).toMatchObject({ from: null, to: null, span: [NOV_2023, M('2025-02')] });
+    expect(datesOffered(model, state({ years: [2025, 2024] }))).toMatchObject({ from: M('2024-01'), to: M('2025-12') });
+    expect(datesOffered(model, state({ dateFrom: '2024-03-01' }))).toMatchObject({ from: M('2024-03'), to: null });
+    expect(datesOffered(model, state({ dateTo: '2024-06-30' }))).toMatchObject({ from: null, to: M('2024-06') });
+    expect(datesOffered(model, state({ hours: [10, 10] }))).toMatchObject({ span: [NOV_2023, NOV_2023] });
+  });
+
+  it('tells whether any photo passes the dates picked', () => {
+    expect(datesOffered(model, NO_FILTERS).matches).toBe(true);
+    expect(datesOffered(model, state({ dateFrom: '2025-02-01' })).matches).toBe(true);
+    expect(datesOffered(model, state({ dateFrom: '2025-07-01' })).matches).toBe(false);
+    expect(datesOffered(model, state({ dateFrom: '2024-03-01', dateTo: '2024-12-31' })).matches).toBe(false);
+  });
+
+  it('has no span when no dated photo is in view', () => {
+    const nobody = state({ species: { hidden: model.species.map((s) => s.key), hideUntagged: true } });
+    expect(datesOffered(model, nobody)).toMatchObject({ years: [], span: null, matches: true });
+  });
+
+  it('says in words what the dates show', () => {
+    const offer = datesOffered(model, NO_FILTERS);
+    expect(datesWords(NO_FILTERS, offer)).toBe('Showing all dates, Nov 2023 to Feb 2025');
+    expect(datesWords(state({ years: [2024] }), offer)).toBe('Showing 2024');
+    expect(datesWords(state({ years: [2025, 2023] }), offer)).toBe('Showing 2023 and 2025');
+    expect(datesWords(state({ years: [2023, 2024, 2025] }), offer)).toBe('Showing 2023, 2024 and 2025');
+    expect(datesWords(state({ dateFrom: '2024-03-01', dateTo: '2024-06-30' }), offer)).toBe('Showing Mar 2024 to Jun 2024');
+    expect(datesWords(state({ dateFrom: '2024-03-01', dateTo: '2024-03-31' }), offer)).toBe('Showing Mar 2024');
+    expect(datesWords(state({ dateFrom: '2024-03-01' }), offer)).toBe('Showing Mar 2024 and later');
+    expect(datesWords(state({ dateTo: '2024-06-30' }), offer)).toBe('Showing Jun 2024 and earlier');
+  });
+
+  it('says so when the dates picked have no photos, or no photo in view has a date', () => {
+    const late = state({ dateFrom: '2025-07-01' });
+    expect(datesWords(late, datesOffered(model, late))).toBe('Showing Jul 2025 and later. No photos in view are from these dates.');
+    const nobody = { species: { hidden: model.species.map((s) => s.key), hideUntagged: true } };
+    expect(datesWords(state(nobody), datesOffered(model, state(nobody)))).toBe('No dated photos in view.');
+    const both = state({ ...nobody, years: [2024] });
+    expect(datesWords(both, datesOffered(model, both))).toBe('Showing 2024. No dated photos in view.');
+  });
+
+  it('clearDates, the effort strip\'s Clear, lets the dates, years and months go and keeps an hour picked in Charts', () => {
     expect(clearDates(state({ dateFrom: '2024-02-01', dateTo: '2024-05-31', years: [2024], months: [3], hours: [5, 5] }))).toEqual(state({ hours: [5, 5] }));
   });
 });
