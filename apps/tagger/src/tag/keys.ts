@@ -58,13 +58,13 @@ export class KeysChanged extends Error {
 /**
  * Applies `edit` to the latest keys and writes them only if no one else wrote them since (If-Match), so two
  * open tabs don't erase each other's changes. On a clash it reads again and reapplies the same edit. While
- * there's no file yet, the edit goes onto the keys that start it, `start` when they've been read already, and is
- * written only if there's still none (If-None-Match), so the first tab to start it wins.
+ * there's no file yet, the edit goes onto the keys that start it, and is written only if there's still none
+ * (If-None-Match), so the first tab to start it wins.
  */
-export async function updateKeys(session: Session, edit: KeysEdit, start?: SavedKeys): Promise<SavedKeys> {
+export async function updateKeys(session: Session, edit: KeysEdit): Promise<SavedKeys> {
   for (let attempt = 1; ; attempt++) {
     const got = await session.bucket.getTagged(KEYS_FILE);
-    const latest = got ? (parseKeys(got.text) ?? NO_KEYS) : (start ?? (await startingKeys(session)));
+    const latest = got ? (parseKeys(got.text) ?? NO_KEYS) : await startingKeys(session);
     const text = JSON.stringify(edit(latest));
     const next = parseKeys(text);
     if (!next) throw new KeysChanged(latest);
@@ -164,13 +164,21 @@ export async function loadKeys(session: Session): Promise<LoadedKeys> {
   return store;
 }
 
-/** Starts tagger-keys.json. Keys that start it but couldn't be written still show; the next change writes them. */
-async function startFile(session: Session): Promise<SavedKeys> {
+/**
+ * Starts tagger-keys.json, or shows the one another tab started first. Keys that start it but couldn't be written
+ * still show; the next change writes them. Null when the old keys are no layout the file can hold: the lab's show.
+ */
+async function startFile(session: Session): Promise<SavedKeys | null> {
   const start = await startingKeys(session);
-  return updateKeys(session, (k) => k, start).catch((err) => {
-    if (err instanceof KeysChanged) throw err;
+  const text = JSON.stringify(start);
+  if (!parseKeys(text)) return null;
+  let created: boolean;
+  try {
+    created = await session.bucket.putTextIf(KEYS_FILE, text, null);
+  } catch {
     return start;
-  });
+  }
+  return created ? start : (parseKeys((await session.bucket.getText(KEYS_FILE)) ?? '') ?? NO_KEYS);
 }
 
 /** What tagger-keys.json starts from: keys.json's keys, with this computer's old number keys when keys.json has none. */

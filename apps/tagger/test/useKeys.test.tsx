@@ -75,6 +75,21 @@ it('a tab that starts tagger-keys.json first wins over this one', async () => {
   const { result } = await mount();
   expect(shown(result.current.all)).toEqual({ b: 'Bear', x: 'Deer' });
   expect(stored()).toEqual({ numbers: [], letters: { x: 'Deer' } });
+  expect(writes()).toHaveLength(1);
+});
+
+it("a file another tab starts while this one reads the old keys is what shows, and this tab doesn't write it again", async () => {
+  put('keys.json', { numbers: [], letters: { x: 'Badger' } });
+  vi.stubGlobal('fetch', async (req: Request) => {
+    if (req.method === 'GET' && req.url.endsWith('/keys.json') && !req.url.endsWith('/tagger-keys.json')) {
+      put('tagger-keys.json', { numbers: [], letters: { x: 'Deer' } });
+    }
+    if (req.method === 'PUT' && req.headers.get('if-match')) return new Response('fail', { status: 403 });
+    return s3.fetch(req);
+  });
+  const { result } = await mount();
+  expect(shown(result.current.all)).toEqual({ b: 'Bear', x: 'Deer' });
+  expect(writes().map((r) => r.headers.get('if-none-match'))).toEqual(['*']);
 });
 
 it('a first read that fails leaves the old keys to the first change, which starts the file from them', async () => {
