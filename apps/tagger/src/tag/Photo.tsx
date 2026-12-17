@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PawPads } from '@sparcd/auth-ui';
 import type { Card, ImageSize } from '../data/card';
-import { thumbSlots } from './slots';
+import { thumbSlots, warmSlots } from './slots';
 import { BRIGHTEN } from './view';
 
 type ImageState = { url?: string; failed: boolean; retry: () => void };
@@ -30,6 +30,49 @@ export function useImageUrl(card: Card, mediaID: string, size: ImageSize): Image
   // Each retry waits longer, for a random part of it, so images the server turned away together (HTTP 429) come back spread out.
   const onError = () => (n < 2 ? setTimeout(retry, 1000 * 2 ** n * (1 + Math.random())) : setState({ key, url: state.url, failed: true }));
   return { ...(state.key === key ? state : { failed: false }), retry, onError };
+}
+
+/**
+ * Loads the view.jpg of each photo in `mediaIDs`, nearest first, before it's shown, so moving on shows it at once from
+ * the browser's cache. A photo the list no longer names is dropped if it hasn't started.
+ */
+export function useWarm(card: Card, mediaIDs: string[]): void {
+  const tried = useRef(new Set<string>());
+  const list = mediaIDs.join(',');
+  useEffect(() => {
+    const leave = (list ? list.split(',') : []).map((id) => {
+      let started = false;
+      let expired = false;
+      let loading: { img: HTMLImageElement; url: string } | undefined;
+      // A free slot starts the job before `warmSlots` returns, so `done` is only read once a load has settled.
+      const done: () => void = warmSlots(
+        () => {
+          started = true;
+          card.imageUrl(id, 'view').then(
+            (url) => {
+              if (expired || tried.current.has(url)) return done();
+              tried.current.add(url);
+              const img = new Image();
+              img.onload = img.onerror = () => done();
+              img.src = url;
+              loading = { img, url };
+            },
+            () => done(),
+          );
+        },
+        // A load past the deadline stops before its slot goes to the next, so no more than two are ever loading.
+        () => {
+          expired = true;
+          if (!loading) return;
+          loading.img.onload = loading.img.onerror = null;
+          loading.img.src = '';
+          tried.current.delete(loading.url);
+        },
+      );
+      return () => started || done();
+    });
+    return () => leave.forEach((go) => go());
+  }, [card, list]);
 }
 
 function TryAgain({ onClick }: { onClick: () => void }) {

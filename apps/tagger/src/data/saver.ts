@@ -1,12 +1,19 @@
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+/** `kept`: edits wait in the browser draft with no save running; `saving`: a save is running. */
+export type SaveStatus = 'idle' | 'kept' | 'saving' | 'saved' | 'error';
 
-export type SaverOptions = { debounceMs: number; retryMs: number[] };
+/** A save that takes longer than `slowMs` holds the next timed one back for `holdFactor` times as long. */
+export type SaverOptions = { debounceMs: number; retryMs: number[]; slowMs: number; holdFactor: number };
 
-const DEFAULTS: SaverOptions = { debounceMs: 1200, retryMs: [2000, 5000, 15000, 30000] };
+const DEFAULTS: SaverOptions = { debounceMs: 1200, retryMs: [2000, 5000, 15000, 30000], slowMs: 2000, holdFactor: 9 };
 
 /**
  * Batches the photos edited within one quiet window into a single save, keeps
  * one save in flight at a time, and retries a failed batch on its own.
+ *
+ * A save writes the whole observations.csv however few photos it carries, megabytes on a big package, and on a
+ * home connection that upload slows the photos loading beside it. So after a slow save the next timed one waits
+ * until saving has had the connection for at most a tenth of the time. Leaving, hiding the page and `drain`
+ * still save at once, and every edit waits in the browser draft meanwhile.
  */
 export class Saver {
   private pending = new Set<string>();
@@ -15,6 +22,8 @@ export class Saver {
   private again = false;
   private failures = 0;
   private disposed = false;
+  /** No timed save starts before this, in Date.now() time. */
+  private holdUntil = 0;
   status: SaveStatus = 'idle';
 
   constructor(
@@ -30,7 +39,7 @@ export class Saver {
 
   mark(ids: Iterable<string>): void {
     for (const id of ids) this.pending.add(id);
-    if (this.status !== 'error') this.setStatus('saving');
+    if (!this.inFlight && this.status !== 'error') this.setStatus('kept');
     this.schedule(this.options.debounceMs);
   }
 
@@ -44,14 +53,20 @@ export class Saver {
     if (!this.pending.size) return Promise.resolve();
     const ids = [...this.pending];
     this.pending.clear();
+    if (this.status !== 'error') this.setStatus('saving');
+    const started = Date.now();
     this.inFlight = this.save(ids)
       .then(
         () => {
           this.failures = 0;
+          const took = Date.now() - started;
+          this.holdUntil = took > this.options.slowMs ? Date.now() + took * this.options.holdFactor : 0;
         },
         () => {
           for (const id of ids) this.pending.add(id);
           this.failures++;
+          // A failed save goes again on `retryMs`, whatever the last good one took.
+          this.holdUntil = 0;
         },
       )
       .finally(() => {
@@ -89,16 +104,19 @@ export class Saver {
       const { retryMs } = this.options;
       this.schedule(retryMs[Math.min(this.failures, retryMs.length) - 1]);
     } else if (this.pending.size) {
-      this.setStatus('saving');
       if (again) void this.flush();
-      else this.schedule(this.options.debounceMs);
+      else {
+        this.setStatus('kept');
+        this.schedule(this.options.debounceMs);
+      }
     } else this.setStatus('saved');
   }
 
+  /** A timed save. One that comes due during a save is left to `settle`, so slow saves don't run back to back. */
   private schedule(ms: number): void {
     clearTimeout(this.timer);
     if (this.disposed) return;
-    this.timer = setTimeout(() => void this.flush(), ms);
+    this.timer = setTimeout(() => void (this.inFlight || this.flush()), Math.max(ms, this.holdUntil - Date.now()));
   }
 
   private setStatus(status: SaveStatus): void {

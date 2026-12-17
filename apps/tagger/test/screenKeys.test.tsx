@@ -34,7 +34,7 @@ const card: Card = {
   site: { cards: new Set(['owl_0', 'owl_1']), observations: [tagged('a', 'Odocoileus hemionus'), tagged('b', 'Odocoileus hemionus'), tagged('c', 'Urocyon cinereoargenteus')] },
 };
 
-function Screen({ loaded }: { loaded: LoadedKeys }) {
+function Screen({ loaded, status = 'idle' }: { loaded: LoadedKeys; status?: Tagging['status'] }) {
   const [tags, setTags] = useState(new Map<string, PhotoTag[]>());
   const tagging = {
     tags,
@@ -46,7 +46,7 @@ function Screen({ loaded }: { loaded: LoadedKeys }) {
     },
     undo: () => {},
     canUndo: false,
-    status: 'idle',
+    status,
     saveNow: () => {},
   } as Tagging;
   return <SimpleTag species={species} card={card} title="Owl" phoneTitle="Owl" tagging={tagging} back="#" savedKeys={loaded} />;
@@ -112,6 +112,68 @@ it('a number key tags only once the person sets it, a key pressed again adds one
   expect(receipt()).toBe('Black bear on photo 1');
   press('0');
   expect(receipt()).toBe('Photo 1 marked Ghost');
+});
+
+it('Shift on its own tags with the species put on it; held for another key, a click or typing, it tags nothing', async () => {
+  render(<Screen loaded={await keys({ numbers: [], letters: { Shift: 'Urocyon cinereoargenteus' } })} />);
+  expect(common()).toContainEqual(['Gray fox', 'Shift']);
+  await shown();
+  const shift = (up: Partial<KeyboardEventInit> = {}) => {
+    fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+    fireEvent.keyUp(document.body, { key: 'Shift', ...up });
+  };
+  // Shift+L is a capital L, which is the lab's Bobcat key as before.
+  fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+  fireEvent.keyDown(document.body, { key: 'L', shiftKey: true });
+  fireEvent.keyUp(document.body, { key: 'L', shiftKey: true });
+  fireEvent.keyUp(document.body, { key: 'Shift' });
+  expect(receipt()).toBe('Bobcat on photo 1');
+  fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+  fireEvent.pointerDown(document.body);
+  fireEvent.keyUp(document.body, { key: 'Shift' });
+  expect(receipt()).toBe('Bobcat on photo 1');
+  shift();
+  expect(receipt()).toBe('Gray fox on photo 1');
+  shift();
+  expect(receipt()).toBe('Gray fox: 2 on photo 1');
+  // Typed into the filter, Shift is for capitals there.
+  const filter = screen.getByRole('textbox', { name: 'Filter species' });
+  fireEvent.keyDown(filter, { key: 'Shift', shiftKey: true });
+  fireEvent.keyUp(filter, { key: 'Shift' });
+  expect(receipt()).toBe('Gray fox: 2 on photo 1');
+  // A pointer pressed before Shift and let go while it's held.
+  fireEvent.pointerDown(document.body);
+  fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+  fireEvent.click(document.body);
+  fireEvent.keyUp(document.body, { key: 'Shift' });
+  expect(receipt()).toBe('Gray fox: 2 on photo 1');
+  // → held, Shift pressed before → repeats: the next photo isn't tagged.
+  fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+  shift();
+  fireEvent.keyUp(document.body, { key: 'ArrowRight' });
+  expect(receipt()).not.toMatch(/photo 2/);
+  await shown(2);
+  shift();
+  expect(receipt()).toBe('Gray fox on photo 2');
+});
+
+it('Shift with no species on it does nothing', async () => {
+  render(<Screen loaded={await keys({ numbers: [], letters: {} })} />);
+  await shown();
+  fireEvent.keyDown(document.body, { key: 'Shift', shiftKey: true });
+  fireEvent.keyUp(document.body, { key: 'Shift' });
+  expect(receipt()).toBe('');
+});
+
+it('says tags waiting to be saved are saved on this computer, and Saving… only while a save runs', async () => {
+  const loaded = await keys({ numbers: [], letters: {} });
+  const { rerender } = render(<Screen loaded={loaded} status="kept" />);
+  const status = () => document.querySelector('[data-save-status]')!.textContent;
+  expect(status()).toBe('Saved on this computer');
+  rerender(<Screen loaded={loaded} status="saving" />);
+  expect(status()).toBe('Saving…');
+  rerender(<Screen loaded={loaded} status="saved" />);
+  expect(status()).toBe('Saved ✓');
 });
 
 it('a tag removed or counted before the photo shows says nothing changed, and a tag pressed then says it tagged nothing', async () => {

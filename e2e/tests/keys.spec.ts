@@ -36,7 +36,7 @@ const caps = (p: Page, species: string) => row(p, species).locator('kbd');
 async function setKey(p: Page, species: string, key: string) {
   await dialog(p).getByRole('textbox', { name: 'Filter species' }).fill(species);
   await dialog(p).getByRole('button', { name: `Set key for ${species}` }).click();
-  await expect(row(p, species)).toContainText('Press a letter, or a number from 1 to 9.');
+  await expect(row(p, species)).toContainText('Press a letter, a number from 1 to 9, or Shift.');
   const saved = keysSaved(p);
   await p.keyboard.press(key);
   await saved;
@@ -107,6 +107,30 @@ test('tagging a species often never gives it a key or moves one', async () => {
   await page.getByRole('button', { name: 'Done' }).click();
 });
 
+test('Shift on its own tags the species put on it; held for a capital or a click it tags nothing', async () => {
+  await page.getByRole('button', { name: 'Keys', exact: true }).click();
+  await setKey(page, 'Opossum', 'Shift');
+  await expect(caps(page, 'Opossum')).toHaveText(['Shift']);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await showing(page, 1);
+  const receipt = page.getByTestId('receipt');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('P');
+  await page.keyboard.up('Shift');
+  await expect(receipt).toContainText('Puma on photo 1');
+  await page.keyboard.down('Shift');
+  await page.getByRole('button', { name: 'Brighten the photo: off' }).click();
+  await page.keyboard.up('Shift');
+  await expect(receipt).toContainText('Puma on photo 1');
+  await page.keyboard.press('Shift');
+  await expect(receipt).toContainText('Opossum on photo 1');
+  // → held, and Shift pressed before → repeats: the photo moved to isn't tagged.
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.press('Shift');
+  await page.keyboard.up('ArrowRight');
+  await expect(receipt).not.toContainText('photo 2');
+});
+
 test('the keys are the same on another computer', async ({ browser }) => {
   const other = await browser.newContext();
   const there = await other.newPage();
@@ -118,5 +142,6 @@ test('the keys are the same on another computer', async ({ browser }) => {
   await expect(caps(there, 'Jaguar')).toHaveText(['1']);
   await expect(caps(there, 'Ocelot')).toHaveText(['X']);
   await expect(caps(there, 'Puma')).toHaveText(['P']);
+  await expect(caps(there, 'Opossum')).toHaveText(['Shift']);
   await other.close();
 });

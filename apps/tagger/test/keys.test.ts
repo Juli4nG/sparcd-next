@@ -3,7 +3,7 @@ import type { Species } from '@sparcd/bucket';
 import { signIn } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import {
-  allKeys, keyOf, keyPressed, keysOf, letterKeys, loadKeys, parseKeys, updateKeys, withKey, withoutKeys, type SavedKeys,
+  SHIFT, allKeys, keyName, keyOf, keyPressed, keysOf, letterKeys, loadKeys, parseKeys, shiftTap, updateKeys, withKey, withoutKeys, type SavedKeys,
 } from '../src/tag/keys';
 
 const sp = (name: string, keyBinding: string | null, observationType: Species['observationType'] = 'animal'): Species => ({
@@ -69,10 +69,11 @@ describe("the person's own keys", () => {
 
 describe('the keys file', () => {
   it('reads only its own shape; anything else counts as no keys of their own', () => {
-    const good = { numbers: ['Lynx rufus', null], letters: { x: 'Panthera onca', l: null } };
+    const good = { numbers: ['Lynx rufus', null], letters: { x: 'Panthera onca', l: null, Shift: 'Canis latrans' } };
     expect(parseKeys(JSON.stringify(good))).toEqual(good);
     for (const bad of ['not json', 'null', '[]', '{"numbers":[]}', '{"numbers":"x","letters":{}}', '{"numbers":[1],"letters":{}}',
-      '{"numbers":["a","a"],"letters":{}}', '{"numbers":[],"letters":{"X":"a"}}', '{"numbers":[],"letters":{"ab":"a"}}', '{"numbers":[],"letters":{"1":"a"}}', '{"numbers":[],"letters":{"x":5}}'])
+      '{"numbers":["a","a"],"letters":{}}', '{"numbers":[],"letters":{"X":"a"}}', '{"numbers":[],"letters":{"ab":"a"}}', '{"numbers":[],"letters":{"1":"a"}}', '{"numbers":[],"letters":{"x":5}}',
+      '{"numbers":[],"letters":{"shift":"a"}}', '{"numbers":[],"letters":{"SHIFT":"a"}}'])
       expect(parseKeys(bad)).toBeNull();
   });
 
@@ -115,6 +116,85 @@ describe('keyPressed', () => {
   it('reads a digit or one letter, lower-cased, and nothing else', () => {
     expect(['B', 'b', '7', '0', 'é', '𠀀'].map(press)).toEqual(['b', 'b', '7', '0', 'é', '𠀀']);
     for (const key of ['Enter', 'Escape', '/', ' ', 'Shift', 'ArrowLeft', '!']) expect(press(key)).toBeNull();
+  });
+});
+
+describe('Shift', () => {
+  /** Runs events through one tracker; each `up` that ends a press of Shift on its own counts as a tap. */
+  const taps = (events: (['down' | 'up', string, Partial<KeyboardEvent>?] | ['cancel'])[]) => {
+    const tap = shiftTap();
+    let n = 0;
+    for (const [kind, key, more] of events) {
+      if (kind === 'cancel') tap.cancel();
+      else if (kind === 'down') tap.down({ key, code: '', repeat: false, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: key === 'Shift', ...more } as KeyboardEvent);
+      else if (tap.up({ key, code: '', shiftKey: false, ...more } as KeyboardEvent)) n++;
+    }
+    return n;
+  };
+
+  it('taps once when let go with nothing else pressed, however long it was held', () => {
+    expect(taps([['down', 'Shift'], ['up', 'Shift']])).toBe(1);
+    expect(taps([['down', 'Shift'], ['down', 'Shift', { repeat: true }], ['down', 'Shift', { repeat: true }], ['up', 'Shift']])).toBe(1);
+    expect(taps([['down', 'Shift'], ['up', 'Shift'], ['down', 'Shift'], ['up', 'Shift']])).toBe(2);
+  });
+
+  it('is only a modifier with another key, a click or a scroll while it was down', () => {
+    expect(taps([['down', 'Shift'], ['down', 'L', { shiftKey: true }], ['up', 'L'], ['up', 'Shift']])).toBe(0);
+    expect(taps([['down', 'Shift'], ['down', 'ArrowRight', { shiftKey: true }], ['up', 'Shift']])).toBe(0);
+    expect(taps([['down', 'Shift'], ['down', 'Control', { shiftKey: true, ctrlKey: true }], ['up', 'Shift', { ctrlKey: true }]])).toBe(0);
+    expect(taps([['down', 'Shift'], ['cancel'], ['up', 'Shift']])).toBe(0);
+    // The next press on its own taps again.
+    expect(taps([['down', 'Shift'], ['cancel'], ['up', 'Shift'], ['down', 'Shift'], ['up', 'Shift']])).toBe(1);
+  });
+
+  it('pressed with Ctrl, Alt or the Command key held, or with both Shifts, it never taps', () => {
+    for (const held of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) expect(taps([['down', 'Shift', held], ['up', 'Shift', held]])).toBe(0);
+    // Left down, right down, left up with right still held, right up.
+    const left = { code: 'ShiftLeft' };
+    const right = { code: 'ShiftRight' };
+    expect(taps([['down', 'Shift', left], ['down', 'Shift', right], ['up', 'Shift', { ...left, shiftKey: true }], ['up', 'Shift', right]])).toBe(0);
+    expect(taps([['down', 'Shift', left], ['down', 'Shift', right], ['up', 'Shift', left], ['up', 'Shift', right]])).toBe(0);
+  });
+
+  it('pressed while another key is held, as → held before it repeats, it never taps, even if that key is let go first', () => {
+    const arrow = { code: 'ArrowRight' };
+    expect(taps([['down', 'ArrowRight', arrow], ['down', 'Shift'], ['up', 'Shift']])).toBe(0);
+    expect(taps([['down', 'a', { code: 'KeyA' }], ['down', 'Shift'], ['up', 'a', { code: 'KeyA', shiftKey: true }], ['up', 'Shift']])).toBe(0);
+    // Once that key is let go first, Shift taps again.
+    expect(taps([['down', 'ArrowRight', arrow], ['up', 'ArrowRight', arrow], ['down', 'Shift'], ['up', 'Shift']])).toBe(1);
+  });
+
+  it('a key whose release never came holds Shift back only until the Command key is let go or the window loses focus', () => {
+    // macOS sends no release for C after Command+C.
+    expect(taps([['down', 'Meta'], ['down', 'c', { code: 'KeyC', metaKey: true }], ['up', 'Meta'], ['down', 'Shift'], ['up', 'Shift']])).toBe(1);
+    const tap = shiftTap();
+    tap.down({ key: 'a', code: 'KeyA' } as KeyboardEvent);
+    tap.blur();
+    tap.down({ key: 'Shift', code: 'ShiftLeft' } as KeyboardEvent);
+    expect(tap.up({ key: 'Shift', code: 'ShiftLeft', shiftKey: false } as KeyboardEvent)).toBe(true);
+  });
+
+  it('typing into an input method, Shift is the input method\'s', () => {
+    expect(taps([['down', 'Shift', { isComposing: true }], ['up', 'Shift']])).toBe(0);
+    expect(taps([['down', 'Shift'], ['down', 'Process', { code: 'KeyK' }], ['up', 'Shift']])).toBe(0);
+    // A key the input method took, let go once it's done, holds nothing back.
+    expect(taps([['down', 'Process', { code: 'KeyK', isComposing: true }], ['up', 'k', { code: 'KeyK' }], ['down', 'Shift'], ['up', 'Shift']])).toBe(1);
+  });
+
+  it('is a key a species can have, saved and shown as Shift, and one species keeps one key', () => {
+    const list = [bear, bobcat, none];
+    const lab = letterKeys(list);
+    const own = withKey({ numbers: [], letters: {} }, lab, bobcat, SHIFT);
+    expect(own).toEqual({ numbers: [], letters: { l: null, Shift: 'Bobcat' } });
+    expect(parseKeys(JSON.stringify(own))).toEqual(own);
+    const keys = allKeys(list, own);
+    expect(keys.get(SHIFT)).toBe(bobcat);
+    expect(keyOf(bobcat, keys)).toBe('Shift');
+    expect(keyName('shift')).toBe('SHIFT');
+    const moved = withKey(own, lab, none, SHIFT);
+    expect(allKeys(list, moved).get(SHIFT)).toBe(none);
+    expect(keyOf(bobcat, allKeys(list, moved))).toBeNull();
+    expect(withoutKeys(moved, lab, none).letters).toEqual({ l: null });
   });
 });
 

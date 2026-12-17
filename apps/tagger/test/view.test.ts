@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Media } from '@sparcd/bucket';
-import { NOTHING, type PhotoTag } from '../src/data/tags';
-import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, NO_ADJUST, clampZoom, contained, filterCounts, filtered, gridColumns, isAdjusted, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, tileLabel, zoomAt, storedAdjust, storedBrighten } from '../src/tag/view';
+import { NOTHING, tagState, type PhotoTag } from '../src/data/tags';
+import { BRIGHTEN, MAX_ZOOM, NO_ZOOM, NO_ADJUST, clampZoom, contained, filterCounts, filtered, gridColumns, isAdjusted, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, tileLabel, zoomAt, storedAdjust, storedBrighten } from '../src/tag/view';
 
 const box = { w: 800, h: 600 };
 const photo = { w: 800, h: 450 }; // a 16:9 photo in a 4:3 box, letterboxed top and bottom
@@ -147,6 +147,49 @@ describe('next photo after tagging', () => {
   it('stays put when no photo is untagged', () => {
     const done = new Map(photos.map((p) => [p.mediaID, [coyote]]));
     expect(nextAfterTagging(photos, done, 2, 'untagged', true)).toBeNull();
+  });
+});
+
+describe('photos loaded ahead', () => {
+  const photos = [0, 1, 2, 3, 4, 5, 6, 7].map(media);
+  // Bursts tagged at once in the grid: only 0, 4 and 7 are left to tag.
+  const tags = new Map<string, PhotoTag[]>(['m1', 'm2', 'm3', 'm5', 'm6'].map((id) => [id, [coyote]]));
+
+  it('are the next photo, then the ones moving on after tagging reaches, wrapping round as it does', () => {
+    expect(photosAhead(photos, tags, 0, true, 3)).toEqual([1, 4, 7]);
+    expect(photosAhead(photos, tags, 4, true, 3)).toEqual([5, 7, 0]);
+    expect(photosAhead(photos, tags, 7, true, 3)).toEqual([0, 4]);
+    // Tagging photo 0 moves on to 4, which is loaded already.
+    expect(nextAfterTagging(photos, tags, 0, 'untagged', true)).toBe(4);
+  });
+
+  it('with moving on off, are the next ones in order, up to the last', () => {
+    expect(photosAhead(photos, tags, 0, false, 3)).toEqual([1, 2, 3]);
+    expect(photosAhead(photos, tags, 6, false, 3)).toEqual([7]);
+    expect(photosAhead(photos, tags, 7, false, 3)).toEqual([]);
+  });
+
+  it('on a fresh upload are simply the next ones', () => {
+    expect(photosAhead(photos, new Map(), 2, true, 4)).toEqual([3, 4, 5, 6]);
+  });
+
+  it('go the way moving on goes through photos marked blank, one after another, and past those with a species', () => {
+    // 1 to 3 marked blank at once, 5 and 6 with a species, 0, 4 and 7 left to tag.
+    const checking = new Map<string, PhotoTag[]>([
+      ...['m1', 'm2', 'm3'].map((id): [string, PhotoTag[]] => [id, [NOTHING]]),
+      ...['m5', 'm6'].map((id): [string, PhotoTag[]] => [id, [coyote]]),
+    ]);
+    expect(photosAhead(photos, checking, 1, true, 4)).toEqual([2, 3, 4, 7]);
+    // That's where tagging on from photo 1 goes.
+    const path = [1];
+    for (let k = 0; k < 3; k++) {
+      const at = path[path.length - 1];
+      path.push(nextAfterTagging(photos, checking, at, tagState(checking.get(photos[at].mediaID)), true)!);
+    }
+    expect(path).toEqual([1, 2, 3, 4]);
+    expect(nextAfterTagging(photos, checking, 4, 'untagged', true)).toBe(7);
+    // From 0, tagging on would come back to 4: none is left to tag by then.
+    expect(photosAhead(photos, checking, 4, true, 4)).toEqual([5, 7, 0]);
   });
 });
 

@@ -3,9 +3,11 @@ import type { Species } from '@sparcd/bucket';
 import { Dialog, DialogHeader, focusRing, quietLink } from '@sparcd/auth-ui';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { byUse } from './favorites';
-import { keyPressed, keysOf } from './keys';
+import { SHIFT, keyName, keyPressed, keysOf } from './keys';
 import { Picture, SpeciesFilter } from './speciesParts';
-import type { Keys } from './useKeys';
+import { useShiftTap, type Keys } from './useKeys';
+
+const PRESS = 'Press a letter, a number from 1 to 9, or Shift.';
 
 /** The species waiting for its key to be pressed; `zero` once 0 was pressed, which stays the blank key. */
 type Waiting = { species: Species; zero: boolean };
@@ -30,7 +32,7 @@ export function KeysDialog({ keys, pickable, uses, blankName, onClose }: {
   const set = (s: Species, key: string) => {
     const had = keys.all.get(key);
     keys.set(s, key);
-    setMoved(had && had !== s ? `Key ${key.toUpperCase()} moved from ${had.name} to ${s.name}.` : null);
+    setMoved(had && had !== s ? `Key ${keyName(key)} moved from ${had.name} to ${s.name}.` : null);
     setWaiting(null);
   };
   const clear = (s: Species) => {
@@ -53,6 +55,9 @@ export function KeysDialog({ keys, pickable, uses, blankName, onClose }: {
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
   }, []);
+  useShiftTap((e) => {
+    if (waiting && !(e.target instanceof HTMLInputElement)) set(waiting.species, SHIFT);
+  });
 
   // 0 marks a photo blank even in a lab whose list has no blank entry to show it on.
   const blankRow = !pickable.some((s) => s.observationType === 'blank') && (
@@ -72,7 +77,7 @@ export function KeysDialog({ keys, pickable, uses, blankName, onClose }: {
             key={s.scientificName + s.name}
             species={s}
             caps={s.observationType === 'blank' ? ['0', ...own] : own}
-            waiting={waiting?.species === s ? (waiting.zero ? `0 is for ${blankName}. Press a letter, or a number from 1 to 9.` : 'Press a letter, or a number from 1 to 9.') : null}
+            waiting={waiting?.species === s ? (waiting.zero ? `0 is for ${blankName}. ${PRESS}` : PRESS) : null}
             onSet={() => setWaiting({ species: s, zero: false })}
             onCancel={() => setWaiting(null)}
             onClear={own.length ? () => clear(s) : undefined}
@@ -218,7 +223,7 @@ function Row({ species: s, caps, waiting, onSet, onCancel, onClear, back }: {
 }
 
 function Cap({ children }: { children: ReactNode }) {
-  return <kbd className="w-10 h-10 grid place-items-center border border-rule bg-panel font-mono text-lead text-ink">{children}</kbd>;
+  return <kbd className="min-w-10 h-10 px-2 grid place-items-center border border-rule bg-panel font-mono text-lead text-ink">{children}</kbd>;
 }
 
 const button = `shrink-0 h-10 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`;
