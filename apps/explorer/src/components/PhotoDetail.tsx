@@ -4,7 +4,7 @@ import { VideoPlayer } from '@sparcd/auth-ui';
 import { formatTimestamp24, type Model } from '@/data';
 import { downloadName, isCrossOrigin, saveFrom } from '@/lib/download';
 import { fmtN, formatPosition } from '@/lib/format';
-import { originalOf, thumbJob, useOriginal, useThumb, viewJob } from '@/lib/thumbs';
+import { keepLink, originalOf, thumbJob, useOriginal, useThumb, viewJob } from '@/lib/thumbs';
 import { isOldPhotoKey } from '@/old/state';
 import { useStore } from '@/store';
 import { DOWNLOAD_ICON } from './icons';
@@ -202,7 +202,7 @@ export function PhotoDetail({
           </dl>
           <div className="detail-acts">
             {link ? (
-              <a className="btn sm" href={link} target="_blank" rel="noopener">
+              <a className="btn sm" href={link} target="_blank" rel="noopener" onClick={() => keepLink(link)} onAuxClick={() => keepLink(link)}>
                 Open full size
               </a>
             ) : (

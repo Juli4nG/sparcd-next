@@ -76,8 +76,10 @@ access/         gate only: people, their wrapped passwords and the exact site li
 - `oldSparcdStorage` is optional: the https URL of an old SPARC'd storage
   server, such as `https://old.example.org`. When it's set, the Explorer offers
   to add that server's data, read in the browser with the person's old SPARC'd
-  login. It's a bridge until the old data is migrated; the gate and Admin keep
-  it as written.
+  login. Its photos and videos hold camera data, most with the site's exact
+  position: the Explorer takes it out, as at upload (Derived images, below),
+  before it shows or saves one, and shows none it can't clean. It's a bridge
+  until the old data is migrated; the gate and Admin keep it as written.
 
 The lab's site list (header row, UTF-8):
 

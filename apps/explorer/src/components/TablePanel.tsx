@@ -39,6 +39,7 @@ import {
 import { originalOf } from '@/lib/thumbs';
 import { useTableView } from '@/lib/useTableView';
 import { zipItems } from '@/lib/zipPhotos';
+import { useOld } from '@/old/state';
 import { useStore, type PhotoLayout, type TableView } from '@/store';
 import { DataChecksPanel } from './DataChecks';
 import { PeopleCell, FlagTags } from './LocationCells';
@@ -250,6 +251,9 @@ export function TablePanel() {
   const openDetail = (row: PhotoRow, from: HTMLElement | null) => {
     setDetail({ model, order: photoOrder.map((r) => r.photo), index: photoOrder.indexOf(row), from });
   };
+  // Signed out of old SPARC'd, in this tab or another: its photos go from the panel too.
+  const oldServer = useOld((s) => s.server);
+  useEffect(() => setDetail((d) => (d?.model.people.some((p) => p.old) ? null : d)), [oldServer]);
   const closeDetail = () => {
     detail?.from?.focus({ preventScroll: true });
     setDetail(null);

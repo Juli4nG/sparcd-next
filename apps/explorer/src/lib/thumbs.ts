@@ -125,6 +125,10 @@ export function useThumb(job: string | null, priority: number): ThumbState {
   return { thumb: (job && queueOf(session, job).cache.peek(job)) || null, failed: false };
 }
 
+/** Links opened in a tab of their own, which may reload or save them after the panel has moved on: never let go. */
+const opened = new Set<string>();
+export const keepLink = (url: string) => void opened.add(url);
+
 /** An old file as a link to the copy held here, let go when stopped; null when there's none to show. */
 function heldOld(key: string, onUrl: (url: string | null) => void): () => void {
   const stop = new AbortController();
@@ -138,7 +142,7 @@ function heldOld(key: string, onUrl: (url: string | null) => void): () => void {
     });
   return () => {
     stop.abort();
-    if (url) URL.revokeObjectURL(url);
+    if (url && !opened.has(url)) URL.revokeObjectURL(url);
   };
 }
 
@@ -151,7 +155,14 @@ export function useOriginal(key: string): { url: string | null; failed: boolean 
   const [state, setState] = useState<{ key: string; url: string | null } | null>(null);
   useEffect(() => {
     const onUrl = (url: string | null) => setState({ key, url });
-    if (isOldPhotoKey(key)) return heldOld(key, onUrl);
+    if (isOldPhotoKey(key)) {
+      const stop = heldOld(key, onUrl);
+      return () => {
+        stop();
+        // Back on this photo before the next one's link is in, it would show this one, let go.
+        setState(null);
+      };
+    }
     return keepSigned(picturesOf(session).io, key, onUrl, (check) => {
       const onVisible = () => document.visibilityState === 'visible' && check();
       document.addEventListener('visibilitychange', onVisible);

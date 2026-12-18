@@ -115,6 +115,11 @@ test("Download photo saves the full-size file under its name on the card, from N
   // An old photo is shown, opened and saved from a copy held here without its camera data: nothing on the page links to
   // the old server's file.
   await show('IMG_0101.JPG');
+  // Away and straight back: the copy let go on the way isn't shown again.
+  await detail.getByRole('button', { name: 'Next photo' }).click();
+  await detail.getByRole('button', { name: 'Previous photo' }).click();
+  await expect(fileName).toHaveText('IMG_0101.JPG');
+  await expect(detail.locator('img.full.on')).toBeVisible();
   const held = (await open.getAttribute('href'))!;
   expect(held).toMatch(/^blob:/);
   await expect(save).toHaveAttribute('href', held);
@@ -122,14 +127,18 @@ test("Download photo saves the full-size file under its name on the card, from N
   expect(await page.content()).not.toContain(`${OLD}/`);
   isPhotoWithoutCameraData(Buffer.from(await page.evaluate(async (url) => [...new Uint8Array(await (await fetch(url)).arrayBuffer())], held)), join(oldPhotos.dir, 'IMG_0001.JPG'));
   const [whole] = await Promise.all([page.context().waitForEvent('page'), open.click()]);
-  await expect.poll(() => whole.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(800);
-  await whole.close();
+  const width = () => whole.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth);
+  await expect.poll(width).toBe(800);
   const [fromOld] = await Promise.all([page.waitForEvent('download'), save.click()]);
   expect(fromOld.suggestedFilename()).toBe('IMG_0101.JPG');
   isPhotoWithoutCameraData(readFileSync((await fromOld.path())!), join(oldPhotos.dir, 'IMG_0001.JPG'));
   await expect(detail).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
+  // The photo in its own tab is still there after the panel has gone.
+  await whole.reload();
+  await expect.poll(width).toBe(800);
+  await whole.close();
 });
 
 test("Download all saves the photos the filters show as one .zip, from Next and from old SPARC'd", async () => {
