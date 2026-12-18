@@ -112,6 +112,34 @@ describe('jpegCameraData', () => {
     expect(out).toBe(file(Uint8Array.from([0xff, 0xd8, ...seg(0xe5, 'sensor log'), ...seg(0xfe, 'a comment'), 0xff, 0xd9])));
   });
 
+  it('leaves out a segment with coordinates, UTF-16 text that names a position, a picture with EXIF of its own, or extended XMP', () => {
+    const wide = [...'exif:GPSLatitude'].join('\0');
+    for (const said of ['at +31.1234-110.1234/', wide, 'JFXX\0\x10 Exif\0\0MM\0*', 'http://ns.adobe.com/xmp/extension/\0'])
+      expect(jpegCameraData(photo(seg(0xe0, said))), said).toHaveLength(4);
+  });
+
+  it('zeroes text that says where, and GPS one directory of several leads to, though another lies over it', () => {
+    const card = tiff(
+      true,
+      260,
+      {
+        8: { entries: [[0x010e, 2, 20, 200], [0x010f, 2, 5, 225], [0x014a, 4, 2, 70]] },
+        80: { entries: [[0x8825, 4, 1, 120]] },
+        100: { entries: [[0x8825, 4, 1, 140]] },
+        // The first position's value covers the second directory's count.
+        120: { entries: [[0x0002, 5, 2, 134]] },
+        140: { entries: [[0x0004, 5, 1, 180]] },
+      },
+      { 180: 'LONGITUD', 200: 'at 31.1, -110.1234 W', 225: 'Boly' },
+    );
+    const b = Uint8Array.from(card, (c) => c.charCodeAt(0));
+    new DataView(b.buffer).setUint32(70, 80, true);
+    new DataView(b.buffer).setUint32(74, 100, true);
+    const out = file(jpegCameraData(photo(app1(`Exif\0\0${file(b)}`))));
+    expect(out).toContain('Boly');
+    expect(out).not.toMatch(/LONGITUD|110/);
+  });
+
   it('leaves out EXIF whose position it could not look for, and takes a stray pointer past the end for none', () => {
     const cut = `Exif\0\0${tiff(true, 60, { 8: { entries: [[0x8825, 4, 1, 900]] } }, {})}`;
     expect(jpegCameraData(photo(app1(cut)))).toHaveLength(4);

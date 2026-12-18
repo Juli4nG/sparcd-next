@@ -43,7 +43,8 @@ const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : und
 const CAMERA_FIELDS = ['Make', 'Model', 'SerialNumber', 'ExposureTime', 'FNumber', 'ISO', 'Flash'];
 
 function exifData(tags: Record<string, unknown> = {}): string | undefined {
-  const value = (v: unknown) => (typeof v === 'number' ? Number(v.toPrecision(4)) : text(v));
+  // Some cameras write 0/0 for what they don't know.
+  const value = (v: unknown) => (typeof v !== 'number' ? text(v) : Number.isFinite(v) ? Number(v.toPrecision(4)) : undefined);
   const found = Object.fromEntries(CAMERA_FIELDS.map((k) => [k, value(tags[k])]).filter(([, v]) => v !== undefined));
   return Object.keys(found).length ? JSON.stringify(found) : undefined;
 }
@@ -53,11 +54,12 @@ async function read(file: File): Promise<ReadResult> {
     const bytes = await file.arrayBuffer();
     return { sha256: await sha256(bytes), dateTimeOriginal: mp4Time(new Uint8Array(bytes)) };
   }
-  const [hash, tags] = await Promise.all([
+  const pick = (fields: string[]) => exifr.parse(file, { pick: fields, reviveValues: false }).catch(() => undefined);
+  // Read apart: one field that can't be read fails the whole read, and the time matters most.
+  const [hash, tags, camera] = await Promise.all([
     file.arrayBuffer().then(sha256),
-    exifr
-      .parse(file, { pick: ['DateTimeOriginal', 'OffsetTimeOriginal', ...CAMERA_FIELDS], reviveValues: false })
-      .catch(() => undefined),
+    pick(['DateTimeOriginal', 'OffsetTimeOriginal', 'Make', 'Model']),
+    pick(CAMERA_FIELDS),
   ]);
   return {
     sha256: hash,
@@ -65,7 +67,7 @@ async function read(file: File): Promise<ReadResult> {
     offsetTimeOriginal: text(tags?.OffsetTimeOriginal),
     make: text(tags?.Make),
     model: text(tags?.Model),
-    exifData: exifData(tags),
+    exifData: exifData(camera),
   };
 }
 

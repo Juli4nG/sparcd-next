@@ -137,7 +137,7 @@ export function stripMp4(input: ArrayBuffer): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * What `stripMp4` takes out of a video, but where it was taken: an MP4 of its first box, its movie's time and every
+ * What `stripMp4` takes out of a video, but where it was taken: an MP4 of its file type, its movie's time and every
  * `udta`, `meta` and `uuid` box, which ExifTool reads. A box that names a position is left out, as are metadata tracks,
  * which are where GPS logs live, and free space. Reads the card's file, so it comes before `stripMp4`.
  */
@@ -150,18 +150,20 @@ export function mp4CameraData(input: ArrayBuffer): Uint8Array<ArrayBuffer> {
     const bytes = copy(x);
     if (!namesPosition(bytes)) taken.push(bytes);
   };
+  /** The boxes of a `udta`, or null when it isn't a list of them. Counted apart from the file's, so one full of boxes stops no upload. */
+  const list = (udta: Box, to: number): Box[] | null => {
+    try {
+      return [...reader(b).boxes(udta.payload, to)];
+    } catch {
+      return null;
+    }
+  };
   /** User data, box by box, so a position takes nothing else with it. */
   const userData = (udta: Box) => {
     // A zero word may end the list, too short for a box.
-    const ended = udta.end - udta.payload >= 4 && b.subarray(udta.end - 4, udta.end).every((n) => !n);
-    let inside: Box[];
-    try {
-      inside = [...boxes(udta.payload, ended ? udta.end - 4 : udta.end)];
-    } catch {
-      add(udta);
-      return;
-    }
-    const kept = inside.map(copy).filter((x) => !namesPosition(x));
+    const inside = list(udta, udta.end) ?? list(udta, udta.end - 4);
+    if (!inside) return add(udta);
+    const kept = inside.filter((x) => !FREE_SPACE.has(x.type)).map(copy).filter((x) => !namesPosition(x));
     if (kept.length) taken.push(boxOf(ascii('udta'), ...kept));
   };
   const walk = (from: number, to: number, depth: number) => {
@@ -173,9 +175,9 @@ export function mp4CameraData(input: ArrayBuffer): Uint8Array<ArrayBuffer> {
     }
   };
   walk(0, b.length, 0);
+  const ftyp = find('ftyp', wholeFile(b));
   const mvhd = find('mvhd', find('moov', wholeFile(b)));
-  const [first] = boxes(0, b.length);
-  return joined(copy(first), boxOf(ascii('moov'), ...(mvhd ? [copy(mvhd)] : []), ...taken));
+  return joined(...(ftyp ? [copy(ftyp)] : []), boxOf(ascii('moov'), ...(mvhd ? [copy(mvhd)] : []), ...taken));
 }
 
 const ascii = (s: string) => new TextEncoder().encode(s);

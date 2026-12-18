@@ -268,6 +268,17 @@ describe('mp4CameraData', () => {
     );
   });
 
+  it('starts with the file type only, so a movie header that comes first leaves nothing behind', () => {
+    const file = cat(box('moov', time, box('udta', location, maker)), mdat(8));
+    expect(latin1(mp4CameraData(file.slice().buffer))).toBe(latin1(box('moov', time, box('udta', maker))));
+  });
+
+  it('keeps no free space of user data, and a last box that itself ends in zeros', () => {
+    const zeros = box('camr', ascii('21C'), new Uint8Array(5));
+    const file = cat(ftyp, box('moov', box('udta', location, box('free', ascii('a log')), zeros)));
+    expect(latin1(mp4CameraData(file.slice().buffer))).toBe(latin1(cat(ftyp, box('moov', box('udta', zeros)))));
+  });
+
   it('takes user data that ends in a zero word, or that is no list of boxes, as it is', () => {
     const ended = cat(ftyp, box('moov', box('udta', maker, new Uint8Array(4))));
     expect(latin1(mp4CameraData(ended.slice().buffer))).toBe(latin1(cat(ftyp, box('moov', box('udta', maker)))));

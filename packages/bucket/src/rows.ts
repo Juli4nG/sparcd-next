@@ -117,9 +117,8 @@ export type ShareRecipe = {
 };
 
 /**
- * The CSV rows of a share package: public photos without a human tag, and
- * nothing the camera wrote. Each `filePath` is the image's key, for the caller
- * to sign.
+ * The CSV rows of a share package: public photos without a human tag, or their
+ * `exifData`. Each `filePath` is the image's key, for the caller to sign.
  */
 export function shareTables(rows: PackageRows, share: ShareRecipe): PackageRows {
   const ids = new Map(share.deploymentIDs.map((id, i) => [id, `${share.id}-${i + 1}`]));

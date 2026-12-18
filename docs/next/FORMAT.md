@@ -226,20 +226,24 @@ a time before 2000 counts as missing and is estimated.
 
 What cleaning took out of a photo or video, less its position, so nothing the
 camera recorded is lost. ExifTool reads it. Only the owner and the lab's admins
-can open it: the gate gives helpers, partners and Taggers no file beside a
-photo but `thumb.jpg` and `view.jpg`, and a share never links to it.
+can open it: the gate gives helpers, partners and Taggers the cleaned original,
+`thumb.jpg` and `view.jpg` of a photo and nothing else, and a share never links
+to it.
 
 - For a photo it's a JPEG with no picture: the segments cleaning took out, in
   order. EXIF is the camera's bytes as they were, so maker notes still read,
-  except that every GPS directory with its values, and the embedded thumbnail,
-  are zeros. EXIF too damaged to find its GPS in is left out. So is any other
-  segment that names GPS, a latitude, a longitude or a location. Bytes after
-  the image aren't kept.
+  except that every GPS directory with its values, text that says where, and
+  the embedded thumbnail are zeros. EXIF too damaged to find its GPS in is left
+  out. So is any other segment that says where, holds a picture with EXIF of its
+  own, or is extended XMP. Bytes after the image aren't kept.
 - For a video it's an MP4 with no tracks: its `ftyp` box, then a `moov` with
   the `mvhd` and every `udta`, `meta` and `uuid` box cleaning blanked. A box,
-  or one box of a `udta`, that names GPS, a latitude, a longitude or a location
-  (`©xyz`, `loci`) is left out. Metadata tracks, where GPS logs live, and free
-  space aren't kept.
+  or one box of a `udta`, that says where is left out. Metadata tracks, where GPS
+  logs live, and free space aren't kept.
+- Text says where when it names GPS, a latitude, a longitude or a location
+  (`©xyz` and `loci` in a video), or has coordinates such as
+  `+31.1234-110.1234`. A maker note isn't searched: it's the maker's own binary
+  format, and none of the lab's cameras seen so far puts a position there.
 - It's always written, so a photo that held nothing has one of four bytes.
 - Files uploaded before 2026-12-18 have none.
 

@@ -92,49 +92,60 @@ export const jpegCameraData = (input: ArrayBuffer): Uint8Array<ArrayBuffer> =>
       }),
   );
 
-/** Whether XMP, a comment or a video's metadata says where: by GPS or location field names, or coordinates named in full. */
+/**
+ * Whether text in these bytes says where: a GPS or location field, or coordinates such as +31.1234-110.1234. NULs are
+ * skipped, so UTF-16 reads too. A picture with EXIF of its own, and XMP split over segments, count as saying so: this
+ * can't look in them.
+ */
 export const namesPosition = (b: Uint8Array): boolean =>
-  /GPS|\xa9xyz|loci|[Ll]ocation|[Ll]atitude|[Ll]ongitude/.test(new TextDecoder('latin1').decode(b));
+  /GPS|\xa9xyz|loci|[Ll]ocation|[Ll]atitude|[Ll]ongitude|[+-]\d{1,3}\.\d{3}|Exif(II|MM)|xmp\/extension/.test(
+    new TextDecoder('latin1').decode(b).replaceAll('\0', ''),
+  );
 
 const POINTERS = new Set([0x8769, 0xa005, 0x014a]);
 /** Bytes per value of each TIFF type, 1 to 12. */
 const SIZES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+/** Text that isn't of the ASCII type: UserComment, and Windows' title, comment, author, keywords and subject. */
+const TEXTS = new Set([0x9286, 0x9c9b, 0x9c9c, 0x9c9d, 0x9c9e, 0x9c9f]);
 
-/** Zeroes a TIFF's GPS directories with their values, and its thumbnail, which can hold EXIF of its own. Throws for one it can't read. */
+/**
+ * Zeroes a TIFF's GPS directories with their values, text that says where, and its thumbnail, which can hold EXIF of its
+ * own. Throws for one it can't read. All is found before any is zeroed, since one can lie over another.
+ */
 function erasePosition(tiff: Uint8Array): void {
   const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
   const little = view.getUint16(0) === 0x4949;
   const u16 = (at: number) => view.getUint16(at, little);
   const u32 = (at: number) => view.getUint32(at, little);
   if ((!little && u16(0) !== 0x4d4d) || u16(2) !== 42) throw unreadable('not a TIFF');
-  const zero = (from: number, length: number) => {
-    if (from + length > tiff.length) throw unreadable('EXIF value lies outside its segment');
-    tiff.fill(0, from, from + length);
-  };
-  const entries = (ifd: number) => Array.from({ length: u16(ifd) }, (_, i) => ifd + 2 + i * 12);
+  const entries = (ifd: number) =>
+    Array.from({ length: u16(ifd) }, (_, i) => {
+      const e = ifd + 2 + i * 12;
+      const [tag, type, count] = [u16(e), u16(e + 2), u32(e + 4)];
+      const length = count * (SIZES[type] ?? 0);
+      return { tag, type, count, length, value: u32(e + 8), at: length > 4 ? u32(e + 8) : e + 8 };
+    });
   const seen = new Set<number>();
-  const gps: number[] = [];
-  const pictures: [from: number, length: number][] = [];
+  const erase: [from: number, length: number][] = [];
   const walk = (ifd: number) => {
     // Some cameras leave a stray pointer after their last directory: past the end, it leads nowhere.
     if (!ifd || ifd + 2 > tiff.length || seen.has(ifd)) return;
     seen.add(ifd);
-    const valueOf = (tag: number) => entries(ifd).filter((e) => u16(e) === tag).map((e) => u32(e + 8));
-    gps.push(...valueOf(0x8825));
-    const [thumbnail] = valueOf(0x0201);
-    const [length] = valueOf(0x0202);
-    if (thumbnail && length) pictures.push([thumbnail, length]);
-    for (const e of entries(ifd)) if (POINTERS.has(u16(e)) && u32(e + 4) === 1) walk(u32(e + 8));
-    const next = ifd + 2 + u16(ifd) * 12;
+    const here = entries(ifd);
+    for (const e of here) {
+      if (e.tag === 0x8825) {
+        const gps = entries(e.value);
+        erase.push([e.value, 2 + gps.length * 12], ...gps.filter((g) => g.length > 4).map((g): [number, number] => [g.at, g.length]));
+      } else if (POINTERS.has(e.tag)) for (let i = 0; i < e.count; i++) walk(u32(e.at + i * 4));
+      else if ((e.type === 2 || TEXTS.has(e.tag)) && namesPosition(tiff.subarray(e.at, e.at + e.length))) erase.push([e.at, e.length]);
+    }
+    const thumbnail = here.find((e) => e.tag === 0x0201);
+    const length = here.find((e) => e.tag === 0x0202);
+    if (thumbnail && length) erase.push([thumbnail.value, length.value]);
+    const next = ifd + 2 + here.length * 12;
     if (next + 4 <= tiff.length) walk(u32(next));
   };
   walk(u32(4));
-  for (const ifd of gps) {
-    for (const e of entries(ifd)) {
-      const length = u32(e + 4) * (SIZES[u16(e + 2)] ?? 0);
-      if (length > 4) zero(u32(e + 8), length);
-    }
-    zero(ifd, 2 + u16(ifd) * 12);
-  }
-  for (const [from, length] of pictures) zero(from, length);
+  if (erase.some(([from, length]) => from + length > tiff.length)) throw unreadable('EXIF value lies outside its segment');
+  for (const [from, length] of erase) tiff.fill(0, from, from + length);
 }
