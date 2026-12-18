@@ -7,6 +7,8 @@ import { entityTag } from './upstream.mjs';
 
 export const BUCKET_PREFIX = 'sparcd-next-';
 export const ACCESS_PREFIX = 'access/';
+/** backup.mjs's copies. No login reaches it. */
+export const BACKUPS_BUCKET = `${BUCKET_PREFIX}backups`;
 export const PERSON_CODE = /^[a-z][a-z0-9]{1,19}$/;
 export const RESERVED_CODES = new Set(['settings', 'gate', 'admin', 'backups']);
 

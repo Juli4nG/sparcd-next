@@ -172,7 +172,8 @@ export function makeUpstream({
         await discardBody(res);
         return false;
       }
-      if (!res.ok) throw new Error(`PUT ${bucket}/${key} → ${res.status} ${await res.text()}`);
+      // Only the code: an answer may quote the request, whose headers hold the bucket's key.
+      if (!res.ok) throw new Error(`PUT ${bucket}/${key} → ${res.status} ${/<Code>([^<]*)/.exec(await res.text())?.[1] ?? ''}`.trimEnd());
       await discardBody(res);
       return res.headers.get('etag');
     },

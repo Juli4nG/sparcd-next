@@ -18,7 +18,7 @@ import {
 } from './namespace.mjs';
 import {
   classify, decide, mayUpload, ownBucket, presignLimit, cacheControl, settingsPrefixAllowed,
-  BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES, SITES, VIEWER_SETTINGS,
+  BACKUPS_BUCKET, BUCKET_PREFIX, NOT_YOURS, PERSON_CODE, RESERVED_CODES, SITES, VIEWER_SETTINGS,
 } from './rules.mjs';
 import { dropTooLarge, makeDropbox, TOO_LARGE } from './dropbox.mjs';
 import { makeLabTagging } from './labtagging.mjs';
@@ -87,9 +87,9 @@ export function withDefaults(input) {
     ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v !== '')),
   };
   const suffix = config.settingsBucket.slice(BUCKET_PREFIX.length);
-  if (!config.settingsBucket.startsWith(BUCKET_PREFIX)
+  if (!config.settingsBucket.startsWith(BUCKET_PREFIX) || config.settingsBucket === BACKUPS_BUCKET
       || (PERSON_CODE.test(suffix) && !RESERVED_CODES.has(suffix))) {
-    throw new Error('SETTINGS_BUCKET must start with sparcd-next- and cannot be a person bucket');
+    throw new Error('SETTINGS_BUCKET must start with sparcd-next- and cannot be a person\'s bucket or the backups');
   }
   return config;
 }

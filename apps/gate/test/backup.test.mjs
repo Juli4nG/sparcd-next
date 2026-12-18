@@ -94,15 +94,16 @@ function setup(objects = LAB) {
     bucketExists: async (bucket) => buckets.has(bucket),
     createBucket: async (bucket) => !buckets.has(bucket) && !!buckets.add(bucket),
   };
+  const waited = [];
   const settingsBucket = 'sparcd-next-settings';
   const registry = makeRegistry({ upstream, settingsBucket, inNamespace: () => true, wrap: async () => 'v1.c.d' });
   const backups = makeBackups({
     upstream, settingsBucket, registry, settingsFiles: makeSettings({ upstream, settingsBucket }),
-    guarded: (bucket) => bucket, now: () => clock.t,
+    guarded: (bucket) => bucket, now: () => clock.t, wait: async (ms) => { waited.push(ms); },
   });
   const said = [];
   return {
-    backups, registry, buckets, store, calls, hooks, clock, write, said,
+    waited, backups, registry, buckets, store, calls, hooks, clock, write, said,
     say: (line) => said.push(line),
     run: () => backups.run((line) => said.push(line)),
     text: (path) => store.get(path)?.bytes.toString(),
@@ -127,13 +128,13 @@ describe('a run', () => {
     assert.deepEqual(Object.keys(files).sort(), ['datapackage.json', 'deployments.csv', 'media.csv', 'observations.csv', `tags/${DEP}/ben.csv`]);
     assert.deepEqual([rows['media.csv'], rows['observations.csv'], problems], [2, 1, []]);
     assert.equal((await copyOf(lab.backups.stored, files['media.csv'].sha256)).toString(), TABLES['media.csv']);
-    assert.deepEqual(await lab.copies('ben'), []);
+    assert.equal((await lab.copies('ben')).length, 1, 'with no files yet, so a login can come back too');
     assert.equal((await lab.copies('settings')).length, 1);
 
     Object.assign(lab.calls, { read: [], put: [] });
     lab.clock.t += HOUR;
     assert.equal(await lab.run(), true);
-    assert.deepEqual([lab.calls.read, lab.calls.put], [[], ['sparcd-next-backups/status.json']]);
+    assert.deepEqual([lab.calls.read, lab.calls.put], [[], ['sparcd-next-backups/running.json', 'sparcd-next-backups/status.json']]);
 
     lab.write('sparcd-next-ana/observations.csv', `${TABLES['observations.csv']}o2,${DEP},m2\n`);
     Object.assign(lab.calls, { read: [], put: [] });
@@ -208,8 +209,56 @@ describe('a run', () => {
     lab.wipe('sparcd-next-ana');
     lab.clock.t += HOUR;
     assert.equal(await lab.run(), false);
-    assert.match(lab.said.join('\n'), /ana: it is empty; it held 4 files before/);
+    assert.match(lab.said.join('\n'), /ana: every table is gone/);
     assert.equal((await lab.copies('ana')).length, 3);
+
+    // Still so after something else is saved there.
+    lab.write('sparcd-next-ana/tagger-keys.json', '{}');
+    lab.clock.t += HOUR;
+    lab.said.length = 0;
+    assert.equal(await lab.run(), false);
+    assert.match(lab.said.join('\n'), /ana: every table is gone/);
+    lab.store.delete('sparcd-next-settings/lab.json');
+    await lab.run();
+    assert.match(lab.said.join('\n'), /settings: lab\.json is missing/);
+  });
+
+  test('someone taken off the list is fine while their bucket is there, and a problem once both are gone', async () => {
+    const lab = setup();
+    await lab.run();
+    lab.store.delete('sparcd-next-settings/access/people/ana.json');
+    assert.equal(await lab.run(), true);
+    lab.wipe('sparcd-next-ana');
+    lab.buckets.delete('sparcd-next-ana');
+    assert.equal(await lab.run(), false);
+    assert.match(lab.said.join('\n'), /ana: their login and their bucket are both gone/);
+  });
+
+  test('a file that never stops changing is read again on the next run', async () => {
+    const lab = setup();
+    let n = 0;
+    lab.hooks.read = (path) => {
+      if (path === 'sparcd-next-ana/observations.csv') lab.write(path, `${TABLES['observations.csv']}x${(n += 1)},${DEP},m2\n`);
+    };
+    assert.equal(await lab.run(), true);
+    lab.hooks.read = null;
+    lab.calls.read = [];
+    await lab.run();
+    assert.deepEqual(lab.calls.read.filter((path) => path.startsWith('sparcd-next-ana/')), ['sparcd-next-ana/observations.csv']);
+  });
+
+  test('one at a time, and a lock left by a run that died gives way after an hour', async () => {
+    const lab = setup();
+    let second;
+    lab.hooks.read = () => { second ??= lab.backups.run(() => {}).then(() => 'ran', (err) => err.message); };
+    assert.equal(await lab.run(), true);
+    assert.match(await second, /another backup or restore is running/);
+    assert.equal(lab.store.has('sparcd-next-backups/running.json'), false);
+
+    lab.write('sparcd-next-backups/running.json', JSON.stringify({ at: new Date(lab.clock.t).toISOString() }));
+    await assert.rejects(lab.run(), /another backup or restore is running/);
+    lab.clock.t += HOUR + 1000;
+    assert.equal(await lab.run(), true);
   });
 
   test('one bucket that cannot be read does not stop the others', async () => {
@@ -227,15 +276,23 @@ describe('a run', () => {
 describe('clearing old copies', () => {
   test('keeps every copy for 30 days, one a day for a year, and how things stood before that', () => {
     const now = Date.parse('2026-12-31T12:00:00Z');
+    const sound = (at) => ({ at, ok: true });
     const kept = keptCopies([
       '2025-03-01T09-00-00Z', '2025-11-01T09-00-00Z', // older than a year
       '2026-06-01T09-00-00Z', '2026-06-01T17-00-00Z', '2026-06-02T09-00-00Z',
       '2026-12-20T09-00-00Z', '2026-12-20T10-00-00Z',
-    ], now);
+    ].map(sound), now);
     assert.deepEqual([...kept].sort(), [
       '2025-11-01T09-00-00Z', '2026-06-01T17-00-00Z', '2026-06-02T09-00-00Z', '2026-12-20T09-00-00Z', '2026-12-20T10-00-00Z',
     ]);
-    assert.deepEqual([...keptCopies(['2020-01-01T00-00-00Z'], now)], ['2020-01-01T00-00-00Z'], 'the only copy always stays');
+    assert.deepEqual([...keptCopies([sound('2020-01-01T00-00-00Z')], now)], ['2020-01-01T00-00-00Z'], 'the only copy always stays');
+    const broken = (at) => ({ at, ok: false });
+    assert.deepEqual([...keptCopies([
+      sound('2020-01-01T00-00-00Z'), broken('2020-01-02T00-00-00Z'),
+      sound('2026-06-01T08-00-00Z'), sound('2026-06-01T09-00-00Z'), broken('2026-06-01T17-00-00Z'),
+    ], now)].sort(), [
+      '2020-01-01T00-00-00Z', '2020-01-02T00-00-00Z', '2026-06-01T09-00-00Z', '2026-06-01T17-00-00Z',
+    ], 'a broken copy never takes the place of a good one');
   });
 
   test('deletes only in the backups bucket, and only files no kept copy names', async () => {
@@ -247,11 +304,12 @@ describe('clearing old copies', () => {
     await lab.run();
     const gone = (await lab.copies('ana')).sort()[0];
     const { files } = await lab.backups.stored.set({ who: 'ana', at: gone });
-    assert.deepEqual(lab.calls.deleted, []);
+    const deleted = () => lab.calls.deleted.filter((path) => !path.endsWith('/running.json')).sort();
+    assert.deepEqual(deleted(), []);
 
     lab.clock.t += 31 * DAY;
     assert.equal(await lab.run(), true);
-    assert.deepEqual(lab.calls.deleted.sort(), [
+    assert.deepEqual(deleted(), [
       `sparcd-next-backups/files/${files['observations.csv'].sha256}.gz`,
       `sparcd-next-backups/sets/ana/${gone}.json`,
     ]);
@@ -299,6 +357,20 @@ describe('putting back', () => {
     const saved = await lab.backups.stored.set({ who: 'ana', at: times[1] });
     assert.equal((await copyOf(lab.backups.stored, saved.files['observations.csv'].sha256)).toString(), bad);
     assert.equal(JSON.parse(lab.text('sparcd-next-settings/access/people/ana.json')).status, 'paused', 'their login is left as it is');
+    assert.deepEqual(lab.waited, [60_000], 'a save on its way when they were paused lands first');
+  });
+
+  test('a damaged copy is refused before anything is replaced', async () => {
+    const lab = setup();
+    await lab.run();
+    const [at] = await lab.copies('ana');
+    const { files } = await lab.backups.stored.set({ who: 'ana', at });
+    for (const [name, text] of Object.entries(TABLES)) lab.write(`sparcd-next-ana/${name}`, `${text}\n`);
+    await lab.pause('ana');
+    lab.write(`sparcd-next-backups/files/${files['observations.csv'].sha256}.gz`, 'not it');
+    await assert.rejects(lab.backups.restore('ana', at, lab.backups.stored, lab.say));
+    for (const [name, text] of Object.entries(TABLES)) assert.equal(lab.text(`sparcd-next-ana/${name}`), `${text}\n`, name);
+    assert.equal(lab.store.has('sparcd-next-backups/running.json'), false);
   });
 
   test('the settings come back through the writer that rounds positions, and people are left alone', async () => {
@@ -333,10 +405,26 @@ describe('the exported file', () => {
     const at = Object.fromEntries((await source.copies()).map((copy) => [copy.who, copy.at]));
     await fresh.backups.restore('settings', at.settings, source, fresh.say);
     await fresh.backups.restore('ana', at.ana, source, fresh.say);
+    // Ben never uploaded, and his login comes back all the same.
+    await fresh.backups.restore('ben', at.ben, source, fresh.say);
     for (const path of Object.keys(LAB)) {
-      if (path.includes('/Media/') || path.endsWith('ben.json')) assert.equal(fresh.text(path), undefined, path);
+      if (path.includes('/Media/')) assert.equal(fresh.text(path), undefined, path);
       else assert.equal(fresh.text(path), LAB[path], path);
     }
+  });
+
+  test('holds the last good copy as well when the newest has a problem', async () => {
+    const lab = setup();
+    await lab.run();
+    const [good] = await lab.copies('ana');
+    lab.store.delete('sparcd-next-ana/media.csv');
+    lab.clock.t += HOUR;
+    await lab.run();
+    const source = openBackup(key, await sealed(lab.backups));
+    const times = (await source.copies()).filter((copy) => copy.who === 'ana').map((copy) => copy.at);
+    assert.equal(times.length, 2);
+    assert.ok(times.includes(good));
+    assert.equal(await checkBackups(source, () => {}, lab.clock.t), false);
   });
 
   test('is unreadable without the key, and refused when cut short or changed', async () => {

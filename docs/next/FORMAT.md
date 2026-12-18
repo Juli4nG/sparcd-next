@@ -47,6 +47,7 @@ No login reaches it, and the apps don't know it. `apps/gate/README.md`
 files/<sha256>.gz          a file's bytes, gzipped, stored once however many copies name it
 sets/<who>/<time>.json     one copy of a person's bucket, or of `settings`, taken when something had changed
 status.json                { "at", "problems", "pruned" }: when the last run ended and what it found wrong
+running.json               there while a run or a restore works, so there's one at a time
 ```
 
 `<time>` is UTC, `2026-11-20T17-07-02Z`. A copy lists every file by key:
@@ -54,11 +55,13 @@ status.json                { "at", "problems", "pruned" }: when the last run end
 ```json
 {
   "files": { "media.csv": { "etag": "...", "sha256": "...", "contentType": "text/csv; charset=utf-8" } },
+  "had": true,
   "rows": { "deployments.csv": 3, "media.csv": 410, "observations.csv": 388 },
   "problems": []
 }
 ```
 
+`had` says there have been tables, so losing them all counts as a problem.
 `etag` is the listing's, used only to see what changed. `sha256` names the file
 under `files/` and is checked whenever it's read.
 

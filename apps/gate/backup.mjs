@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
@@ -15,7 +16,7 @@ import { checkBackups, copyOf, describeSet, newestCopies, openBackup, sealBackup
 import { openStorage } from './cli.mjs';
 import { csvParser } from './csv.mjs';
 import { personKey } from './people.mjs';
-import { BUCKET_PREFIX, PERSON_CODE, RESERVED_CODES, ownBucket } from './rules.mjs';
+import { BACKUPS_BUCKET, PERSON_CODE, RESERVED_CODES, ownBucket } from './rules.mjs';
 import { patient } from './settings.mjs';
 import { discardBody, loadDataKey } from './upstream.mjs';
 
@@ -27,9 +28,13 @@ const USAGE = `usage: node backup.mjs <command>
   export                     the newest copy of everything, encrypted, to stdout
 check, list and restore take --from <file> to read an exported file instead.`;
 
-export const BACKUPS_BUCKET = `${BUCKET_PREFIX}backups`;
 const SETTINGS = 'settings';
 const STATUS = 'status.json';
+const LOCK = 'running.json';
+/** Longer than the service lets a run take, so a lock this old was left by one that died. */
+const LOCK_MS = 3600_000;
+/** Time for a save already on its way when its owner was paused. */
+const SETTLE_MS = 60_000;
 const FILES = 'files/';
 const SETS = 'sets/';
 const SET_KEY = /^sets\/([a-z][a-z0-9]{1,19})\/(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)\.json$/;
@@ -52,27 +57,28 @@ const pairs = (files, field) => JSON.stringify(Object.keys(files).sort().map((ke
 const same = (a, b, field) => pairs(a, field) === pairs(b, field);
 
 /**
- * Of one person's copy times, the ones to keep: all for 30 days, then the last
- * of each day for a year, and the newest older than that, which is how things
- * stood when the year began.
+ * Of one person's copies (`{ at, ok }`), the times to keep: all for 30 days,
+ * then the last of each day for a year, and the newest older than that, which
+ * is how things stood when the year began. Where the last of them has a
+ * problem, the last without one stays too.
  */
-export function keptCopies(times, now) {
-  const days = new Map();
-  let before;
-  const kept = new Set();
-  for (const at of [...times].sort()) {
+export function keptCopies(copies, now) {
+  const recent = [];
+  const last = new Map();
+  for (const { at, ok } of [...copies].sort((a, b) => (a.at < b.at ? -1 : 1))) {
     const age = now - stampMs(at);
-    if (age <= 30 * DAY_MS) kept.add(at);
-    else if (age <= 365 * DAY_MS) days.set(at.slice(0, 10), at);
-    else before = at;
+    if (age <= 30 * DAY_MS) recent.push(at);
+    const day = age <= 365 * DAY_MS ? at.slice(0, 10) : 'before';
+    last.set(day, at);
+    if (ok) last.set(`${day} ok`, at);
   }
-  return new Set([...kept, ...days.values(), ...(before ? [before] : [])]);
+  return new Set([...recent, ...last.values()]);
 }
 
-/** How many rows each table holds, and what keeps them from being one package. */
-async function checkTables(files, read) {
+/** How many rows each table holds, and what keeps them from being one package. `had` is whether there were tables before. */
+async function checkTables(files, had, read) {
   const missing = TABLES.filter((name) => !files[name]);
-  if (missing.length === TABLES.length) return { rows: null, problems: [] };
+  if (missing.length === TABLES.length) return { had, rows: null, problems: had ? ['every table is gone'] : [] };
   const problems = missing.map((name) => `${name} is missing`);
   const rows = {};
   const idsIn = async (name, columns) => {
@@ -87,7 +93,9 @@ async function checkTables(files, read) {
       } else at = columns.map((column) => row.indexOf(column));
     });
     try {
-      parser.push((await read(files[name].sha256)).toString('utf8').replace(/^\uFEFF/, ''));
+      const bytes = await read(files[name].sha256);
+      const decoder = new TextDecoder();
+      for (let i = 0; i < bytes.length; i += 1 << 20) parser.push(decoder.decode(bytes.subarray(i, i + (1 << 20)), { stream: true }));
       parser.end();
     } catch (err) {
       problems.push(`${name} can't be read: ${err.message}`);
@@ -105,10 +113,10 @@ async function checkTables(files, read) {
     const lost = [...from].filter((id) => !to.has(id)).length;
     if (lost) problems.push(`${lost} ${what}`);
   }
-  return { rows, problems };
+  return { had: true, rows, problems };
 }
 
-export function makeBackups({ upstream, settingsBucket, registry, settingsFiles, guarded, now = Date.now }) {
+export function makeBackups({ upstream, settingsBucket, registry, settingsFiles, guarded, now = Date.now, wait = delay }) {
   const bucketOf = (who) => guarded(who === SETTINGS ? settingsBucket : ownBucket(who));
 
   async function get(bucket, key) {
@@ -119,7 +127,32 @@ export function makeBackups({ upstream, settingsBucket, registry, settingsFiles,
     }
     return { bytes: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') };
   }
-  const putJson = (key, value) => upstream.put(BACKUPS_BUCKET, key, JSON.stringify(value));
+  const save = async (key, body, contentType) => {
+    if (!await upstream.put(BACKUPS_BUCKET, key, body, { contentType })) throw new Error(`storage refused ${key}`);
+  };
+  const saveJson = (key, value) => save(key, JSON.stringify(value));
+  async function remove(key) {
+    const res = await patient(() => upstream.send(upstream.url(BACKUPS_BUCKET, key), { method: 'DELETE' }));
+    await discardBody(res);
+    if (!res.ok) throw new Error(`DELETE ${key} → ${res.status}`);
+  }
+
+  /** One run or restore at a time: two at once could clear a file the other is about to name. */
+  async function alone(work) {
+    await upstream.createBucket(guarded(BACKUPS_BUCKET));
+    const lock = await upstream.getJson(BACKUPS_BUCKET, LOCK);
+    const there = lock.status !== 404;
+    const free = !there || now() - Date.parse(lock.value.at) > LOCK_MS;
+    if (!free || !await upstream.put(BACKUPS_BUCKET, LOCK, JSON.stringify({ at: new Date(now()).toISOString() }),
+      there ? { ifMatch: lock.etag } : { ifNoneMatch: '*' })) {
+      throw new Error('another backup or restore is running; try again when it has ended');
+    }
+    try {
+      return await work();
+    } finally {
+      await remove(LOCK);
+    }
+  }
 
   /** The copies in the backups bucket. */
   const stored = {
@@ -179,87 +212,96 @@ export function makeBackups({ upstream, settingsBucket, registry, settingsFiles,
         const { bytes, contentType } = await get(bucket, key);
         const sha256 = sha256Of(bytes);
         if (!have.has(sha256)) {
-          if (!await upstream.put(BACKUPS_BUCKET, fileKey(sha256), gzipSync(bytes), { contentType: 'application/gzip' })) {
-            throw new Error('storage refused a copy');
-          }
+          await save(fileKey(sha256), gzipSync(bytes), 'application/gzip');
           have.set(sha256, {});
         }
         files[key] = { etag, sha256, contentType };
       }
       const after = await listed(bucket);
-      if (same(before, after, 'etag') || attempt === 3) return files;
-      known = files;
+      if (same(before, after, 'etag')) return files;
+      // A file saved in between may hold bytes its tag doesn't name, so it's read again: now, or on the next run.
+      const settled = Object.entries(files).filter(([key, { etag }]) => after[key]?.etag === etag);
+      if (attempt === 3) {
+        for (const key of Object.keys(files)) if (after[key]?.etag !== files[key].etag) files[key].etag = null;
+        return files;
+      }
+      known = Object.fromEntries(settled);
       before = after;
     }
   }
 
-  /** Saves a copy of one bucket if anything in it changed. `{ at, set }`, or null when there is nothing to save. */
+  /** Saves a copy of one bucket if anything in it changed, and returns its newest as `{ at, set }`. */
   async function backUp(who, newest, have) {
     const last = newest && await stored.set(newest);
     const files = await capture(bucketOf(who), last?.files ?? {}, have);
-    const changed = !same(files, last?.files ?? {}, 'sha256');
-    if (!last && !changed) return null;
-    if (!changed) {
+    if (last && same(files, last.files, 'sha256')) {
       // Rewritten with the same bytes: the new tags keep the next run from reading it again.
-      if (!same(files, last.files, 'etag')) await putJson(setKey(newest), { ...last, files });
+      if (!same(files, last.files, 'etag')) await saveJson(setKey(newest), { ...last, files });
       return { at: newest.at, set: { ...last, files } };
     }
-    const checked = await checkTables(files, (sha256) => copyOf(stored, sha256));
-    const held = Object.keys(last?.files ?? {}).length;
-    if (Object.keys(files).length === 0) checked.problems.push(`it is empty; it held ${held} files before`);
+    const checked = await checkTables(files, last?.had ?? false, (sha256) => copyOf(stored, sha256));
+    if (who === SETTINGS && !files['lab.json']) checked.problems.push('lab.json is missing');
     const at = stamp(Math.max(now(), newest ? stampMs(newest.at) + 1000 : 0));
     const set = { files, ...checked };
-    if (!await putJson(setKey({ who, at }), set)) throw new Error('storage refused a copy');
+    await saveJson(setKey({ who, at }), set);
     return { at, set };
   }
 
   const newestOf = async (who) => newestCopies(await stored.copies()).find((copy) => copy.who === who);
 
   /**
-   * Deletes copies past their time, then the files no copy names any more. The
-   * files are listed before the copies are read and one younger than a day is
-   * left, so a file another run is about to name stays.
+   * Deletes copies past their time, then the files no copy names any more but
+   * any younger than a day.
    */
   async function prune() {
     const files = await storedHashes();
     const copies = await stored.copies();
-    const byPerson = Map.groupBy(copies, (copy) => copy.who);
-    const keep = [];
+    if (copies.length === 0) return;
+    let next = 0;
+    const lane = async () => {
+      while (next < copies.length) {
+        const copy = copies[next++];
+        const set = await stored.set(copy);
+        copy.ok = set.problems.length === 0;
+        copy.names = Object.values(set.files).map((file) => file.sha256);
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, lane));
     const drop = [];
-    for (const [who, theirs] of byPerson) {
-      const kept = keptCopies(theirs.map((copy) => copy.at), now());
-      for (const copy of theirs) (kept.has(copy.at) ? keep : drop).push({ who, at: copy.at });
-    }
-    if (keep.length === 0) return;
     const named = new Set();
-    for (const copy of keep) for (const file of Object.values((await stored.set(copy)).files)) named.add(file.sha256);
+    for (const theirs of Map.groupBy(copies, (copy) => copy.who).values()) {
+      const kept = keptCopies(theirs, now());
+      for (const copy of theirs) {
+        if (kept.has(copy.at)) for (const sha256 of copy.names) named.add(sha256);
+        else drop.push(copy);
+      }
+    }
     const unnamed = [...files].filter(([sha256, { lastModified }]) =>
       !named.has(sha256) && now() - Date.parse(lastModified) > DAY_MS);
-    for (const key of [...drop.map(setKey), ...unnamed.map(([sha256]) => fileKey(sha256))]) {
-      const res = await patient(() => upstream.send(upstream.url(BACKUPS_BUCKET, key), { method: 'DELETE' }));
-      await discardBody(res);
-      if (!res.ok) throw new Error(`DELETE ${key} → ${res.status}`);
-    }
+    for (const key of [...drop.map(setKey), ...unnamed.map(([sha256]) => fileKey(sha256))]) await remove(key);
   }
 
   return {
     stored,
 
     /** True when every bucket was copied and nothing looks wrong. */
-    async run(say) {
-      await upstream.createBucket(guarded(BACKUPS_BUCKET));
+    run: (say) => alone(async () => {
       const before = await stored.status();
       const have = await storedHashes();
       const newest = new Map(newestCopies(await stored.copies()).map((copy) => [copy.who, copy]));
       const problems = [];
-      for (const who of [SETTINGS, ...(await registry.list()).map((p) => p.code)]) {
+      const everyone = new Set([SETTINGS, ...(await registry.list()).map((p) => p.code)]);
+      for (const who of everyone) {
         try {
           const copy = await backUp(who, newest.get(who), have);
-          if (copy && copy.at !== newest.get(who)?.at) say(`${who}\t${copy.at}\t${describeSet(copy.set)}`);
-          for (const problem of copy?.set.problems ?? []) problems.push(`${who}: ${problem}`);
+          if (copy.at !== newest.get(who)?.at) say(`${who}\t${copy.at}\t${describeSet(copy.set)}`);
+          for (const problem of copy.set.problems) problems.push(`${who}: ${problem}`);
         } catch (err) {
           problems.push(`${who}: not copied: ${err.message}`);
         }
+      }
+      for (const who of newest.keys()) {
+        if (!everyone.has(who) && !await upstream.bucketExists(bucketOf(who))) problems.push(`${who}: their login and their bucket are both gone`);
       }
       const at = new Date(now()).toISOString();
       const today = at.slice(0, 10);
@@ -272,10 +314,10 @@ export function makeBackups({ upstream, settingsBucket, registry, settingsFiles,
           problems.push(`old copies were not cleared: ${err.message}`);
         }
       }
-      await putJson(STATUS, { at, problems, pruned });
+      await saveJson(STATUS, { at, problems, pruned });
       for (const problem of problems) say(`PROBLEM: ${problem}`);
       return problems.length === 0;
-    },
+    }),
 
     /**
      * Puts a person's files, or the lab's settings, back as they were at `at`.
@@ -283,7 +325,7 @@ export function makeBackups({ upstream, settingsBucket, registry, settingsFiles,
      * not touched. A person missing from the list comes back with the newest
      * record a copy holds.
      */
-    async restore(who, at, source, say) {
+    restore: (who, at, source, say) => alone(async () => {
       if (who !== SETTINGS && (!PERSON_CODE.test(who) || RESERVED_CODES.has(who))) throw new Error(`${who} is not a person code`);
       const copies = await source.copies();
       const wanted = copies.find((copy) => copy.who === who && copy.at === at);
@@ -294,15 +336,23 @@ export function makeBackups({ upstream, settingsBucket, registry, settingsFiles,
       if (record && record.status !== 404 && record.value.status !== 'paused') {
         throw new Error(`pause ${who} first, so a page they have open can't save over this`);
       }
+      const settling = record?.value ? SETTLE_MS - (now() - Date.parse(record.value.updatedAt)) : 0;
+      if (settling > 0) {
+        say('waiting a minute for any save already on its way');
+        await wait(Math.min(settling, SETTLE_MS));
+      }
       const bucket = bucketOf(who);
-      for (const name of new Set([BACKUPS_BUCKET, settingsBucket, bucket])) await upstream.createBucket(guarded(name));
+      for (const name of new Set([settingsBucket, bucket])) await upstream.createBucket(guarded(name));
       const have = await storedHashes();
       const current = await backUp(who, await newestOf(who), have);
-      if (current) say(`what was there is saved as ${current.at}`);
+      say(`what was there is saved as ${current.at}`);
+      // Every file both ways is read once before the first is replaced.
+      for (const { sha256 } of Object.values(files)) await copyOf(source, sha256);
+      for (const { sha256 } of Object.values(current.set.files)) await copyOf(stored, sha256);
 
       if (who === SETTINGS) {
         const given = new Map();
-        for (const [name, key] of [['lab.json', 'lab.json'], ['sites.csv', 'access/sites.csv'], ['species.json', 'species.json']]) {
+        for (const [name, key] of [['lab.json', 'lab.json'], ['sites.csv', files['access/sites.csv'] ? 'access/sites.csv' : 'sites.csv'], ['species.json', 'species.json']]) {
           if (files[key]) given.set(name, await copyOf(source, files[key].sha256));
         }
         // Through the settings writer, so the site list people read is rounded again from the exact one.
@@ -311,7 +361,7 @@ export function makeBackups({ upstream, settingsBucket, registry, settingsFiles,
         return;
       }
 
-      const changed = inWriteOrder(Object.keys(files)).filter((key) => current?.set.files[key]?.sha256 !== files[key].sha256);
+      const changed = inWriteOrder(Object.keys(files)).filter((key) => current.set.files[key]?.sha256 !== files[key].sha256);
       for (const key of changed) {
         const { sha256, contentType } = files[key];
         if (!await upstream.put(bucket, key, await copyOf(source, sha256), { contentType })) throw new Error(`storage refused ${key}`);
@@ -327,16 +377,27 @@ export function makeBackups({ upstream, settingsBucket, registry, settingsFiles,
       for (const copy of copies.filter((c) => c.who === SETTINGS).sort((a, b) => (a.at < b.at ? 1 : -1))) {
         const file = (await source.set(copy)).files[key];
         if (!file) continue;
-        await upstream.put(settingsBucket, key, await copyOf(source, file.sha256), { ifNoneMatch: '*' });
+        if (!await upstream.put(settingsBucket, key, await copyOf(source, file.sha256), { ifNoneMatch: '*' })) {
+          throw new Error(`${who}'s files are back, but someone added ${who} to the list meanwhile`);
+        }
         say(`put ${who} back on the list, with their password and access as of ${copy.at}`);
         return;
       }
       say(`no copy holds ${who}'s login; "cli.mjs add ${who} --adopt-bucket" makes a new one`);
-    },
+    }),
 
+    /** Everyone's newest copy, and where that one has a problem, the newest without one too. */
     async* exported(dataKey) {
       const sets = [];
-      for (const copy of newestCopies(await stored.copies())) sets.push({ ...copy, set: await stored.set(copy) });
+      const copies = (await stored.copies()).sort((a, b) => (a.at < b.at ? 1 : -1));
+      for (const theirs of Map.groupBy(copies, (copy) => copy.who).values()) {
+        for (const copy of theirs) {
+          const set = await stored.set(copy);
+          const sound = set.problems.length === 0;
+          if (copy === theirs[0] || sound) sets.push({ ...copy, set });
+          if (sound) break;
+        }
+      }
       yield* sealBackup(dataKey, { status: await stored.status(), sets }, stored.file);
     },
   };
