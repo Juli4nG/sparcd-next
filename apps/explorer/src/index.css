@@ -574,10 +574,6 @@ path.st.sel { stroke: var(--ink); stroke-width: 2.5; }
 .tbar > * { flex: none; }
 .backbtn { color: var(--accent); }
 .viewbtn { gap: 6px; padding: 6px 10px 6px 12px; }
-/* "Download all" at work, or what it couldn't get. */
-.tbar > .dlall { flex: 0 1 auto; }
-.dlall { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
-.dlall .short { color: var(--warn); }
 .rowcount { position: relative; font-size: 14px; color: var(--inkMute); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
 /* Wide enough for "3 locations, 1 with matching photos", so the count changing with the filters never re-wraps the row. */
 .rowcount.locs { min-width: 240px; }
@@ -828,6 +824,11 @@ svg.effort { display: block; cursor: pointer; touch-action: pan-y; user-select: 
   box-shadow: 0 6px 20px var(--shadow); font-size: 15px; white-space: nowrap;
 }
 .app[data-side='hidden'] ~ .toast { left: 50%; max-width: calc(100vw - 32px); }
+/* "Download all" stays until it's over: under popovers and the open photo, with toasts above it and room to scroll past it. */
+.toast.dlrun { z-index: 55; gap: 8px; width: max-content; font-variant-numeric: tabular-nums; }
+.toast.dlrun span { margin-right: 6px; white-space: normal; }
+.dlrun ~ .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+.app:has(~ .dlrun) .tables { padding-bottom: 92px; }
 .toast button { min-height: 34px; padding: 3px 14px; border: 0; border-radius: 0; background: color-mix(in srgb, var(--paper) 18%, transparent); color: inherit; font-weight: 500; }
 .toast button:focus-visible { outline-color: var(--paper); }
 

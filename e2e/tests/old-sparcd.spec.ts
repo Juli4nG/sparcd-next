@@ -142,16 +142,20 @@ test("Download all saves the photos the filters show as one .zip, from Next and 
   expect(Object.keys(rest.files)).toHaveLength(1);
   await expect(all).toBeEnabled();
 
-  // While it runs the keyboard is on Cancel, which brings the button back.
+  // At work, it shows on the other tables too, until it's done or cancelled.
   const hold = () => {};
   await page.route(one, hold);
-  await all.press('Enter');
-  const cancel = page.getByRole('button', { name: 'Cancel' });
-  await expect(cancel).toBeFocused();
+  await all.click();
+  await expect(all).toBeDisabled();
+  await page.getByRole('tab', { name: 'Species' }).click();
+  const progress = page.getByRole('progressbar', { name: 'Downloading photos' });
+  await expect(progress).toBeInViewport();
+  await page.getByRole('tab', { name: 'Photos' }).click();
   await expect(async () => {
-    await cancel.press('Enter', { timeout: 500 });
-    await expect(all).toBeEnabled({ timeout: 500 });
+    await page.getByRole('button', { name: 'Cancel' }).click({ timeout: 500 });
+    await expect(progress).toHaveCount(0, { timeout: 500 });
   }).toPass();
+  await expect(all).toBeEnabled();
   await page.unroute(one, hold);
 });
 

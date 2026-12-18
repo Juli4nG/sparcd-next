@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { downloadAll, letGo, useDownloadAll } from '@/lib/downloadAll';
 import { fmtN, plural } from '@/lib/format';
 import type { ZipItem } from '@/lib/zipPhotos';
@@ -10,69 +9,17 @@ const ASK_FROM = 1000;
 
 /** Saves every photo the table lists, in its order, as a .zip. */
 export function DownloadAll({ count, items, base }: { count: number; items: () => ZipItem[]; base: () => string }) {
-  const run = useDownloadAll((s) => s.run);
+  const running = useDownloadAll((s) => s.run?.state === 'running');
   const pop = usePopover();
-  // Pressed, the button gives way to Cancel, which takes its focus.
-  const pressed = useRef(false);
-  const start = () => {
-    pressed.current = true;
-    void downloadAll(items(), base());
-  };
-  const onCancel = (el: HTMLButtonElement | null) => {
-    if (!el || !pressed.current) return;
-    pressed.current = false;
-    el.focus({ preventScroll: true });
-  };
-  if (run?.state === 'running')
-    return (
-      <span className="dlall">
-        <span role="progressbar" aria-label="Downloading photos" aria-valuemin={0} aria-valuemax={run.total} aria-valuenow={run.done}>
-          Downloading {fmtN(run.done)} of {fmtN(run.total)}
-        </span>
-        <button ref={onCancel} type="button" className="btn quiet" onClick={run.cancel}>
-          Cancel
-        </button>
-      </span>
-    );
-  if (run?.state === 'several')
-    return (
-      <span className="dlall">
-        <span role="status">
-          {plural(run.total, 'photo')} downloaded as {fmtN(run.zips)} .zip files
-        </span>
-        <button type="button" className="btn quiet" onClick={letGo}>
-          Close
-        </button>
-      </span>
-    );
-  if (run?.state === 'short')
-    return (
-      <span className="dlall">
-        <span role="alert" className="short">
-          {fmtN(run.items.length)} of {plural(run.total, 'photo')} couldn’t be downloaded
-        </span>
-        <button
-          type="button"
-          className="btn quiet"
-          onClick={() => {
-            pressed.current = true;
-            void downloadAll(run.items, `${run.base}-rest`);
-          }}
-        >
-          Try again
-        </button>
-        <button type="button" className="btn quiet" onClick={letGo}>
-          Close
-        </button>
-      </span>
-    );
+  const off = !count || running;
+  const start = () => void downloadAll(items(), base());
   return (
     <>
       <button
         ref={pop.anchor}
         type="button"
         className="btn quiet"
-        disabled={!count}
+        disabled={off}
         aria-haspopup={count > ASK_FROM ? 'dialog' : undefined}
         aria-expanded={count > ASK_FROM ? pop.open : undefined}
         onClick={() => (count > ASK_FROM ? pop.toggle() : start())}
@@ -90,7 +37,7 @@ export function DownloadAll({ count, items, base }: { count: number; items: () =
             <button
               type="button"
               className="btn primary"
-              disabled={!count}
+              disabled={off}
               onClick={() => {
                 pop.close(true);
                 start();
@@ -105,5 +52,43 @@ export function DownloadAll({ count, items, base }: { count: number; items: () =
         </Popover>
       )}
     </>
+  );
+}
+
+/** "Download all" at work, or how it ended, in the toast's place: in view from every table and however far it's scrolled. */
+export function DownloadRun() {
+  const run = useDownloadAll((s) => s.run);
+  if (!run) return null;
+  if (run.state === 'running')
+    return (
+      <div className="toast dlrun">
+        <span role="progressbar" aria-label="Downloading photos" aria-valuemin={0} aria-valuemax={run.total} aria-valuenow={run.done}>
+          Downloading {fmtN(run.done)} of {plural(run.total, 'photo')}
+        </span>
+        <button type="button" onClick={run.cancel}>
+          Cancel
+        </button>
+      </div>
+    );
+  return (
+    <div className="toast dlrun">
+      {run.state === 'several' ? (
+        <span role="status">
+          {plural(run.total, 'photo')} downloaded as {fmtN(run.zips)} .zip files
+        </span>
+      ) : (
+        <>
+          <span role="alert">
+            {fmtN(run.items.length)} of {plural(run.total, 'photo')} couldn’t be downloaded
+          </span>
+          <button type="button" onClick={() => void downloadAll(run.items, `${run.base}-rest`)}>
+            Try again
+          </button>
+        </>
+      )}
+      <button type="button" onClick={letGo}>
+        Close
+      </button>
+    </div>
   );
 }

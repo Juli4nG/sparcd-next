@@ -3,6 +3,7 @@ import { andList } from '@/lib/checkText';
 import { checkForUploads } from '@/lib/opening';
 import { photoTimeRanks } from '@/lib/tables';
 import { useStore } from '@/store';
+import { DownloadRun } from './DownloadAll';
 import { Figures } from './Figures';
 import { Header, PhoneActions } from './Header';
 import { MapBand } from './MapBand';
@@ -88,6 +89,7 @@ export function Workspace() {
           <TablePanel />
         </main>
       </div>
+      <DownloadRun />
       <Toast />
     </>
   );

@@ -52,7 +52,7 @@ async function read(session: Session, key: string, signal: AbortSignal): Promise
   }
 }
 
-/** Cancel comes up where "Download all" was, under the second click of a double-click. */
+/** Cancel can come up under the second click of a double-click. */
 const SECOND_CLICK_MS = 700;
 
 export async function downloadAll(items: ZipItem[], base: string): Promise<void> {
