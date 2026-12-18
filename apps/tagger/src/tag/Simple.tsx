@@ -20,7 +20,7 @@ import { commonSpecies, tagUses } from './favorites';
 import { SHIFT, keyOf, keyPressed, type LoadedKeys } from './keys';
 import { useKeys, useShiftTap, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, storedAdjust, type GridFilter } from './view';
-import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
+import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chipRing, chosen, clearOfTags } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
 
@@ -569,39 +569,48 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                   </a>
                 </div>
               ))}
-            <SpeciesFilter inputRef={filterInput} query={query} onQuery={setQuery} top={searching ? results[0] : undefined} onPick={pickFound} />
-
-            <div className="shrink-0 min-h-10 flex items-center">
-              {untagged ? (
-                <div className="w-full flex items-center justify-between gap-3">
-                  <span className="text-body text-inkSoft">Count</span>
-                  <Stepper value={count} onChange={setCount} label="Count" />
+            {/* What's on the photo stays in view while the species scroll under it. Beside the photo the filter stays with it;
+                under the photo, where the whole page scrolls, only the tags do. */}
+            <div className="contents min-[900px]:block min-[900px]:sticky min-[900px]:top-0 min-[900px]:z-20 min-[900px]:bg-paper min-[900px]:pb-2">
+              <SpeciesFilter inputRef={filterInput} query={query} onQuery={setQuery} top={searching ? results[0] : undefined} onPick={pickFound} />
+              <div className="sticky top-0 z-20 bg-paper py-2 -my-2 min-[900px]:static min-[900px]:p-0 min-[900px]:m-0 min-[900px]:mt-1">
+                <div data-testid="on-photo" className={`flex flex-col gap-1.5 px-3 pt-2 pb-2.5 border ${untagged ? 'border-rule bg-panel' : 'border-ok bg-ok/15'}`}>
+                  <Kicker>In this {word}</Kicker>
+                  {untagged ? (
+                    <div className="h-9 flex items-center gap-3">
+                      <span className="flex-1 min-w-0 truncate text-body text-inkSoft">No tags yet</span>
+                      <span className="text-body text-inkSoft">Count</span>
+                      <Stepper value={count} onChange={setCount} label="Count" />
+                    </div>
+                  ) : (
+                    <ul aria-label={`Tags on this ${word}`} className="max-h-[30dvh] overflow-y-auto flex flex-wrap gap-2">
+                      {currentTags.map((t) => (
+                        <li key={t.key} className="h-9 max-w-full flex items-stretch bg-ok text-paper">
+                          <span title={nameOf(t)} className="min-w-0 self-center px-2.5 truncate text-body font-[600]">
+                            {nameOf(t)}
+                          </span>
+                          {t.observationType !== 'blank' && (
+                            <Stepper
+                              inChip
+                              value={t.count}
+                              label={`Count of ${nameOf(t)}`}
+                              onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`, 'Count not changed')}
+                            />
+                          )}
+                          <button
+                            onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`, 'Nothing removed')}
+                            aria-label={`Remove ${nameOf(t)} from this ${word}`}
+                            title={`Remove ${nameOf(t)}`}
+                            className={`w-8 shrink-0 grid place-items-center border-l border-paper/40 text-body hover:bg-paper/20 ${chipRing}`}
+                          >
+                            ×
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-              ) : (
-                <ul aria-label={`Tags on this ${word}`} className="flex flex-wrap gap-2">
-                  {currentTags.map((t) => (
-                    <li key={t.key} className="h-9 max-w-full flex items-stretch border border-ink bg-panel">
-                      <span className="min-w-0 flex items-center px-2.5 truncate text-body font-[600] text-ink">{nameOf(t)}</span>
-                      {t.observationType !== 'blank' && (
-                        <Stepper
-                          inChip
-                          value={t.count}
-                          label={`Count of ${nameOf(t)}`}
-                          onChange={(n) => change([current.mediaID], (list) => setTagCount(list, t.key, n), `${n} × ${nameOf(t)} on ${word} ${no(focus)}`, 'Count not changed')}
-                        />
-                      )}
-                      <button
-                        onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`, 'Nothing removed')}
-                        aria-label={`Remove ${nameOf(t)} from this ${word}`}
-                        title={`Remove ${nameOf(t)}`}
-                        className={`w-8 shrink-0 grid place-items-center border-l border-ruleSoft text-body text-inkSoft hover:text-warn hover:bg-paperHover ${focusRing}`}
-                      >
-                        ×
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              </div>
             </div>
 
             {offers.length > 0 && (
@@ -613,7 +622,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                     </span>
                     <button
                       onClick={() => adopt(o.code, o.tags)}
-                      className={`shrink-0 h-9 px-3 border border-ink bg-ink text-paper text-body font-[600] hover:opacity-90 ${focusRing}`}
+                      className={`shrink-0 h-9 px-3 border border-ink bg-ink text-paper text-body font-[600] hover:opacity-90 ${clearOfTags} ${focusRing}`}
                     >
                       Use these
                     </button>
@@ -650,7 +659,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                   <button
                     onClick={() => apply(NOTHING)}
                     aria-pressed={applied.has(NOTHING.key)}
-                    className={`h-11 flex items-center justify-between gap-2 px-3 border text-left text-body font-[600] text-ink ${chosen(applied.has(NOTHING.key))} ${press} ${focusRing}`}
+                    className={`h-11 flex items-center justify-between gap-2 px-3 border text-left text-body font-[600] text-ink ${chosen(applied.has(NOTHING.key))} ${clearOfTags} ${press} ${focusRing}`}
                   >
                     {blankName}
                     <span className="flex gap-1">
