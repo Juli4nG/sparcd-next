@@ -8,7 +8,7 @@ import { entityTag } from './upstream.mjs';
 export const BUCKET_PREFIX = 'sparcd-next-';
 export const ACCESS_PREFIX = 'access/';
 export const PERSON_CODE = /^[a-z][a-z0-9]{1,19}$/;
-export const RESERVED_CODES = new Set(['settings', 'gate', 'admin']);
+export const RESERVED_CODES = new Set(['settings', 'gate', 'admin', 'backups']);
 
 /** `decide`'s reason for another person's bucket, where only labtagging.mjs and dropbox.mjs may still allow a request. */
 export const NOT_YOURS = 'not your bucket';

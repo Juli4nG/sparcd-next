@@ -1,4 +1,4 @@
-const RESERVED_CODES = new Set(['settings', 'gate', 'admin']);
+const RESERVED_CODES = new Set(['settings', 'gate', 'admin', 'backups']);
 
 export const isPersonCode = (code: string): boolean => /^[a-z][a-z0-9]{1,19}$/.test(code) && !RESERVED_CODES.has(code);
 

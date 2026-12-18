@@ -13,7 +13,8 @@ import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } fr
 
 import { ensureBins, binPath } from '../local/bins.mjs';
 import { createGate } from '../server.mjs';
-import { openAdmin } from '../cli.mjs';
+import { openAdmin, openStorage } from '../cli.mjs';
+import { makeBackups } from '../backup.mjs';
 import { makeUpstream } from '../upstream.mjs';
 
 const ROOT = { S3_ACCESS_KEY_ID: 'gatetestroot', S3_SECRET_ACCESS_KEY: 'gatetestrootsecret' };
@@ -31,6 +32,7 @@ let dataDir;
 let gate;
 let origin;
 let admin;
+let backups;
 let root;
 const pw = {};
 
@@ -52,6 +54,7 @@ before(async () => {
   // MinIO over plain HTTP refuses customer keys, so this suite runs without one.
   const env = { ...ROOT, UPSTREAM: upstreamUrl, ACCESS_MASTER_KEY: Buffer.alloc(32, 9).toString('base64'), DATA_KEY: 'none' };
   admin = openAdmin(env);
+  backups = makeBackups(openStorage(env));
   await admin.init();
   pw.ana = await admin.add('ana', 'Ana');
   pw.ben = await admin.add('ben', 'Ben');
@@ -541,4 +544,48 @@ test('with lab tagging off, a person with an area reads and tags only that area,
   assert.equal((await json('GET', '/-/whoami', { who: 'ben' })).value.canShare, false);
   assert.equal((await json('GET', '/-/whoami', { who: 'dee' })).value.canShare, true);
   assert.equal((await call('PUT', '/sparcd-next-ben/shares.json', { who: 'ben', body: '{}', headers: JSON_HEADERS })).status, 403);
+});
+
+test('a person wiped from storage comes back from the hourly copy, which no login can read', async () => {
+  pw.gus = await admin.add('gus', 'Gus');
+  const files = {
+    'deployments.csv': `deploymentID,locationID\n${DEP},juniper-draw\n`,
+    'media.csv': `mediaID,deploymentID\nm1,${DEP}\n`,
+    'observations.csv': `observationID,deploymentID,mediaID\no1,${DEP},m1\n`,
+    'datapackage.json': '{"name":"gus"}',
+    [`tags/${DEP}/ben.csv`]: 'observationID\n',
+  };
+  for (const [key, text] of Object.entries(files)) await root.put('sparcd-next-gus', key, text, { contentType: CSV });
+  await root.put('sparcd-next-gus', 'Media/aa/IMG_1.JPG', 'photo', { contentType: 'image/jpeg' });
+  const said = [];
+  const run = async () => {
+    said.length = 0;
+    await backups.run((line) => said.push(line));
+    return said.filter((line) => /^(PROBLEM: )?gus\b/.test(line));
+  };
+  const [copied, ...more] = await run();
+  assert.match(copied, /^gus\t\S+\t5 files\t1 photo\t1 tag row$/);
+  assert.deepEqual(more, []);
+  assert.deepEqual(await run(), [], 'nothing changed');
+
+  const copies = await root.listAll('sparcd-next-backups', 'sets/gus/');
+  assert.equal(copies.length, 1);
+  const at = copies[0].key.slice('sets/gus/'.length, -'.json'.length);
+  for (const who of ['gus', 'cal']) {
+    assert.equal((await call('GET', `/sparcd-next-backups/${copies[0].key}`, { who })).status, 403, who);
+    assert.equal((await call('GET', '/sparcd-next-backups?list-type=2', { who })).status, 403, who);
+  }
+
+  for (const { key } of await root.listAll('sparcd-next-gus', '')) await root.send(root.url('sparcd-next-gus', key), { method: 'DELETE' });
+  await root.send(root.url('sparcd-next-gus'), { method: 'DELETE' });
+  await root.send(root.url('sparcd-next-settings', 'access/people/gus.json'), { method: 'DELETE' });
+  await gate.people.refresh();
+  assert.equal((await call('GET', '/-/whoami', { who: 'gus' })).status, 403);
+
+  await backups.restore('gus', at, backups.stored, (line) => said.push(line));
+  await gate.people.refresh();
+  for (const [key, text] of Object.entries(files)) {
+    const got = await call('GET', `/sparcd-next-gus/${key}`, { who: 'gus' });
+    assert.deepEqual([got.status, got.text, got.headers.get('content-type')], [200, text, CSV], key);
+  }
 });

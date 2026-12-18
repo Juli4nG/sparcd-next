@@ -36,7 +36,8 @@ is the lab's people and settings.
 
 - One bucket per person, `sparcd-next-<person code>`, holding one Camtrap DP
   package plus `Media/<sha256>/` files. Lab settings are in
-  `sparcd-next-settings`.
+  `sparcd-next-settings`, and hourly copies of everything but the photos in
+  `sparcd-next-backups`.
 - Apps learn bucket names from the gate's `/-/whoami`, or from `config.json`
   when there is no gate. They never hard-code them.
 - The login name is the person code; the password is the SigV4 secret. The

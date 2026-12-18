@@ -1,0 +1,9 @@
+[Unit]
+Description=SPARC'd Next: back up every hour
+
+[Timer]
+OnCalendar=*:07
+Persistent=true
+
+[Install]
+WantedBy=timers.target

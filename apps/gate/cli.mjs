@@ -33,7 +33,8 @@ const USAGE = `usage: node cli.mjs <command>
   settings put <file>...     upload lab.json, sites.csv or species.json
   encrypt-stored             encrypt files stored before DATA_KEY was set (safe to repeat)`;
 
-export function openAdmin(env = process.env) {
+/** The storage behind the gate and what writes to it, from the gate's environment. */
+export function openStorage(env = process.env) {
   const config = withDefaults(configFromEnv(env));
   const inNamespace = makeGuard(config.allow);
   if (!inNamespace(config.settingsBucket)) throw new Error('SETTINGS_BUCKET is outside BUCKET_ALLOW');
@@ -45,18 +46,23 @@ export function openAdmin(env = process.env) {
   };
   const dataKey = loadDataKey(config.dataKey);
   const upstream = makeUpstream({ ...credentials, dataKey });
-  const settings = config.settingsBucket;
+  const { settingsBucket } = config;
   const guarded = (bucket) => {
     if (!inNamespace(bucket)) throw new Error(`${bucket} is outside BUCKET_ALLOW`);
     return bucket;
   };
   const registry = makeRegistry({
     upstream,
-    settingsBucket: settings,
+    settingsBucket,
     inNamespace,
     wrap: async (password) => wrapSecret(await loadMasterKey(config.masterKey), password),
   });
-  const settingsFiles = makeSettings({ upstream, settingsBucket: settings });
+  const settingsFiles = makeSettings({ upstream, settingsBucket });
+  return { credentials, dataKey, upstream, settingsBucket, guarded, registry, settingsFiles };
+}
+
+export function openAdmin(env = process.env) {
+  const { credentials, dataKey, upstream, settingsBucket: settings, guarded, registry, settingsFiles } = openStorage(env);
 
   return {
     init: () => upstream.createBucket(guarded(settings)),

@@ -77,15 +77,16 @@ install -m 0755 "$GATE_SRC/deploy/site-update.sh" /opt/sparcd-next/site-update.s
 
 install -m 0644 "$GATE_SRC/deploy/sparcd-gate.service" /etc/systemd/system/sparcd-gate.service
 install -m 0644 "$GATE_SRC/deploy/sparcd-site.service" "$GATE_SRC/deploy/sparcd-site.timer" /etc/systemd/system/
+install -m 0644 "$GATE_SRC/deploy/sparcd-backup.service" "$GATE_SRC/deploy/sparcd-backup.timer" /etc/systemd/system/
 install -m 0644 "$GATE_SRC/deploy/Caddyfile" /etc/caddy/Caddyfile
 install -d -m 0755 /etc/systemd/system/caddy.service.d
 printf '[Service]\nEnvironment=SITE_ADDRESS=%s\n' "$SITE_ADDRESS" > /etc/systemd/system/caddy.service.d/sparcd.conf
 
 systemctl daemon-reload
 systemctl enable sparcd-gate caddy
-systemctl enable sparcd-site.timer
+systemctl enable sparcd-site.timer sparcd-backup.timer
 systemctl start sparcd-site.service || true
-systemctl start sparcd-site.timer
+systemctl start sparcd-site.timer sparcd-backup.timer
 [ -e /srv/sparcd-next/site/current ] || echo "warning: no site to serve yet; journalctl -u sparcd-site says why"
 systemctl restart caddy
 if grep -q '^S3_ACCESS_KEY_ID=.\+' "$ENV_FILE"; then
