@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOT_CLEANED, mp4Time, stripMp4 } from '../src/clean';
+import { NOT_CLEANED, mp4CameraData, mp4Time, stripMp4 } from '../src/clean';
 
 const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 const cat = (...parts: Uint8Array[]) => {
@@ -253,5 +253,27 @@ describe('stripMp4 on timed metadata tracks', () => {
     for (let i = 0; i < frees.length; i += 8) frees.set(box('free'), i);
     expect(() => stripMp4(cat(ftyp, box('moov', frees)).buffer)).toThrow(unreadable(/too many boxes/));
     expect(mp4Time(cat(frees, box('moov', mvhd(0, secondsSince1904('2026-11-17T06:30:05')))))).toBeUndefined();
+  });
+});
+
+describe('mp4CameraData', () => {
+  const location = box('\xa9xyz', new Uint8Array(4), ascii('+00.0000+000.0000/'));
+  const time = mvhd(0, secondsSince1904('2026-11-17T06:30:05'));
+  const maker = box('\xa9mak', ascii('Boly'));
+
+  it("keeps what the camera wrote and the movie's time, with no position, picture or track", () => {
+    const file = cat(ftyp, box('uuid', ascii('vendor-serial-0001')), mdat(64), box('moov', time, box('trak', box('tkhd', new Uint8Array(20)), box('meta', ascii('handler'))), box('udta', location, maker)));
+    expect(latin1(mp4CameraData(file.slice().buffer))).toBe(
+      latin1(cat(ftyp, box('moov', time, box('uuid', ascii('vendor-serial-0001')), box('meta', ascii('handler')), box('udta', maker)))),
+    );
+  });
+
+  it('takes user data that ends in a zero word, or that is no list of boxes, as it is', () => {
+    const ended = cat(ftyp, box('moov', box('udta', maker, new Uint8Array(4))));
+    expect(latin1(mp4CameraData(ended.slice().buffer))).toBe(latin1(cat(ftyp, box('moov', box('udta', maker)))));
+    const raw = cat(ftyp, box('moov', box('udta', ascii('serial 42, 21C'))));
+    expect(latin1(mp4CameraData(raw.slice().buffer))).toBe(latin1(raw));
+    const named = cat(ftyp, box('moov', box('udta', ascii('serial 42, GPS 31.5'))));
+    expect(latin1(mp4CameraData(named.slice().buffer))).toBe(latin1(cat(ftyp, box('moov'))));
   });
 });

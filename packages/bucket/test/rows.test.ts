@@ -126,12 +126,12 @@ describe('shareTables', () => {
     expect(out.observations).toEqual([]);
   });
 
-  it('shares a video as its still, described as a JPEG', () => {
+  it('shares a video as its still, described as a JPEG, with nothing its camera wrote', () => {
     const share = { id: 'k3', createdAt: '', expiresAt: '', deploymentIDs: ['juniper-draw_2026-11-17'], positionDecimals: 1, image: 'view' as const };
     const d = deployment('2026-11-02T06:00:00-07:00', '2026-11-10T06:00:00-07:00', { latitude: '0', longitude: '0' });
-    const clip = media(M1, { filePath: `Media/${M1}/CLIP.MP4`, fileMediatype: 'video/mp4' });
+    const clip = media(M1, { filePath: `Media/${M1}/CLIP.MP4`, fileMediatype: 'video/mp4', exifData: '{"Make":"Acme"}' });
     const out = shareTables({ deployments: [d], media: [clip], observations: [] }, share);
-    expect(out.media.map((m) => [m.filePath, m.fileMediatype])).toEqual([[`Media/${M1}/view.jpg`, 'image/jpeg']]);
+    expect(out.media.map((m) => [m.filePath, m.fileMediatype, m.exifData])).toEqual([[`Media/${M1}/view.jpg`, 'image/jpeg', '']]);
   });
 
   it('leaves out the count of an upload still on its way, and keeps its other tags', () => {

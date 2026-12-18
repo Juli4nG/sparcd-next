@@ -1,5 +1,6 @@
 import {
   ESTIMATED_TIME_COMMENT,
+  cameraDataKey,
   cameraTime,
   estimateTimes,
   mergeDeployments,
@@ -23,6 +24,8 @@ export type Photo = {
   timestamp: string;
   estimated: boolean;
   camera?: string;
+  /** The camera fields its row holds, as JSON; none for a video or a photo without them. */
+  exifData?: string;
 };
 
 export function toPhotos(card: CardFile[], reads: ReadResult[], timeZone: string): Photo[] {
@@ -38,21 +41,23 @@ export function toPhotos(card: CardFile[], reads: ReadResult[], timeZone: string
     timestamp: camera[i] ?? estimates.get(c.path)!,
     estimated: !camera[i],
     camera: reads[i].make && reads[i].model ? `${reads[i].make}-${reads[i].model}` : undefined,
+    exifData: reads[i].exifData,
   }));
 }
 
-export type PhotoKeys = { original: string; thumb: string; view: string };
+export type PhotoKeys = { original: string; thumb: string; view: string; cameraData: string };
 
 export const keysOf = (p: Photo): PhotoKeys => ({
   original: originalKey(p.mediaID, p.file.name),
   thumb: thumbKey(p.mediaID),
   view: viewKey(p.mediaID),
+  cameraData: cameraDataKey(p.mediaID),
 });
 
 export type Plan = {
   /** Already in media.csv, or a second copy of a photo on this card. */
   skip: Photo[];
-  /** All three files stored but no row yet. */
+  /** All its files stored but no row yet. */
   rowOnly: Photo[];
   /** Needs at least one file; `missing` lists which. */
   send: { photo: Photo; missing: (keyof PhotoKeys)[] }[];
@@ -83,6 +88,7 @@ export const mediaRow = (p: Photo, deploymentID: string): Media => ({
   filePublic: 'true',
   fileName: p.file.name,
   fileMediatype: mediaTypeOf(p.file.name),
+  exifData: p.exifData ?? '',
   mediaComments: p.estimated ? ESTIMATED_TIME_COMMENT : '',
 });
 

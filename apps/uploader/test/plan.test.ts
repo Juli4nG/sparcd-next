@@ -9,20 +9,20 @@ const photo = (c: string, name = `IMG_${c}.JPG`): Photo => ({
   timestamp: '2026-11-17T10:00:00-07:00',
   estimated: false,
 });
-const keys = (c: string, name = `IMG_${c}.JPG`) => [`Media/${id(c)}/${name}`, `Media/${id(c)}/thumb.jpg`, `Media/${id(c)}/view.jpg`];
+const keys = (c: string, name = `IMG_${c}.JPG`) => [`Media/${id(c)}/${name}`, `Media/${id(c)}/thumb.jpg`, `Media/${id(c)}/view.jpg`, `Media/${id(c)}/camera-data.exif`];
 
 describe('planSend', () => {
-  it('sends a photo with nothing stored, all three files', () => {
+  it('sends a photo with nothing stored, all four files', () => {
     const a = photo('a');
-    expect(planSend([a], new Set(), new Set()).send).toEqual([{ photo: a, missing: ['original', 'thumb', 'view'] }]);
+    expect(planSend([a], new Set(), new Set()).send).toEqual([{ photo: a, missing: ['original', 'thumb', 'view', 'cameraData'] }]);
   });
 
   it('sends only the files that are missing when the photo was partly stored', () => {
     const a = photo('a');
     const b = photo('b');
-    const stored = new Set([keys('a')[0], keys('b')[1], keys('b')[2]]);
+    const stored = new Set([keys('a')[0], ...keys('b').slice(1)]);
     expect(planSend([a, b], new Set(), stored).send).toEqual([
-      { photo: a, missing: ['thumb', 'view'] },
+      { photo: a, missing: ['thumb', 'view', 'cameraData'] },
       { photo: b, missing: ['original'] },
     ]);
   });

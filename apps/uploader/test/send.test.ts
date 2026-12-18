@@ -33,7 +33,7 @@ vi.mock('../src/send/pool', () => ({
       await new Promise((r) => setTimeout(r, 5));
       busy.now -= file.size;
       busy.files--;
-      return { thumb: new Blob(), thumbSha256: 't', view: new Blob(), viewSha256: 'v', original: new Blob(), originalSha256: 'o' };
+      return { thumb: new Blob(), thumbSha256: 't', view: new Blob(), viewSha256: 'v', original: new Blob(), originalSha256: 'o', cameraData: new Blob(), cameraDataSha256: 'c' };
     },
     close: () => void pools.open--,
   }),
@@ -153,7 +153,7 @@ describe('sendCard', () => {
     expect(outcome.failed).toEqual([{ name: 'BAD.JPG', reason: 'damaged' }]);
     expect(outcome.cardHasPhotos).toBe(true);
     expect(puts.some((k) => k.startsWith(`Media/${sha('BAD.JPG')}/`))).toBe(false);
-    expect(puts.filter((k) => k.startsWith(`Media/${sha('IMG_1.JPG')}/`))).toHaveLength(3);
+    expect(puts.filter((k) => k.startsWith(`Media/${sha('IMG_1.JPG')}/`))).toHaveLength(4);
     expect(store.get('media.csv')!.trim().split('\n')).toHaveLength(3);
     expect(store.has('datapackage.json')).toBe(true);
   });
@@ -238,7 +238,7 @@ describe('sendCard', () => {
     ]);
     expect(read).toEqual(['IMG_1.JPG']);
     const img = `Media/${sha('IMG_1.JPG')}`;
-    expect(puts.sort()).toEqual([`${img}/IMG_1.JPG`, `${img}/thumb.jpg`, `${img}/view.jpg`]);
+    expect(puts.sort()).toEqual([`${img}/IMG_1.JPG`, `${img}/camera-data.exif`, `${img}/thumb.jpg`, `${img}/view.jpg`]);
     expect(store.get('media.csv')).not.toContain('EMPTY');
   });
 
@@ -534,7 +534,7 @@ describe('the count in an upload’s row', () => {
     const { store, session } = fakeSession();
     await send(session, 'x_2026-11-17', [at('DCIM/IMG_0.JPG')]);
     // IMG_3's files are stored but it has no row, as when a run stopped before saving it.
-    for (const name of ['IMG_3.JPG', 'thumb.jpg', 'view.jpg']) stored.add(`Media/${sha('IMG_3.JPG')}/${name}`);
+    for (const name of ['IMG_3.JPG', 'thumb.jpg', 'view.jpg', 'camera-data.exif']) stored.add(`Media/${sha('IMG_3.JPG')}/${name}`);
     locked.add('LOCKED.JPG');
     puts.length = 0;
     const writes = watch(session, store);

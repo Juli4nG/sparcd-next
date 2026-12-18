@@ -25,6 +25,7 @@ observations.csv
 Media/<sha256>/<original file name>   the photo or video without its camera data (see below)
 Media/<sha256>/thumb.jpg              320 px long side, no EXIF; a still frame for a video
 Media/<sha256>/view.jpg               1600 px long side, no EXIF; a still frame for a video
+Media/<sha256>/camera-data.exif       the camera data taken out of it, but where it was taken (see below)
 shares.json                           share recipes (sharing only)
 tagger-keys.json                      the person's own Tagger keys (below)
 keys.json                             their Tagger keys before 2026-12-16, read once (below)
@@ -201,8 +202,9 @@ APPn segment except JFIF (APP0), the color profile (APP2 `ICC_PROFILE`) and
 Adobe's color transform (APP14), plus comments and any bytes after the image.
 That drops EXIF (time, GPS, camera serial, maker notes such as temperature),
 XMP and IPTC. The image data is unchanged. What the package needs from the
-camera, the time, is read first and kept in `media.csv`; the place is the
-deployment's. So the stored original's SHA-256 is not its `mediaID`.
+camera, the time and a few settings, is read first and kept in `media.csv`;
+the rest is kept in `camera-data.exif`; the place is the deployment's. So the
+stored original's SHA-256 is not its `mediaID`.
 
 A stored MP4 or MOV video has every `udta`, `meta` and `uuid` box, at the top
 level and anywhere inside `moov`, turned into a `free` box of the same size
@@ -219,6 +221,27 @@ points outside `mdat` is malformed and left out too. Its time
 is the `mvhd` creation time, read first. Trail cameras write local wall-clock
 time there, so it takes the lab zone like a photo's `DateTimeOriginal`; zero or
 a time before 2000 counts as missing and is estimated.
+
+### camera-data.exif
+
+What cleaning took out of a photo or video, less its position, so nothing the
+camera recorded is lost. ExifTool reads it. Only the owner and the lab's admins
+can open it: the gate gives helpers, partners and Taggers no file beside a
+photo but `thumb.jpg` and `view.jpg`, and a share never links to it.
+
+- For a photo it's a JPEG with no picture: the segments cleaning took out, in
+  order. EXIF is the camera's bytes as they were, so maker notes still read,
+  except that every GPS directory with its values, and the embedded thumbnail,
+  are zeros. EXIF too damaged to find its GPS in is left out. So is any other
+  segment that names GPS, a latitude, a longitude or a location. Bytes after
+  the image aren't kept.
+- For a video it's an MP4 with no tracks: its `ftyp` box, then a `moov` with
+  the `mvhd` and every `udta`, `meta` and `uuid` box cleaning blanked. A box,
+  or one box of a `udta`, that names GPS, a latitude, a longitude or a location
+  (`©xyz`, `loci`) is left out. Metadata tracks, where GPS logs live, and free
+  space aren't kept.
+- It's always written, so a photo that held nothing has one of four bytes.
+- Files uploaded before 2026-12-18 have none.
 
 Every object is also encrypted at rest by the gate (see `GATE.md`).
 
@@ -297,6 +320,9 @@ The Uploader fills:
 - `filePublic`, as `true`.
 - `fileName`, the original name.
 - `fileMediatype`: `image/jpeg`, `video/mp4` or `video/quicktime`.
+- `exifData`, for a photo whose camera wrote any of them: a JSON object of
+  `Make`, `Model`, `SerialNumber`, `ExposureTime` in seconds, `FNumber`, `ISO`
+  and `Flash` in words. Never a position. A share leaves it empty.
 - `mediaComments`, only for estimated times.
 
 `filePublic` means "may be shown outside this bucket", for example in a share.
@@ -431,7 +457,7 @@ package resource.
 ## Writing safely
 
 - **Order:**
-  1. Photo files (original, `thumb.jpg`, `view.jpg`).
+  1. Photo files (original, `thumb.jpg`, `view.jpg`, `camera-data.exif`).
   2. `deployments.csv`.
   3. `media.csv`.
   4. `observations.csv`.

@@ -110,7 +110,7 @@ describe('lab tagging reads', () => {
     for (const id of [B, C, D, E, 'f'.repeat(64)]) {
       for (const name of ['thumb.jpg', 'view.jpg', 'IMG_1.JPG']) assert.equal(await allowed('ben', 'GetObject', `Media/${id}/${name}`), false, id + name);
     }
-    for (const name of ['IMG_2.JPG', 'THUMB.JPG', 'thumb.jpg.bak']) assert.equal(await allowed('ben', 'GetObject', `Media/${A}/${name}`), false, name);
+    for (const name of ['IMG_2.JPG', 'THUMB.JPG', 'thumb.jpg.bak', 'camera-data.exif']) assert.equal(await allowed('ben', 'GetObject', `Media/${A}/${name}`), false, name);
   });
 
   test('deployments.csv is rebuilt: no HEAD, no signed link', async () => {

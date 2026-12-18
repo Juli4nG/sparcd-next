@@ -15,11 +15,11 @@ describe('planSend', () => {
     const a = photo('a');
     const b = photo('b');
     const c = photo('c');
-    const stored = new Set([`Media/${id('b')}/IMG_b.JPG`, `Media/${id('b')}/thumb.jpg`, `Media/${id('b')}/view.jpg`, `Media/${id('c')}/IMG_c.JPG`]);
+    const stored = new Set([`Media/${id('b')}/IMG_b.JPG`, `Media/${id('b')}/thumb.jpg`, `Media/${id('b')}/view.jpg`, `Media/${id('b')}/camera-data.exif`, `Media/${id('c')}/IMG_c.JPG`]);
     const plan = planSend([a, b, c], new Set([id('a')]), stored);
     expect(plan.skip).toEqual([a]);
     expect(plan.rowOnly).toEqual([b]);
-    expect(plan.send).toEqual([{ photo: c, missing: ['thumb', 'view'] }]);
+    expect(plan.send).toEqual([{ photo: c, missing: ['thumb', 'view', 'cameraData'] }]);
   });
 
   it('sends a second copy of the same photo once', () => {
@@ -32,7 +32,7 @@ describe('planSend', () => {
 
   it('keys an original named like a derived image as original-<name>', () => {
     const p = photo('e', 'thumb.jpg');
-    const stored = new Set([`Media/${id('e')}/original-thumb.jpg`, `Media/${id('e')}/thumb.jpg`, `Media/${id('e')}/view.jpg`]);
+    const stored = new Set([`Media/${id('e')}/original-thumb.jpg`, `Media/${id('e')}/thumb.jpg`, `Media/${id('e')}/view.jpg`, `Media/${id('e')}/camera-data.exif`]);
     expect(planSend([p], new Set(), stored).rowOnly).toEqual([p]);
     expect(mediaRow(p, 'x_2026-11-17').filePath).toBe(`Media/${id('e')}/original-thumb.jpg`);
   });
@@ -44,7 +44,7 @@ describe('rows', () => {
     const photos = toPhotos(
       card,
       [
-        { sha256: id('1'), dateTimeOriginal: '2026:11:17 10:00:00', make: 'Acme', model: 'Cam' },
+        { sha256: id('1'), dateTimeOriginal: '2026:11:17 10:00:00', make: 'Acme', model: 'Cam', exifData: '{"Make":"Acme","Model":"Cam"}' },
         { sha256: id('2') },
         { sha256: id('3'), dateTimeOriginal: '2026:11:17 10:10:00' },
       ],
@@ -57,6 +57,7 @@ describe('rows', () => {
     ]);
     expect(mediaRow(photos[1], 'x').mediaComments).toBe('Time estimated from nearby photos.');
     expect(photos[0].camera).toBe('Acme-Cam');
+    expect(photos.map((p) => mediaRow(p, 'x').exifData)).toEqual(['{"Make":"Acme","Model":"Cam"}', '', '']);
     const site = { locationID: 'x', locationName: 'X', latitude: 31.5, longitude: -110.5, deploymentGroups: '' };
     const d = deploymentRow(site, 'x_2026-11-17', photos.map((p) => mediaRow(p, 'x_2026-11-17')), 'Acme-Cam');
     expect([d.deploymentStart, d.deploymentEnd]).toEqual(['2026-11-17T10:00:00-07:00', '2026-11-17T10:10:00-07:00']);

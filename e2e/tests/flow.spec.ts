@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { AwsClient } from 'aws4fetch';
-import { VIDEOS, VIDEO_LOCATION, addVideos, makeFolder, type Folder } from './photos';
+import { PHOTO_LATITUDE, PHOTO_MAKE, VIDEOS, VIDEO_LOCATION, addVideos, makeFolder, type Folder } from './photos';
 import { person } from './person';
 
 // One person, one tab, start to finish: each step builds on the one before.
@@ -164,7 +164,7 @@ test('uploading the same folder again says the photos were already uploaded', as
   await expect(page.getByText(`${PHOTOS} photos were already uploaded before.`)).toBeVisible();
 });
 
-test('uploads videos with the photos: a still for each, the video type, and no location in the stored video', async () => {
+test('uploads videos with the photos: a still for each, the video type, and what the camera wrote kept apart, with no position', async () => {
   await chooseFolder(withVideos, '2 photos and 2 videos found');
   await answerQuestions(withVideos);
   await expect(page.getByTestId('saved')).toHaveText('All 2 photos and 2 videos are uploaded', { timeout: 30_000 });
@@ -189,10 +189,24 @@ test('uploads videos with the photos: a still for each, the video type, and no l
     const original = await get(`Media/${id}/${name}`);
     expect(original.length).toBe(card.length);
     expect(original.includes(VIDEO_LOCATION)).toBe(false);
+    const cameraData = await get(`Media/${id}/camera-data.exif`);
+    expect(cameraData.includes('mvhd')).toBe(true);
+    expect(cameraData.includes(VIDEO_LOCATION)).toBe(false);
+    expect(cameraData.includes('loci')).toBe(false);
     await get(`Media/${id}/thumb.jpg`);
     views[name] = jpegSize(await get(`Media/${id}/view.jpg`));
   }
   expect(readFileSync(join(withVideos.dir, VIDEOS[0])).includes(VIDEO_LOCATION)).toBe(true);
+  for (const name of ['IMG_0001.JPG', 'IMG_0002.JPG']) {
+    const card = readFileSync(join(withVideos.dir, name));
+    const id = createHash('sha256').update(card).digest('hex');
+    expect([card.includes(PHOTO_MAKE), card.includes(PHOTO_LATITUDE)]).toEqual([true, true]);
+    const original = await get(`Media/${id}/${name}`);
+    expect([original.includes(PHOTO_MAKE), original.includes(PHOTO_LATITUDE)]).toEqual([false, false]);
+    const cameraData = await get(`Media/${id}/camera-data.exif`);
+    expect([cameraData.includes(PHOTO_MAKE), cameraData.includes(PHOTO_LATITUDE)]).toEqual([true, false]);
+    expect(media).toMatch(new RegExp(`^${id},.*,${name},image/jpeg,"\\{""Make"":""${PHOTO_MAKE}""\\}",`, 'm'));
+  }
   // The VP9 video's still is its own 320 × 240 frame; the undecodable one gets the 1600 × 900 placeholder.
   expect(views).toEqual({ [VIDEOS[0]]: [320, 240], [VIDEOS[1]]: [1600, 900] });
 });

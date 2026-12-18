@@ -39,3 +39,5 @@ export const originalKey = (mediaID: string, fileName: string): string => `Media
 export const labTagsKey = (deploymentID: string, code: string): string => `tags/${deploymentID}/${code}.csv`;
 export const thumbKey = (mediaID: string): string => `Media/${mediaID}/thumb.jpg`;
 export const viewKey = (mediaID: string): string => `Media/${mediaID}/view.jpg`;
+/** What the camera wrote in the file, taken out of it at upload. */
+export const cameraDataKey = (mediaID: string): string => `Media/${mediaID}/camera-data.exif`;
