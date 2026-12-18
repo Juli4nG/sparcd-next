@@ -155,14 +155,17 @@ export function Favorite({ species: s, on, keycap, onClick }: { species: Species
 /**
  * − and + a step at a time, or a whole number from 1 to 999 typed in. A typed number counts once,
  * on Enter or leaving the box, so typing 25 is one change; Escape puts the old number back.
+ * `inChip` sits on a tag's green and takes its text colour.
  */
 export function Stepper({ value, onChange, label, inChip }: { value: number; onChange: (n: number) => void; label: string; inChip?: boolean }) {
   const [typed, setTyped] = useState<string | null>(null);
   // Escape blurs too, and the blur must not count what was typed.
   const escaped = useRef(false);
-  const step = `${inChip ? 'w-7' : 'w-9 h-9'} grid place-items-center text-body text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
+  const step = `${
+    inChip ? 'w-7 hover:bg-paper/20 disabled:opacity-40' : 'w-9 h-9 text-ink hover:bg-paperHover disabled:text-ruleSoft'
+  } grid place-items-center text-body disabled:hover:bg-transparent ${focusRing}`;
   return (
-    <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-ruleSoft' : 'items-center border border-rule bg-panel'}`}>
+    <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-paper/40' : 'items-center border border-rule bg-panel'}`}>
       <button onClick={() => onChange(value - 1)} disabled={value <= 1} aria-label="One fewer" className={step}>
         −
       </button>
@@ -184,7 +187,7 @@ export function Stepper({ value, onChange, label, inChip }: { value: number; onC
           escaped.current = e.key === 'Escape';
           if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
         }}
-        className={`${inChip ? 'w-9' : 'w-10 h-9'} bg-transparent text-center text-body font-[600] tabular-nums text-ink ${focusRing}`}
+        className={`${inChip ? 'w-9' : 'w-10 h-9 text-ink'} bg-transparent text-center text-body font-[600] tabular-nums ${focusRing}`}
       />
       <button onClick={() => onChange(value + 1)} disabled={value >= MAX_COUNT} aria-label="One more" className={step}>
         +
