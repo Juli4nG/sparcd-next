@@ -91,6 +91,8 @@ read, and a person gets a new copy only when something of theirs changed.
 - **What's wrong shows up:** a run fails when a bucket can't be read, its tables
   are gone or don't fit together, or someone's login and bucket are both gone.
   `check` says so, and also fails when the last run is over 3 hours old.
+- **Size:** a person with 300,000 photos takes a run about 540 MB of memory. The
+  service allows 1 GB, so raise `MemoryMax` before anyone passes 500,000.
 - **To drop a person for good**, delete `sets/<code>/` in the backups bucket as
   well as their login and bucket.
 
