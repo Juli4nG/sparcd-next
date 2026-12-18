@@ -7,15 +7,18 @@ import { downloadName } from './download';
 /** Files fetched at once: few, because storage answers 429 to a burst. */
 const IN_FLIGHT = 4;
 /** A .zip is saved once it holds this much and the next one begins, so a long list never fills the browser's memory. */
-export const ZIP_BYTES = 1_000_000_000;
-/** This many in a row that can't be fetched means the connection or the sign-in is gone, not the files. */
+export const ZIP_BYTES = 500_000_000;
+/** A .zip of this kind holds under 65,536 files, however small they are. */
+const ZIP_FILES = 60_000;
+/** This many errors in a row mean the connection or the sign-in is gone, not the files. */
 export const GIVE_UP = 10;
 
 /** `key` is the stored file's, `name` its name in the .zip, `time` when it was taken by the camera's clock. */
 export type ZipItem = { key: string; name: string; time: string };
 
 export type ZipIo = {
-  read(key: string, signal: AbortSignal): Promise<Uint8Array>;
+  /** Null for a file that isn't there; rejects when it can't be fetched. */
+  read(key: string): Promise<Uint8Array | null>;
   save(name: string, zip: Blob): void;
 };
 
@@ -42,8 +45,9 @@ export function zipItems(model: Model, photos: number[], keyOf: (photo: number) 
 }
 
 /**
- * Fetches the files and saves them as `base.zip`, or `base-1.zip`, `base-2.zip` and on once they pass `ZIP_BYTES`.
- * Resolves with the ones it couldn't fetch; what it could is saved all the same. Cancelled, it rejects and saves no more.
+ * Fetches the files and saves them as `base.zip`, or `base-1.zip`, `base-2.zip` and on once they're too much for one.
+ * Resolves with how many .zip files that made, and the photos it couldn't fetch; the rest are saved all the same.
+ * Cancelled, it rejects and saves no more.
  */
 export async function zipPhotos(
   items: ZipItem[],
@@ -51,13 +55,13 @@ export async function zipPhotos(
   io: ZipIo,
   signal: AbortSignal,
   onDone: (done: number) => void,
-  zipBytes = ZIP_BYTES,
-): Promise<ZipItem[]> {
+  { bytes: zipBytes = ZIP_BYTES, files: zipFiles = ZIP_FILES } = {},
+): Promise<{ zips: number; failed: ZipItem[] }> {
   const { Zip, ZipPassThrough } = await import('fflate');
   signal.throwIfAborted();
   const failed: ZipItem[] = [];
-  let saved = 0;
-  let open: { zip: InstanceType<typeof Zip>; parts: Blob[]; bytes: number } | null = null;
+  let zips = 0;
+  let open: { zip: InstanceType<typeof Zip>; parts: Blob[]; bytes: number; files: number } | null = null;
   const begin = () => {
     const parts: Blob[] = [];
     const zip = new Zip((err, chunk) => {
@@ -65,35 +69,35 @@ export async function zipPhotos(
       // As blobs the browser may keep them on disk.
       parts.push(new Blob([chunk as Uint8Array<ArrayBuffer>]));
     });
-    return { zip, parts, bytes: 0 };
+    return { zip, parts, bytes: 0, files: 0 };
   };
   const finish = (last: boolean) => {
     if (!open) return;
     open.zip.end();
-    saved++;
-    io.save(last && saved === 1 ? `${base}.zip` : `${base}-${saved}.zip`, new Blob(open.parts, { type: 'application/zip' }));
+    zips++;
+    io.save(last && zips === 1 ? `${base}.zip` : `${base}-${zips}.zip`, new Blob(open.parts, { type: 'application/zip' }));
     open = null;
   };
 
-  const coming: Promise<Uint8Array | null>[] = [];
+  const coming: Promise<Uint8Array | null | 'error'>[] = [];
   let next = 0;
   const fetchNext = () => {
-    if (next < items.length) coming.push(io.read(items[next++].key, signal).catch(() => null));
+    if (next < items.length) coming.push(io.read(items[next++].key).catch(() => 'error' as const));
   };
   for (let i = 0; i < IN_FLIGHT; i++) fetchNext();
-  let missed = 0;
+  let errors = 0;
   for (const [i, item] of items.entries()) {
     const bytes = await coming.shift()!;
     signal.throwIfAborted();
-    if (!bytes) {
+    errors = bytes === 'error' ? errors + 1 : 0;
+    if (!bytes || bytes === 'error') {
       failed.push(item);
-      if (++missed === GIVE_UP) {
+      if (errors === GIVE_UP) {
         failed.push(...items.slice(i + 1));
         break;
       }
     } else {
-      missed = 0;
-      if (open && open.bytes + bytes.length > zipBytes) finish(false);
+      if (open && (open.bytes + bytes.length > zipBytes || open.files === zipFiles)) finish(false);
       open ??= begin();
       // Photos are compressed already.
       const file = new ZipPassThrough(item.name);
@@ -103,10 +107,11 @@ export async function zipPhotos(
       open.zip.add(file);
       file.push(bytes, true);
       open.bytes += bytes.length;
+      open.files++;
     }
     onDone(i + 1);
     fetchNext();
   }
   finish(true);
-  return failed;
+  return { zips, failed };
 }

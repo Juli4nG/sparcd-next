@@ -30,7 +30,7 @@ describe('zipPhotos', () => {
   const bytesOf = (k: string) => new TextEncoder().encode(`photo ${k} `.repeat(20));
 
   /** Runs it with files that `fails` can refuse; what it saved comes back by .zip name. */
-  async function run(list: ZipItem[], { fails = (_: string): boolean => false, zipBytes = 1e9 } = {}) {
+  async function run(list: ZipItem[], { fails = (_: string): boolean => false, gone = (_: string): boolean => false, limits = {} } = {}) {
     const saved: [string, Blob][] = [];
     const done: number[] = [];
     let now = 0;
@@ -43,12 +43,13 @@ describe('zipPhotos', () => {
       await new Promise((r) => setTimeout(r, 5 - (Number(k.slice(1)) % 4)));
       now--;
       if (fails(k)) throw new Error('GET 503');
-      return bytesOf(k);
+      return gone(k) ? null : bytesOf(k);
     };
-    const failed = await zipPhotos(list, 'liz-photos', { read, save: (name, zip) => void saved.push([name, zip]) }, new AbortController().signal, (n) => done.push(n), zipBytes);
+    const result = await zipPhotos(list, 'liz-photos', { read, save: (name, zip) => void saved.push([name, zip]) }, new AbortController().signal, (n) => done.push(n), limits);
+    expect(result.zips).toBe(saved.length);
     const zips: Record<string, Record<string, Uint8Array>> = {};
     for (const [name, zip] of saved) zips[name] = unzipSync(new Uint8Array(await zip.arrayBuffer()));
-    return { zips, failed, done, most, reads };
+    return { zips, failed: result.failed, done, most, reads };
   }
 
   it('saves every photo, whole and in order, a few fetched at a time', async () => {
@@ -62,12 +63,14 @@ describe('zipPhotos', () => {
   });
 
   it('goes on in another .zip once one is full', async () => {
-    const { zips } = await run(items(5), { zipBytes: bytesOf('k0').length * 2 });
-    expect(Object.entries(zips).map(([n, z]) => [n, Object.keys(z)])).toEqual([
-      ['liz-photos-1.zip', ['p0.JPG', 'p1.JPG']],
-      ['liz-photos-2.zip', ['p2.JPG', 'p3.JPG']],
-      ['liz-photos-3.zip', ['p4.JPG']],
-    ]);
+    for (const limits of [{ bytes: bytesOf('k0').length * 2 }, { files: 2 }]) {
+      const { zips } = await run(items(5), { limits });
+      expect(Object.entries(zips).map(([n, z]) => [n, Object.keys(z)])).toEqual([
+        ['liz-photos-1.zip', ['p0.JPG', 'p1.JPG']],
+        ['liz-photos-2.zip', ['p2.JPG', 'p3.JPG']],
+        ['liz-photos-3.zip', ['p4.JPG']],
+      ]);
+    }
   });
 
   it('saves the rest when some cannot be fetched, and says which', async () => {
@@ -81,6 +84,12 @@ describe('zipPhotos', () => {
     expect(Object.keys(zips['liz-photos.zip'])).toEqual(['p0.JPG']);
     expect(failed).toHaveLength(199);
     expect(reads).toBeLessThan(GIVE_UP + 6);
+  });
+
+  it('goes on past any number of files that are not there', async () => {
+    const { zips, failed } = await run(items(GIVE_UP + 5), { gone: (k) => Number(k.slice(1)) < GIVE_UP + 2 });
+    expect(failed).toHaveLength(GIVE_UP + 2);
+    expect(Object.keys(zips['liz-photos.zip'])).toHaveLength(3);
   });
 
   it('saves nothing once cancelled', async () => {

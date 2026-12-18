@@ -141,6 +141,18 @@ test("Download all saves the photos the filters show as one .zip, from Next and 
   expect(rest.name).toMatch(/-photos-rest\.zip$/);
   expect(Object.keys(rest.files)).toHaveLength(1);
   await expect(all).toBeEnabled();
+
+  // While it runs the keyboard is on Cancel, which brings the button back.
+  const hold = () => {};
+  await page.route(one, hold);
+  await all.press('Enter');
+  const cancel = page.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  await expect(async () => {
+    await cancel.press('Enter', { timeout: 500 });
+    await expect(all).toBeEnabled({ timeout: 500 });
+  }).toPass();
+  await page.unroute(one, hold);
 });
 
 test('counts independent detections by the interval, and exports both sources', async () => {
