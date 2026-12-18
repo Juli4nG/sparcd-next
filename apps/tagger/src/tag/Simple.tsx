@@ -20,7 +20,7 @@ import { commonSpecies, tagUses } from './favorites';
 import { SHIFT, keyOf, keyPressed, type LoadedKeys } from './keys';
 import { useKeys, useShiftTap, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, storedAdjust, type GridFilter } from './view';
-import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
+import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chipRing, chosen, clearOfTags } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
 
@@ -583,7 +583,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                       <Stepper value={count} onChange={setCount} label="Count" />
                     </div>
                   ) : (
-                    <ul aria-label={`Tags on this ${word}`} className="flex flex-wrap gap-2">
+                    <ul aria-label={`Tags on this ${word}`} className="max-h-[30dvh] overflow-y-auto flex flex-wrap gap-2">
                       {currentTags.map((t) => (
                         <li key={t.key} className="h-9 max-w-full flex items-stretch bg-ok text-paper">
                           <span title={nameOf(t)} className="min-w-0 self-center px-2.5 truncate text-body font-[600]">
@@ -601,7 +601,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                             onClick={() => change([current.mediaID], (list) => removeTag(list, t.key), `Removed ${nameOf(t)} from ${word} ${no(focus)}`, 'Nothing removed')}
                             aria-label={`Remove ${nameOf(t)} from this ${word}`}
                             title={`Remove ${nameOf(t)}`}
-                            className={`w-8 shrink-0 grid place-items-center border-l border-paper/40 text-body hover:bg-paper/20 ${focusRing}`}
+                            className={`w-8 shrink-0 grid place-items-center border-l border-paper/40 text-body hover:bg-paper/20 ${chipRing}`}
                           >
                             ×
                           </button>
@@ -622,7 +622,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                     </span>
                     <button
                       onClick={() => adopt(o.code, o.tags)}
-                      className={`shrink-0 h-9 px-3 border border-ink bg-ink text-paper text-body font-[600] hover:opacity-90 ${focusRing}`}
+                      className={`shrink-0 h-9 px-3 border border-ink bg-ink text-paper text-body font-[600] hover:opacity-90 ${clearOfTags} ${focusRing}`}
                     >
                       Use these
                     </button>
@@ -659,7 +659,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                   <button
                     onClick={() => apply(NOTHING)}
                     aria-pressed={applied.has(NOTHING.key)}
-                    className={`h-11 flex items-center justify-between gap-2 px-3 border text-left text-body font-[600] text-ink ${chosen(applied.has(NOTHING.key))} ${press} ${focusRing}`}
+                    className={`h-11 flex items-center justify-between gap-2 px-3 border text-left text-body font-[600] text-ink ${chosen(applied.has(NOTHING.key))} ${clearOfTags} ${press} ${focusRing}`}
                   >
                     {blankName}
                     <span className="flex gap-1">

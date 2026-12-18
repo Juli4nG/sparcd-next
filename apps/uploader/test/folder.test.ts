@@ -62,9 +62,15 @@ describe('guessFromFolder', () => {
     expect(guessFromFolder('North gate 09.28.26', sites)).toEqual({ site: undefined, date: '2026-09-28' });
   });
 
-  it('takes the latest day when a number beside the date makes a second one', () => {
-    expect(guessFromFolder('WHE19-1-05-12-26.119', sites).date).toBe('2026-05-12');
-    expect(guessFromFolder('WHE19.9.8.26.12', sites).date).toBe('2026-09-08');
+  it('guesses no date when a number beside it makes a second one, except in the usual place', () => {
+    expect(guessFromFolder('WHE19 1-05-12-26.119', sites)).toEqual({ site: sites[0], date: undefined });
+    expect(guessFromFolder('WHE19.9.8.26.12', sites)).toEqual({ site: sites[0], date: undefined });
+    expect(guessFromFolder('WHE19_01.02.24.25.images', sites).date).toBe('2024-01-02');
+    expect(guessFromFolder('ZZZ99_01.02.24.25.images', sites).date).toBe('2024-01-02');
+  });
+
+  it('reads no date out of a longer word', () => {
+    expect(guessFromFolder('WHE19_09.28.26backup', sites).date).toBeUndefined();
   });
 
   it('keeps the site when there is no date', () => {
@@ -75,6 +81,7 @@ describe('guessFromFolder', () => {
   it('takes the Site ID whole, and the longest that fits', () => {
     const more = [...sites, site('WHE19-B')];
     expect(guessFromFolder('WHE190_09.28.26_119', more).site).toBeUndefined();
+    expect(guessFromFolder('WHE19-C_09.28.26_119', more)).toEqual({ site: undefined, date: '2026-09-28' });
     expect(guessFromFolder('WHE19-B_09.28.26_119', more).site).toBe(more[2]);
     expect(guessFromFolder('WHE19_09.28.26_119', more).site).toBe(more[0]);
   });

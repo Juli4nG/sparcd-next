@@ -54,6 +54,20 @@ test('beside the photo, a species clicked far down the list shows at the top, wi
   await expect(tags().getByRole('textbox', { name: `Count of ${name}` })).toHaveValue('2');
 });
 
+test('a species reached with Shift+Tab comes out from under it', async () => {
+  const rows = all();
+  const at = (await rows.count()) - 8;
+  // Right under the box, so the row before it is hidden behind.
+  await rows.nth(at).evaluate((el) => {
+    const box = document.querySelector('[data-testid=on-photo]')!.getBoundingClientRect();
+    el.closest('aside')!.scrollBy(0, el.getBoundingClientRect().top - box.bottom);
+  });
+  await rows.nth(at).evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+  await page.keyboard.press('Shift+Tab');
+  await expect(rows.nth(at - 1)).toBeFocused();
+  expect(await onTop(rows.nth(at - 1))).toBe(true);
+});
+
 test('under the photo, on a phone, it stays at the top as the page scrolls', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await photoShown(page, 1);
