@@ -25,6 +25,7 @@ export const PEOPLE = {
   keyer: ['kay', 'Kay'],
   stayer: ['sty', 'Sty'],
   newcomer: ['new', 'Nia'],
+  inView: ['ivy', 'Ivy'],
   areaOwner: ['oda', 'Oda'],
   cutShort: ['ina', 'Ina'],
   coordinator: ['crd', 'Cora'],

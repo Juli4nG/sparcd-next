@@ -7,6 +7,10 @@ import { keyOf } from './keys';
 const MAX_COUNT = 999;
 
 const fullName = (s: Species) => (s.scientificName ? `${s.name} (${s.scientificName})` : s.name);
+/** On a tag's green the accent ring disappears. */
+export const chipRing = 'focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-paper';
+/** Reached with Tab, it scrolls out from under the tags that stay at the top. On what scrolls, not the panel: there the filter would scroll too. */
+export const clearOfTags = 'scroll-mt-44';
 export const chosen = (on: boolean) => (on ? 'bg-accentSoft border-accent' : 'bg-panel border-rule hover:border-ink');
 
 export function Kicker({ children }: { children: ReactNode }) {
@@ -93,7 +97,7 @@ export function SpeciesRows({ species, applied, keys, onPick, empty }: {
               onClick={() => onPick(s)}
               aria-pressed={on}
               title={fullName(s)}
-              className={`w-full h-11 flex items-center gap-2 px-2 text-left ${on ? 'bg-accentSoft' : 'hover:bg-panelHover'} ${focusRing}`}
+              className={`w-full h-11 flex items-center gap-2 px-2 text-left ${on ? 'bg-accentSoft' : 'hover:bg-panelHover'} ${clearOfTags} ${focusRing}`}
             >
               <Picture species={s} />
               <span className="flex-1 min-w-0 truncate">
@@ -136,7 +140,7 @@ export function Favorite({ species: s, on, keycap, onClick }: { species: Species
       onClick={onClick}
       aria-pressed={on}
       title={fullName(s)}
-      className={`min-w-0 h-12 flex items-center gap-2 pl-2 pr-1.5 border text-left ${chosen(on)} ${press} ${focusRing}`}
+      className={`min-w-0 h-12 flex items-center gap-2 pl-2 pr-1.5 border text-left ${chosen(on)} ${clearOfTags} ${press} ${focusRing}`}
     >
       <Picture species={s} />
       <span className="flex-1 min-w-0 flex flex-col">
@@ -155,14 +159,17 @@ export function Favorite({ species: s, on, keycap, onClick }: { species: Species
 /**
  * − and + a step at a time, or a whole number from 1 to 999 typed in. A typed number counts once,
  * on Enter or leaving the box, so typing 25 is one change; Escape puts the old number back.
+ * `inChip` sits on a tag's green and takes its text colour.
  */
 export function Stepper({ value, onChange, label, inChip }: { value: number; onChange: (n: number) => void; label: string; inChip?: boolean }) {
   const [typed, setTyped] = useState<string | null>(null);
   // Escape blurs too, and the blur must not count what was typed.
   const escaped = useRef(false);
-  const step = `${inChip ? 'w-7' : 'w-9 h-9'} grid place-items-center text-body text-ink hover:bg-paperHover disabled:text-ruleSoft disabled:hover:bg-transparent ${focusRing}`;
+  const step = `${
+    inChip ? 'w-7 hover:bg-paper/20 disabled:opacity-40' : 'w-9 h-9 text-ink hover:bg-paperHover disabled:text-ruleSoft'
+  } grid place-items-center text-body disabled:hover:bg-transparent ${inChip ? chipRing : focusRing}`;
   return (
-    <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-ruleSoft' : 'items-center border border-rule bg-panel'}`}>
+    <div role="group" aria-label={label} className={`shrink-0 flex ${inChip ? 'items-stretch border-l border-paper/40' : 'items-center border border-rule bg-panel'}`}>
       <button onClick={() => onChange(value - 1)} disabled={value <= 1} aria-label="One fewer" className={step}>
         −
       </button>
@@ -184,7 +191,7 @@ export function Stepper({ value, onChange, label, inChip }: { value: number; onC
           escaped.current = e.key === 'Escape';
           if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
         }}
-        className={`${inChip ? 'w-9' : 'w-10 h-9'} bg-transparent text-center text-body font-[600] tabular-nums text-ink ${focusRing}`}
+        className={`${inChip ? 'w-9' : 'w-10 h-9 text-ink'} bg-transparent text-center text-body font-[600] tabular-nums ${inChip ? chipRing : focusRing}`}
       />
       <button onClick={() => onChange(value + 1)} disabled={value >= MAX_COUNT} aria-label="One more" className={step}>
         +

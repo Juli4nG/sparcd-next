@@ -16,7 +16,7 @@ const EMPTY_SHA = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b
 const PHOTO_PUT = /\/Media\/([0-9a-f]{64})\//;
 
 let page: Page;
-/** 30 photos, of which 26 arrive before the tab closes. */
+/** 30 photos, of which 25 arrive before the tab closes. */
 let folder: Folder;
 /** 3 photos, none of which arrive. */
 let small: Folder;
@@ -83,8 +83,8 @@ test.afterAll(async () => {
 
 test('an upload cut short shows how many of its photos arrived, on a wide screen and a phone', async ({ browser }) => {
   test.setTimeout(120_000);
-  // The first rows are saved once 25 photos are in.
-  await cutShort(browser, folder, 26, () => expect.poll(mediaRows, { timeout: 30_000 }).toBe(25));
+  // The first rows are saved once 25 photos are in. No more than 25 go, or one arriving just then would be saved with them.
+  await cutShort(browser, folder, 25, () => expect.poll(mediaRows, { timeout: 30_000 }).toBe(25));
   // Its row is written before any photo goes.
   await cutShort(browser, small, 0, () => expect.poll(() => stored('deployments.csv'), { timeout: 30_000 }).toContain('uploading:3'));
 
