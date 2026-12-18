@@ -1,8 +1,8 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { makeFolder, type Folder } from './photos';
-import { NAME, OLD, SITE, env, offerOldData, seedOldCollection, unzip } from './oldSparcd';
+import { NAME, OLD, SITE, env, offerOldData, seedOldCollection, unzip, unzipBytes } from './oldSparcd';
 import { signIn, uploadFolder } from './tagging';
 
 // Ola uploads two photos to Next, and an old-layout collection sits in the
@@ -113,6 +113,34 @@ test("Download photo saves the full-size file under its name on the card, from N
   await expect(detail).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
+});
+
+test("Download all saves the photos the filters show as one .zip, from Next and from old SPARC'd", async () => {
+  const all = page.getByRole('button', { name: 'Download all' });
+  const zipFrom = async (button: string, clickCount = 1) => {
+    const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button }).click({ clickCount })]);
+    return { name: zip.suggestedFilename(), files: unzipBytes(readFileSync((await zip.path())!)) };
+  };
+  // A double-click's second click doesn't cancel it.
+  const whole = await zipFrom('Download all', 2);
+  expect(whole.name).toMatch(/-photos\.zip$/);
+  const names = Object.keys(whole.files);
+  expect(names).toHaveLength(4);
+  for (const name of names) expect(name).toMatch(/^.+_\d{4}-\d\d-\d\d_\d{6}_IMG_\d{4}\.JPG$/);
+  expect(whole.files[names.find((n) => n.endsWith('IMG_0101.JPG'))!]).toEqual(readFileSync(join(oldPhotos.dir, 'IMG_0001.JPG')));
+  await expect(page.getByText('4 photos downloaded')).toBeVisible();
+
+  // One can't be fetched: the rest are saved, and Try again gets it.
+  const one = (url: URL) => url.href.startsWith(OLD) && url.pathname.endsWith('IMG_0101.JPG');
+  const refuse = (route: Route) => route.abort();
+  await page.route(one, refuse);
+  expect(Object.keys((await zipFrom('Download all')).files)).toHaveLength(3);
+  await expect(page.getByText('1 of 4 photos couldn’t be downloaded')).toBeVisible();
+  await page.unroute(one, refuse);
+  const rest = await zipFrom('Try again');
+  expect(rest.name).toMatch(/-photos-rest\.zip$/);
+  expect(Object.keys(rest.files)).toHaveLength(1);
+  await expect(all).toBeEnabled();
 });
 
 test('counts independent detections by the interval, and exports both sources', async () => {

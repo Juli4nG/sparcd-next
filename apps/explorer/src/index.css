@@ -574,6 +574,10 @@ path.st.sel { stroke: var(--ink); stroke-width: 2.5; }
 .tbar > * { flex: none; }
 .backbtn { color: var(--accent); }
 .viewbtn { gap: 6px; padding: 6px 10px 6px 12px; }
+/* "Download all" at work, or what it couldn't get. */
+.tbar > .dlall { flex: 0 1 auto; }
+.dlall { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dlall .short { color: var(--warn); }
 .rowcount { position: relative; font-size: 14px; color: var(--inkMute); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
 /* Wide enough for "3 locations, 1 with matching photos", so the count changing with the filters never re-wraps the row. */
 .rowcount.locs { min-width: 240px; }
@@ -776,6 +780,7 @@ svg.effort { display: block; cursor: pointer; touch-action: pan-y; user-select: 
 .swrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 10px; font-size: 15px; }
 .pop.viewpop { width: 320px; }
 .pop.mappop { width: 240px; }
+.pop.dlpop { width: min(340px, calc(100vw - 16px)); font-size: 15px; }
 .pop.titlepop { width: min(440px, calc(100vw - 16px)); gap: 8px; }
 .tp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; min-height: 32px; }
 .bclist { list-style: none; margin: 0; padding: 0; max-height: min(340px, calc(100dvh - 300px)); overflow-y: auto; overscroll-behavior: contain; }

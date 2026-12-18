@@ -89,6 +89,9 @@ function picturesOf(session: Session): Pictures {
   return current;
 }
 
+/** A link to a stored file, by `originalOf`, signed now. */
+export const signed = (session: Session, key: string): Promise<string> => picturesOf(session).io.presign(key);
+
 const queueOf = (session: Session, job: string) => (isOldPhotoKey(job) ? picturesOf(session).old : picturesOf(session).queue);
 
 export type ThumbState = { thumb: Thumb | null; failed: boolean };

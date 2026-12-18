@@ -6,13 +6,9 @@ import { downloadName, isCrossOrigin, saveFrom } from '@/lib/download';
 import { fmtN, formatPosition } from '@/lib/format';
 import { originalOf, thumbJob, useFreshUrl, useThumb, viewJob } from '@/lib/thumbs';
 import { useStore } from '@/store';
+import { DOWNLOAD_ICON } from './icons';
 
 const FOCUSABLE = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
-const DOWNLOAD_ICON = (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" />
-  </svg>
-);
 /** The video's seek bar takes the arrows. */
 const onSeekBar = (t: EventTarget | null) => t instanceof Element && !!t.closest('[role=slider]');
 
