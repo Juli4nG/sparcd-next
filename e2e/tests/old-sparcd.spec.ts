@@ -18,6 +18,15 @@ let oldPhotos: Folder;
 const sidebar = () => page.getByTestId('old-sparcd');
 const photoCount = () => page.locator('.rowcount');
 
+/** Saved from either storage, a photo is the card's image without its EXIF, where cameras and old SPARC'd put the position. */
+function isPhotoWithoutCameraData(saved: Buffer, onCard: string) {
+  const card = readFileSync(onCard);
+  expect(card.includes('Exif')).toBe(true);
+  expect(saved.includes('Exif')).toBe(false);
+  expect(saved.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  expect(saved.subarray(-2000)).toEqual(card.subarray(-2000));
+}
+
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(120_000);
   page = await browser.newPage();
@@ -101,15 +110,23 @@ test("Download photo saves the full-size file under its name on the card, from N
   const [fromNext] = await Promise.all([page.waitForEvent('download'), save.click()]);
   expect(fromNext.suggestedFilename()).toBe('IMG_0002.JPG');
   expect(fromNext.url()).toBe(new URL(href, page.url()).href);
-  expect(readFileSync((await fromNext.path())!).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  isPhotoWithoutCameraData(readFileSync((await fromNext.path())!), join(folder.dir, 'IMG_0002.JPG'));
 
-  // An old photo is on the old server's origin, where the browser would open it instead: it is fetched and saved.
+  // An old photo is shown, opened and saved from a copy held here without its camera data: nothing on the page links to
+  // the old server's file.
   await show('IMG_0101.JPG');
-  await expect(save).toHaveAttribute('href', (await open.getAttribute('href'))!);
-  expect(await save.getAttribute('href')).toMatch(new RegExp(`^${OLD}/`));
+  const held = (await open.getAttribute('href'))!;
+  expect(held).toMatch(/^blob:/);
+  await expect(save).toHaveAttribute('href', held);
+  await expect(detail.locator('img.full')).toHaveAttribute('src', held);
+  expect(await page.content()).not.toContain(`${OLD}/`);
+  isPhotoWithoutCameraData(Buffer.from(await page.evaluate(async (url) => [...new Uint8Array(await (await fetch(url)).arrayBuffer())], held)), join(oldPhotos.dir, 'IMG_0001.JPG'));
+  const [whole] = await Promise.all([page.context().waitForEvent('page'), open.click()]);
+  await expect.poll(() => whole.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(800);
+  await whole.close();
   const [fromOld] = await Promise.all([page.waitForEvent('download'), save.click()]);
   expect(fromOld.suggestedFilename()).toBe('IMG_0101.JPG');
-  expect(readFileSync((await fromOld.path())!)).toEqual(readFileSync(join(oldPhotos.dir, 'IMG_0001.JPG')));
+  isPhotoWithoutCameraData(readFileSync((await fromOld.path())!), join(oldPhotos.dir, 'IMG_0001.JPG'));
   await expect(detail).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
@@ -127,7 +144,8 @@ test("Download all saves the photos the filters show as one .zip, from Next and 
   const names = Object.keys(whole.files);
   expect(names).toHaveLength(4);
   for (const name of names) expect(name).toMatch(/^.+_\d{4}-\d\d-\d\d_\d{6}_IMG_\d{4}\.JPG$/);
-  expect(whole.files[names.find((n) => n.endsWith('IMG_0101.JPG'))!]).toEqual(readFileSync(join(oldPhotos.dir, 'IMG_0001.JPG')));
+  isPhotoWithoutCameraData(whole.files[names.find((n) => n.endsWith('IMG_0101.JPG'))!], join(oldPhotos.dir, 'IMG_0001.JPG'));
+  for (const name of names) expect(whole.files[name].includes('Exif'), name).toBe(false);
   await expect(page.getByText('4 photos downloaded')).toBeVisible();
 
   // One can't be fetched: the rest are saved, and Try again gets it.

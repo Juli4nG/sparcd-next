@@ -2,11 +2,11 @@
 
 import { create } from 'zustand';
 import type { Session } from '@sparcd/bucket';
-import { RETRY_MS } from '@/data';
-import { isOldPhotoKey, useOld } from '@/old/state';
+import { isOldPhotoKey, oldFile, useOld } from '@/old/state';
 import { useStore } from '@/store';
 import { saveBlob } from './download';
 import { plural } from './format';
+import { retrying } from './retry';
 import { signed } from './thumbs';
 import { zipPhotos, type ZipItem } from './zipPhotos';
 
@@ -36,21 +36,15 @@ useOld.subscribe((s, before) => {
   if (s.server !== before.server && useDownloadAll.getState().run?.items.some((i) => isOldPhotoKey(i.key))) drop();
 });
 
-/** Null for a file that isn't there, which trying again won't change. */
-async function read(session: Session, key: string, signal: AbortSignal): Promise<Uint8Array | null> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const res = await fetch(await signed(session, key), { signal });
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`GET ${res.status}`);
-      return new Uint8Array(await res.arrayBuffer());
-    } catch (err) {
-      if (signal.aborted || attempt === RETRY_MS.length) throw err;
-      await new Promise((resolve) => setTimeout(resolve, RETRY_MS[attempt]));
-      signal.throwIfAborted();
-    }
-  }
-}
+/** A stored file, an old one without its camera data; null for one there's nothing to save of, which trying again won't change. */
+const read = (session: Session, key: string, signal: AbortSignal): Promise<Uint8Array | null> =>
+  retrying(signal, async () => {
+    if (isOldPhotoKey(key)) return oldFile(key, signal);
+    const res = await fetch(await signed(session, key), { signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`GET ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  });
 
 /** Cancel can come up under the second click of a double-click. */
 const SECOND_CLICK_MS = 700;

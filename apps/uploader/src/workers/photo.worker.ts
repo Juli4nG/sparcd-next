@@ -1,7 +1,6 @@
 import exifr from 'exifr';
-import { mp4Time, stripMp4 } from '../send/mp4';
+import { mp4Time, stripJpeg, stripMp4 } from '@sparcd/bucket/clean';
 import { isVideo } from '../send/scan';
-import { stripJpeg } from '../send/stripJpeg';
 
 export type ReadResult = {
   sha256: string;

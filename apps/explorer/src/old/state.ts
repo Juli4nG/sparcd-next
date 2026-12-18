@@ -10,7 +10,8 @@ import type { Thumb } from '@/data';
 import { useStore } from '@/store';
 import { forgetAll, keepThumb, keptThumb, keptUploads } from './cache';
 import { assemble, converter, keptOf, listCollections, loadCollections, uploadId, type Collection } from './load';
-import { isRefusal, OldServer } from './server';
+import { isRefusal, OldError, OldServer } from './server';
+import { withoutCameraData } from './strip';
 import { dataUrl, decodes, oldThumbnail, shrink } from './thumbs';
 
 const LOGIN_KEY = 'sparcd-next.old-sparcd';
@@ -336,15 +337,23 @@ function photoOf(m: RegExpExecArray): { server: OldServer; bucket: string; key: 
   return { server, bucket: m[3], key: m[4] };
 }
 
-/** A link to an old photo for an `<img>`, or null when `key` isn't an old photo's. Refused once its session has ended. */
-export function presignOld(key: string): Promise<string> | null {
-  const m = PHOTO_KEY.exec(key);
-  if (!m || m[1]) return null;
+/**
+ * An old photo or video, by `oldPhotoKey`, to show or save: always without its camera data, so no link to the stored file
+ * leaves this folder. Null when it isn't there, or its camera data can't be taken out. Throws once its session has ended.
+ */
+export async function oldFile(key: string, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer> | null> {
+  const { server, bucket, key: object } = photoOf(PHOTO_KEY.exec(key)!);
+  let file: ArrayBuffer;
   try {
-    const { server, bucket, key: object } = photoOf(m);
-    return server.presign(bucket, object);
+    file = await (await server.photo(bucket, object, signal)).arrayBuffer();
   } catch (err) {
-    return Promise.reject(err);
+    if (err instanceof OldError && err.status === 404) return null;
+    throw err;
+  }
+  try {
+    return withoutCameraData(file);
+  } catch {
+    return null;
   }
 }
 

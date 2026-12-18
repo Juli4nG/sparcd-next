@@ -15,7 +15,7 @@ export function downloadName(photo: Pick<Photo, 'fileName' | 'mediaID' | 'origin
   return photo.fileName || photo.mediaID + (/\.[^./]+$/.exec(photo.original)?.[0] ?? '');
 }
 
-/** Chromium ignores a download name on a link to another origin, as old SPARC'd photos are, and opens the file instead. */
+/** Chromium ignores a download name on a link to another origin, as storage with no gate is, and opens the file instead. */
 export const isCrossOrigin = (url: string) => new URL(url, location.href).origin !== location.origin;
 
 /** Fetches a file and saves it under `name`. */

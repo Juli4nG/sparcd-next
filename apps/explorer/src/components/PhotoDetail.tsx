@@ -4,7 +4,8 @@ import { VideoPlayer } from '@sparcd/auth-ui';
 import { formatTimestamp24, type Model } from '@/data';
 import { downloadName, isCrossOrigin, saveFrom } from '@/lib/download';
 import { fmtN, formatPosition } from '@/lib/format';
-import { originalOf, thumbJob, useFreshUrl, useThumb, viewJob } from '@/lib/thumbs';
+import { originalOf, thumbJob, useOriginal, useThumb, viewJob } from '@/lib/thumbs';
+import { isOldPhotoKey } from '@/old/state';
 import { useStore } from '@/store';
 import { DOWNLOAD_ICON } from './icons';
 
@@ -40,10 +41,10 @@ export function PhotoDetail({
   // The thumbnail shows at once, ahead of every grid tile; the larger view replaces it once it arrives.
   const { thumb, failed } = useThumb(photo.video ? null : thumbJob(model, i), -2);
   const { thumb: view } = useThumb(photo.video ? null : viewJob(model, i), -1);
-  const full = view?.url ?? null;
-  // A link that outlives the panel's first minutes: Open full size, Download and the video.
+  // A link that outlives the panel's first minutes: Open full size, Download and the video, and an old photo's larger view.
   const key = originalOf(model, i);
-  const link = useFreshUrl(key);
+  const { url: link, failed: gone } = useOriginal(key);
+  const full = isOldPhotoKey(key) ? link : (view?.url ?? null);
   const [loaded, setLoaded] = useState<string | null>(null);
   const showToast = useStore((s) => s.showToast);
   const name = downloadName(photo);
@@ -148,8 +149,11 @@ export function PhotoDetail({
       <div ref={card} className="detail-card" onKeyDown={trap}>
         <div className="detail-img" data-photo={i}>
           {photo.video ? (
-            // A link signed again while it plays keeps its place: the player carries on where it was.
-            link && <VideoPlayer key={key} src={link} label={`Video ${photo.fileName}`} />
+            <>
+              {/* A link signed again while it plays keeps its place: the player carries on where it was. */}
+              {link && <VideoPlayer key={key} src={link} label={`Video ${photo.fileName}`} />}
+              {!link && isOldPhotoKey(key) && <span className="noprev">{gone ? 'This video could not be shown' : 'Loading…'}</span>}
+            </>
           ) : (
             <>
               {thumb && <img className="under" src={thumb.url} alt="" />}

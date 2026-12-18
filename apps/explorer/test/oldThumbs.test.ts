@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HEAD_BYTES, exifThumbnail, oldThumbnail, type ThumbSource } from '../src/old/thumbs';
 
-const THUMB = Uint8Array.of(0xff, 0xd8, 1, 2, 3, 4, 0xff, 0xd9);
+const THUMB = Uint8Array.of(0xff, 0xd8, 0xff, 0xda, 0, 2, 1, 2, 3, 4, 0xff, 0xd9);
 
 /** A JPEG whose APP1 holds EXIF with IFD0 and, unless `ifd1` is false, an IFD1 pointing at `thumb`. */
 function jpeg(thumb: Uint8Array, { little = true, ifd1 = true, jfif = false } = {}): Uint8Array {

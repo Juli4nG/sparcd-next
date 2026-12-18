@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stripJpeg } from '../src/send/stripJpeg';
+import { stripJpeg } from '../src/clean';
 
 const seg = (marker: number, payload: string) => {
   const body = new TextEncoder().encode(payload);

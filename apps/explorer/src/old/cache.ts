@@ -45,11 +45,11 @@ let opened: Promise<IDBDatabase | null> | null = null;
 function db(): Promise<IDBDatabase | null> {
   opened ??= new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB, 3);
+      const req = indexedDB.open(DB, 4);
       req.onupgradeneeded = () => {
         const d = req.result;
         for (const name of [OBJECTS, UPLOADS]) if (!d.objectStoreNames.contains(name)) d.createObjectStore(name);
-        // Version 2 kept thumbnails with no time to let the oldest go by.
+        // Version 2 kept thumbnails with no time to let the oldest go by; version 3, some with camera data in them.
         if (d.objectStoreNames.contains(THUMBS)) d.deleteObjectStore(THUMBS);
         d.createObjectStore(THUMBS).createIndex(BY_AGE, 'at');
       };
