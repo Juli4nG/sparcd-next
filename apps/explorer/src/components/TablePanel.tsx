@@ -36,11 +36,15 @@ import {
   type Flag,
   type TableContext,
 } from '@/lib/tables';
+import { originalOf } from '@/lib/thumbs';
 import { useTableView } from '@/lib/useTableView';
+import { zipItems } from '@/lib/zipPhotos';
+import { useOld } from '@/old/state';
 import { useStore, type PhotoLayout, type TableView } from '@/store';
 import { DataChecksPanel } from './DataChecks';
 import { PeopleCell, FlagTags } from './LocationCells';
 import { DataTable } from './DataTable';
+import { DownloadAll } from './DownloadAll';
 import { PhotoGrid } from './PhotoGrid';
 import { Seg } from './Popover';
 import { Tip, type TipAt } from './Tip';
@@ -247,6 +251,9 @@ export function TablePanel() {
   const openDetail = (row: PhotoRow, from: HTMLElement | null) => {
     setDetail({ model, order: photoOrder.map((r) => r.photo), index: photoOrder.indexOf(row), from });
   };
+  // Signed out of old SPARC'd, in this tab or another: its photos go from the panel too.
+  const oldServer = useOld((s) => s.server);
+  useEffect(() => setDetail((d) => (d?.model.people.some((p) => p.old) ? null : d)), [oldServer]);
   const closeDetail = () => {
     detail?.from?.focus({ preventScroll: true });
     setDetail(null);
@@ -571,6 +578,14 @@ export function TablePanel() {
                   </span>
                 ))}
           </span>
+          {now.view === 'photos' && (
+            <DownloadAll
+              // None while the list is still catching up with the filters.
+              count={updating ? 0 : photoOrder.length}
+              items={() => zipItems(model, photoOrder.map((r) => r.photo), (photo) => originalOf(model, photo))}
+              base={() => csvFileName(model.people.map((c) => c.name), 'photos', new Date(), 'zip').replace('.zip', '')}
+            />
+          )}
           {now.view !== 'charts' && (
             <ViewMenu
               title={view === 'species' ? 'Species' : view === 'photos' ? 'Photos list' : 'Locations'}

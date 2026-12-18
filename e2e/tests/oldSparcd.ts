@@ -87,8 +87,11 @@ export async function offerOldData(p: Page) {
 }
 
 /** The files of a zip, as text. */
-export function unzip(zip: Buffer): Record<string, string> {
-  const files: Record<string, string> = {};
+export const unzip = (zip: Buffer): Record<string, string> =>
+  Object.fromEntries(Object.entries(unzipBytes(zip)).map(([name, bytes]) => [name, bytes.toString('utf8')]));
+
+export function unzipBytes(zip: Buffer): Record<string, Buffer> {
+  const files: Record<string, Buffer> = {};
   const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   let at = zip.readUInt32LE(end + 16);
   for (let n = zip.readUInt16LE(end + 10); n > 0; n--) {
@@ -97,7 +100,7 @@ export function unzip(zip: Buffer): Record<string, string> {
     const local = zip.readUInt32LE(at + 42);
     const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
     const data = zip.subarray(start, start + size);
-    files[name] = (method === 8 ? inflateRawSync(data) : data).toString('utf8');
+    files[name] = method === 8 ? inflateRawSync(data) : data;
     at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
   return files;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOT_CLEANED, mp4Time, stripMp4 } from '../src/send/mp4';
+import { NOT_CLEANED, mp4Time, stripMp4 } from '../src/clean';
 
 const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 const cat = (...parts: Uint8Array[]) => {

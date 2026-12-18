@@ -28,9 +28,6 @@ export type Read = { text: string; etag: string } | 'same' | null;
  */
 const LIST_MS = 30_000;
 
-/** How long a photo link works. Signed on the hour, so it has an hour left at least. */
-const LINK_SECONDS = 7200;
-
 const encode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const XML_ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 const xmlValues = (xml: string, tag: string): string[] =>
@@ -131,19 +128,12 @@ export class OldServer {
   }
 
   /**
-   * A link to an object for an `<img>` or a fetch. Signed as of the hour, so
-   * within it the link is the same and the browser reuses what it fetched.
+   * A photo, or with `range` part of it, as stored: with its camera data, so the browser's cache never keeps it. Signed in
+   * the link, which a browser asks for without a preflight.
    */
-  async presign(bucket: string, key: string): Promise<string> {
-    const url = new URL(this.url(bucket, key));
-    url.searchParams.set('X-Amz-Expires', String(LINK_SECONDS));
-    const datetime = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString().replace(/[:-]|\.\d{3}/g, '');
-    return (await this.aws.sign(url.toString(), { method: 'GET', aws: { signQuery: true, datetime } })).url;
-  }
-
-  /** A photo, or with `range` part of it, by its `presign` link so the browser's cache serves the `<img>` too. */
   async photo(bucket: string, key: string, signal: AbortSignal, range?: string): Promise<Response> {
-    const res = await fetch(await this.presign(bucket, key), { signal: AbortSignal.any([this.session, signal]), headers: range ? { range } : {} });
+    const { url } = await this.aws.sign(this.url(bucket, key), { method: 'GET', aws: { signQuery: true } });
+    const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([this.session, signal]), headers: range ? { range } : {} });
     if (!res.ok) {
       await res.body?.cancel();
       throw new OldError(res.status);

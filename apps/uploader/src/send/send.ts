@@ -14,7 +14,7 @@ import {
 } from '@sparcd/bucket';
 import type { ReadResult } from '../workers/photo.worker';
 import { byteBudget } from './budget';
-import { NOT_CLEANED } from './mp4';
+import { NOT_CLEANED } from '@sparcd/bucket/clean';
 import { keysOf, mediaRow, planSend, toPhotos, uploadDeployments, type Photo, type PhotoKeys, type UploadSave } from './photos';
 import { createPool, type Pool } from './pool';
 import { openShards, type Shards } from './shards';

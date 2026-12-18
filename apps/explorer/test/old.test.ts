@@ -760,17 +760,14 @@ describe("the old storage's server", () => {
     timeout.mockRestore();
   });
 
-  it('signs a photo link the same all hour, so the browser reuses what it fetched', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+  it("asks for a photo by a signed link, and the browser's cache keeps none of it", async () => {
+    const fetched = vi.fn(async (_url: string, _init: RequestInit) => new Response('a photo'));
+    vi.stubGlobal('fetch', fetched);
     const server = new OldServer('https://old.example.org', 'oldlogin', 'oldpass', new AbortController().signal);
-    const at = async (time: string) => {
-      vi.setSystemTime(new Date(time));
-      return server.presign('sparcd-x', 'Collections/a.jpg');
-    };
-    const early = await at('2026-03-01T10:05:00Z');
-    expect(await at('2026-03-01T10:55:00Z')).toBe(early);
-    expect(await at('2026-03-01T11:01:00Z')).not.toBe(early);
-    expect(early).toContain('X-Amz-Date=20260301T100000Z');
+    await server.photo('sparcd-x', 'Collections/a.jpg', new AbortController().signal, 'bytes=0-9');
+    const [url, init] = fetched.mock.calls[0];
+    expect(url).toMatch(/^https:\/\/old\.example\.org\/sparcd-x\/Collections\/a\.jpg\?.*X-Amz-Signature=/);
+    expect(init).toMatchObject({ cache: 'no-store', headers: { range: 'bytes=0-9' } });
   });
 });
 

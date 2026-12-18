@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { thumbKey, viewKey, type Session } from '@sparcd/bucket';
 import { THUMBS_KEPT, ThumbCache, ThumbQueue, keepSigned, loadPicture, type Model, type Thumb, type ThumbIo, type ThumbRequest } from '@/data';
-import { isOldPhotoKey, oldPhotoKey, oldThumb, oldThumbKey, presignOld, useOld } from '@/old/state';
+import { isOldPhotoKey, oldFile, oldPhotoKey, oldThumb, oldThumbKey, useOld } from '@/old/state';
 import { useStore } from '@/store';
+import { retrying } from './retry';
 
 /** A stored file as one key: `bucket/object key`, or an old photo's `oldPhotoKey`. */
 function stored(model: Model, photo: number, key: string): string {
@@ -13,20 +14,20 @@ function stored(model: Model, photo: number, key: string): string {
 }
 
 export const originalOf = (model: Model, photo: number) => stored(model, photo, model.photos[photo].original);
-// The old storage has no smaller pictures: a grid tile is made from the original, and the detail shows the original.
+// The old storage has no smaller pictures: a grid tile is made from the original, and the detail shows the original (`useOriginal`).
 const isOld = (model: Model, photo: number) => model.people[model.photos[photo].person].old;
 export const thumbJob = (model: Model, photo: number) => {
   const { mediaID, original } = model.photos[photo];
   return isOld(model, photo) ? oldThumbKey(model.people[model.photos[photo].person].bucket, original) : stored(model, photo, thumbKey(mediaID));
 };
 export const viewJob = (model: Model, photo: number) =>
-  isOld(model, photo) ? originalOf(model, photo) : stored(model, photo, viewKey(model.photos[photo].mediaID));
+  isOld(model, photo) ? null : stored(model, photo, viewKey(model.photos[photo].mediaID));
 
 function browserIo(session: Session): ThumbIo {
   return {
     presign: (key) => {
       const slash = key.indexOf('/');
-      return presignOld(key) ?? session.bucket.other(key.slice(0, slash)).presignGet(key.slice(slash + 1), { hourStable: true });
+      return session.bucket.other(key.slice(0, slash)).presignGet(key.slice(slash + 1), { hourStable: true });
     },
     preload: (url, signal) =>
       new Promise((resolve, reject) => {
@@ -83,11 +84,14 @@ function picturesOf(session: Session): Pictures {
       session,
       io,
       queue: new ThumbQueue(load, new ThumbCache(THUMBS_KEPT)),
-      old: new ThumbQueue((key, signal) => (key.startsWith('old-thumb:') ? oldThumb(key, signal) : load(key, signal)), new ThumbCache(THUMBS_KEPT), OLD_IN_FLIGHT),
+      old: new ThumbQueue(oldThumb, new ThumbCache(THUMBS_KEPT), OLD_IN_FLIGHT),
     };
   }
   return current;
 }
+
+/** A link to one of Next's stored files, by `originalOf`, signed now. */
+export const signed = (session: Session, key: string): Promise<string> => picturesOf(session).io.presign(key);
 
 const queueOf = (session: Session, job: string) => (isOldPhotoKey(job) ? picturesOf(session).old : picturesOf(session).queue);
 
@@ -121,25 +125,53 @@ export function useThumb(job: string | null, priority: number): ThumbState {
   return { thumb: (job && queueOf(session, job).cache.peek(job)) || null, failed: false };
 }
 
+/** Links opened in a tab of their own, which may reload or save them after the panel has moved on: never let go. */
+const opened = new Set<string>();
+export const keepLink = (url: string) => void opened.add(url);
+
+/** An old file as a link to the copy held here, let go when stopped; null when there's none to show. */
+function heldOld(key: string, onUrl: (url: string | null) => void): () => void {
+  const stop = new AbortController();
+  let url: string | null = null;
+  retrying(stop.signal, () => oldFile(key, stop.signal))
+    .catch(() => null)
+    .then((file) => {
+      if (stop.signal.aborted) return;
+      url = file && URL.createObjectURL(new Blob([file], { type: file[0] === 0xff ? 'image/jpeg' : 'video/mp4' }));
+      onUrl(url);
+    });
+  return () => {
+    stop.abort();
+    if (url && !opened.has(url)) URL.revokeObjectURL(url);
+  };
+}
+
 /**
- * A signed link to a stored original that stays usable while it is shown:
- * signed again before it expires, and when the page comes back after it has.
+ * A link to an original that stays usable while it is shown; null until there is one. One of Next's is signed again
+ * before it expires, and when the page comes back after it has. `failed` when an old one can't be shown.
  */
-export function useFreshUrl(key: string): string | null {
+export function useOriginal(key: string): { url: string | null; failed: boolean } {
   const session = useStore((s) => s.session)!;
-  const [state, setState] = useState<{ key: string; url: string } | null>(null);
-  useEffect(
-    () =>
-      keepSigned(picturesOf(session).io, key, (url) => setState({ key, url }), (check) => {
-        const onVisible = () => document.visibilityState === 'visible' && check();
-        document.addEventListener('visibilitychange', onVisible);
-        window.addEventListener('focus', check);
-        return () => {
-          document.removeEventListener('visibilitychange', onVisible);
-          window.removeEventListener('focus', check);
-        };
-      }),
-    [session, key],
-  );
-  return state?.key === key ? state.url : null;
+  const [state, setState] = useState<{ key: string; url: string | null } | null>(null);
+  useEffect(() => {
+    const onUrl = (url: string | null) => setState({ key, url });
+    if (isOldPhotoKey(key)) {
+      const stop = heldOld(key, onUrl);
+      return () => {
+        stop();
+        // Back on this photo before the next one's link is in, it would show this one, let go.
+        setState(null);
+      };
+    }
+    return keepSigned(picturesOf(session).io, key, onUrl, (check) => {
+      const onVisible = () => document.visibilityState === 'visible' && check();
+      document.addEventListener('visibilitychange', onVisible);
+      window.addEventListener('focus', check);
+      return () => {
+        document.removeEventListener('visibilitychange', onVisible);
+        window.removeEventListener('focus', check);
+      };
+    });
+  }, [session, key]);
+  return state?.key === key ? { url: state.url, failed: !state.url } : { url: null, failed: false };
 }

@@ -776,6 +776,7 @@ svg.effort { display: block; cursor: pointer; touch-action: pan-y; user-select: 
 .swrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 10px; font-size: 15px; }
 .pop.viewpop { width: 320px; }
 .pop.mappop { width: 240px; }
+.pop.dlpop { width: min(340px, calc(100vw - 16px)); font-size: 15px; }
 .pop.titlepop { width: min(440px, calc(100vw - 16px)); gap: 8px; }
 .tp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; min-height: 32px; }
 .bclist { list-style: none; margin: 0; padding: 0; max-height: min(340px, calc(100dvh - 300px)); overflow-y: auto; overscroll-behavior: contain; }
@@ -823,6 +824,11 @@ svg.effort { display: block; cursor: pointer; touch-action: pan-y; user-select: 
   box-shadow: 0 6px 20px var(--shadow); font-size: 15px; white-space: nowrap;
 }
 .app[data-side='hidden'] ~ .toast { left: 50%; max-width: calc(100vw - 32px); }
+/* "Download all" stays until it's over: under popovers and the open photo, with toasts above it and room to scroll past it. */
+.toast.dlrun { z-index: 55; gap: 8px; width: max-content; font-variant-numeric: tabular-nums; }
+.toast.dlrun span { margin-right: 6px; white-space: normal; }
+.dlrun ~ .toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+.app:has(~ .dlrun) .tables { padding-bottom: 92px; }
 .toast button { min-height: 34px; padding: 3px 14px; border: 0; border-radius: 0; background: color-mix(in srgb, var(--paper) 18%, transparent); color: inherit; font-weight: 500; }
 .toast button:focus-visible { outline-color: var(--paper); }
 

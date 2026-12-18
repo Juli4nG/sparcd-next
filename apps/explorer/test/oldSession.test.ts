@@ -12,8 +12,8 @@ import {
   followOtherTabs,
   isOldPhotoKey,
   loadOld,
+  oldFile,
   oldPhotoKey,
-  presignOld,
   restoreOld,
   signInOld,
   signOutOld,
@@ -233,17 +233,16 @@ describe("the old SPARC'd login", () => {
     expect(kept('uploads')).toBe(0);
   });
 
-  it('signs no photo of an earlier sign-in, even for the same login again', async () => {
+  it('reads no photo of an earlier sign-in, even for the same login again', async () => {
     oldStorage();
+    const { signal } = new AbortController();
     await signInOld(ENDPOINT, 'oldlogin', 'oldpass');
     const before = oldPhotoKey(BUCKET, 'Collections/a.jpg');
     expect(isOldPhotoKey(before)).toBe(true);
-    expect(await presignOld(before)).toMatch(/^https:\/\/old\.example\.org\/sparcd-.*X-Amz-Signature=/);
     signOutOld();
     await signInOld(ENDPOINT, 'oldlogin', 'oldpass');
     expect(oldPhotoKey(BUCKET, 'Collections/a.jpg')).not.toBe(before);
-    await expect(presignOld(before)!).rejects.toThrow();
-    expect(presignOld('sparcd-next-ana/Media/abc/thumb.jpg')).toBeNull();
+    await expect(oldFile(before, signal)).rejects.toThrow('Signed out');
   });
 });
 

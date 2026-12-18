@@ -1,8 +1,8 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { makeFolder, type Folder } from './photos';
-import { NAME, OLD, SITE, env, offerOldData, seedOldCollection, unzip } from './oldSparcd';
+import { NAME, OLD, SITE, env, offerOldData, seedOldCollection, unzip, unzipBytes } from './oldSparcd';
 import { signIn, uploadFolder } from './tagging';
 
 // Ola uploads two photos to Next, and an old-layout collection sits in the
@@ -17,6 +17,15 @@ let oldPhotos: Folder;
 
 const sidebar = () => page.getByTestId('old-sparcd');
 const photoCount = () => page.locator('.rowcount');
+
+/** Saved from either storage, a photo is the card's image without its EXIF, where cameras and old SPARC'd put the position. */
+function isPhotoWithoutCameraData(saved: Buffer, onCard: string) {
+  const card = readFileSync(onCard);
+  expect(card.includes('Exif')).toBe(true);
+  expect(saved.includes('Exif')).toBe(false);
+  expect(saved.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  expect(saved.subarray(-2000)).toEqual(card.subarray(-2000));
+}
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(120_000);
@@ -101,18 +110,80 @@ test("Download photo saves the full-size file under its name on the card, from N
   const [fromNext] = await Promise.all([page.waitForEvent('download'), save.click()]);
   expect(fromNext.suggestedFilename()).toBe('IMG_0002.JPG');
   expect(fromNext.url()).toBe(new URL(href, page.url()).href);
-  expect(readFileSync((await fromNext.path())!).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  isPhotoWithoutCameraData(readFileSync((await fromNext.path())!), join(folder.dir, 'IMG_0002.JPG'));
 
-  // An old photo is on the old server's origin, where the browser would open it instead: it is fetched and saved.
+  // An old photo is shown, opened and saved from a copy held here without its camera data: nothing on the page links to
+  // the old server's file.
   await show('IMG_0101.JPG');
-  await expect(save).toHaveAttribute('href', (await open.getAttribute('href'))!);
-  expect(await save.getAttribute('href')).toMatch(new RegExp(`^${OLD}/`));
+  // Away and straight back: the copy let go on the way isn't shown again.
+  await detail.getByRole('button', { name: 'Next photo' }).click();
+  await detail.getByRole('button', { name: 'Previous photo' }).click();
+  await expect(fileName).toHaveText('IMG_0101.JPG');
+  await expect(detail.locator('img.full.on')).toBeVisible();
+  const held = (await open.getAttribute('href'))!;
+  expect(held).toMatch(/^blob:/);
+  await expect(save).toHaveAttribute('href', held);
+  await expect(detail.locator('img.full')).toHaveAttribute('src', held);
+  expect(await page.content()).not.toContain(`${OLD}/`);
+  isPhotoWithoutCameraData(Buffer.from(await page.evaluate(async (url) => [...new Uint8Array(await (await fetch(url)).arrayBuffer())], held)), join(oldPhotos.dir, 'IMG_0001.JPG'));
+  const [whole] = await Promise.all([page.context().waitForEvent('page'), open.click()]);
+  const width = () => whole.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth);
+  await expect.poll(width).toBe(800);
   const [fromOld] = await Promise.all([page.waitForEvent('download'), save.click()]);
   expect(fromOld.suggestedFilename()).toBe('IMG_0101.JPG');
-  expect(readFileSync((await fromOld.path())!)).toEqual(readFileSync(join(oldPhotos.dir, 'IMG_0001.JPG')));
+  isPhotoWithoutCameraData(readFileSync((await fromOld.path())!), join(oldPhotos.dir, 'IMG_0001.JPG'));
   await expect(detail).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
+  // The photo in its own tab is still there after the panel has gone.
+  await whole.reload();
+  await expect.poll(width).toBe(800);
+  await whole.close();
+});
+
+test("Download all saves the photos the filters show as one .zip, from Next and from old SPARC'd", async () => {
+  const all = page.getByRole('button', { name: 'Download all' });
+  const zipFrom = async (button: string, clickCount = 1) => {
+    const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button }).click({ clickCount })]);
+    return { name: zip.suggestedFilename(), files: unzipBytes(readFileSync((await zip.path())!)) };
+  };
+  // A double-click's second click doesn't cancel it.
+  const whole = await zipFrom('Download all', 2);
+  expect(whole.name).toMatch(/-photos\.zip$/);
+  const names = Object.keys(whole.files);
+  expect(names).toHaveLength(4);
+  for (const name of names) expect(name).toMatch(/^.+_\d{4}-\d\d-\d\d_\d{6}_IMG_\d{4}\.JPG$/);
+  isPhotoWithoutCameraData(whole.files[names.find((n) => n.endsWith('IMG_0101.JPG'))!], join(oldPhotos.dir, 'IMG_0001.JPG'));
+  for (const name of names) expect(whole.files[name].includes('Exif'), name).toBe(false);
+  await expect(page.getByText('4 photos downloaded')).toBeVisible();
+
+  // One can't be fetched: the rest are saved, and Try again gets it.
+  const one = (url: URL) => url.href.startsWith(OLD) && url.pathname.endsWith('IMG_0101.JPG');
+  const refuse = (route: Route) => route.abort();
+  await page.route(one, refuse);
+  expect(Object.keys((await zipFrom('Download all')).files)).toHaveLength(3);
+  await expect(page.getByText('1 of 4 photos couldn’t be downloaded')).toBeVisible();
+  await page.unroute(one, refuse);
+  const rest = await zipFrom('Try again');
+  expect(rest.name).toMatch(/-photos-rest\.zip$/);
+  expect(Object.keys(rest.files)).toHaveLength(1);
+  await expect(all).toBeEnabled();
+
+  // At work, it shows on the other tables too, until it's done or cancelled.
+  const hold = () => {};
+  await page.route(one, hold);
+  await all.click();
+  await expect(all).toBeDisabled();
+  await page.getByRole('tab', { name: 'Species' }).click();
+  const progress = page.getByRole('progressbar', { name: 'Downloading photos' });
+  await expect(progress).toBeInViewport();
+  await page.getByRole('tab', { name: 'Photos' }).click();
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Cancel' }).click({ timeout: 500 });
+    await expect(progress).toHaveCount(0, { timeout: 500 });
+  }).toPass();
+  await expect(all).toBeEnabled();
+  await page.unroute(one, hold);
 });
 
 test('counts independent detections by the interval, and exports both sources', async () => {
