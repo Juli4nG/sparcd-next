@@ -52,8 +52,38 @@ describe('guessFromFolder', () => {
     expect(guessFromFolder('WHE19_00.00.26_1.images', sites)).toEqual({ site: sites[0], date: undefined });
   });
 
-  it('guesses nothing from a folder that is not named that way', () => {
-    for (const name of ['', 'DCIM', '100CUDDY', 'WHE19_9.28.26_119.images', 'WHE19_09.28.2026_119', 'WHE19-09.28.26', '_09.28.26_1'])
-      expect(guessFromFolder(name, sites)).toEqual({});
+  it('reads the date with one digit, four-digit years and other separators', () => {
+    for (const name of ['WHE19_9.8.26_119.images', 'WHE19_09.8.26_119', 'WHE19_9.08.2026_119.images', 'WHE19.09.08.26_119.images', 'WHE19 09.08.26 119.images', 'WHE19-09-08-26.images', 'WHE19_09_08_26'])
+      expect(guessFromFolder(name, sites), name).toEqual({ site: sites[0], date: '2026-09-08' });
+  });
+
+  it('reads a date after other words', () => {
+    expect(guessFromFolder('WHE19_North_Gate_09.28.26_119.images', sites)).toEqual({ site: sites[0], date: '2026-09-28' });
+    expect(guessFromFolder('North gate 09.28.26', sites)).toEqual({ site: undefined, date: '2026-09-28' });
+  });
+
+  it('takes the latest day when a number beside the date makes a second one', () => {
+    expect(guessFromFolder('WHE19-1-05-12-26.119', sites).date).toBe('2026-05-12');
+    expect(guessFromFolder('WHE19.9.8.26.12', sites).date).toBe('2026-09-08');
+  });
+
+  it('keeps the site when there is no date', () => {
+    expect(guessFromFolder('WHE19 north gate', sites)).toEqual({ site: sites[0], date: undefined });
+    expect(guessFromFolder('WHE19', sites)).toEqual({ site: sites[0], date: undefined });
+  });
+
+  it('takes the Site ID whole, and the longest that fits', () => {
+    const more = [...sites, site('WHE19-B')];
+    expect(guessFromFolder('WHE190_09.28.26_119', more).site).toBeUndefined();
+    expect(guessFromFolder('WHE19-B_09.28.26_119', more).site).toBe(more[2]);
+    expect(guessFromFolder('WHE19_09.28.26_119', more).site).toBe(more[0]);
+  });
+
+  it('does not roll a day that does not exist into the next month', () => {
+    expect(guessFromFolder('WHE19_02.31.26_1.images', sites)).toEqual({ site: sites[0], date: undefined });
+  });
+
+  it('guesses nothing from a folder with neither', () => {
+    for (const name of ['', 'DCIM', '100CUDDY', '119.images', '12_2026']) expect(guessFromFolder(name, sites)).toEqual({});
   });
 });
