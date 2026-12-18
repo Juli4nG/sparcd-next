@@ -5,27 +5,33 @@ import type { Page } from '@playwright/test';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** An APP1 segment holding only Exif DateTimeOriginal ("YYYY:MM:DD HH:MM:SS"), big-endian. */
+/** The latitude in every photo made here, 1° 2' 3", as its EXIF holds it. */
+export const PHOTO_LATITUDE = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 1]);
+export const PHOTO_MAKE = 'Acme Trail';
+
+/** An APP1 segment holding Exif's Make, DateTimeOriginal ("YYYY:MM:DD HH:MM:SS") and GPSLatitude, big-endian. */
 function exifSegment(dateTimeOriginal: string): Buffer {
-  const tiff = Buffer.alloc(64);
+  const tiff = Buffer.alloc(154);
   tiff.write('MM', 0, 'latin1');
   tiff.writeUInt16BE(42, 2);
   tiff.writeUInt32BE(8, 4);
-  // IFD0 at 8: one entry, the pointer to the Exif IFD at 26.
-  tiff.writeUInt16BE(1, 8);
-  tiff.writeUInt16BE(0x8769, 10);
-  tiff.writeUInt16BE(4, 12);
-  tiff.writeUInt32BE(1, 14);
-  tiff.writeUInt32BE(26, 18);
-  tiff.writeUInt32BE(0, 22);
-  // Exif IFD at 26: DateTimeOriginal, 20 ASCII bytes at 44.
-  tiff.writeUInt16BE(1, 26);
-  tiff.writeUInt16BE(0x9003, 28);
-  tiff.writeUInt16BE(2, 30);
-  tiff.writeUInt32BE(20, 32);
-  tiff.writeUInt32BE(44, 36);
-  tiff.writeUInt32BE(0, 40);
-  tiff.write(`${dateTimeOriginal}\0`, 44, 'latin1');
+  const directory = (at: number, ...entries: [tag: number, type: number, count: number, value: number][]) => {
+    tiff.writeUInt16BE(entries.length, at);
+    entries.forEach(([tag, type, count, value], i) => {
+      const e = at + 2 + i * 12;
+      tiff.writeUInt16BE(tag, e);
+      tiff.writeUInt16BE(type, e + 2);
+      tiff.writeUInt32BE(count, e + 4);
+      tiff.writeUInt32BE(value, e + 8);
+    });
+  };
+  // Make, and the pointers to the Exif and GPS directories.
+  directory(8, [0x010f, 2, PHOTO_MAKE.length + 1, 86], [0x8769, 4, 1, 50], [0x8825, 4, 1, 68]);
+  directory(50, [0x9003, 2, 20, 98]);
+  directory(68, [0x0002, 5, 3, 118]);
+  tiff.write(PHOTO_MAKE, 86, 'latin1');
+  tiff.write(dateTimeOriginal, 98, 'latin1');
+  PHOTO_LATITUDE.copy(tiff, 118);
   const payload = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
   const head = Buffer.from([0xff, 0xe1, 0, 0]);
   head.writeUInt16BE(payload.length + 2, 2);

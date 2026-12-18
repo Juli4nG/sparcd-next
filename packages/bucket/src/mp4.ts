@@ -1,3 +1,5 @@
+import { namesPosition } from './stripJpeg';
+
 /** Boxes whose payload is only more boxes, walked to find metadata nested inside `moov`. */
 const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf', 'mvex', 'moof', 'traf']);
 /** Boxes that carry camera data: user data (QuickTime `©xyz` location, maker tags), metadata, vendor boxes. */
@@ -131,6 +133,68 @@ export function stripMp4(input: ArrayBuffer): Uint8Array<ArrayBuffer> {
     if (!mdat) throw unreadable('MP4 sample lies outside mdat');
   }
   for (const [from, to] of ranges) out.fill(0, from, to);
+  return out;
+}
+
+/**
+ * What `stripMp4` takes out of a video, but where it was taken: an MP4 of its file type, its movie's time and every
+ * `udta`, `meta` and `uuid` box, which ExifTool reads. A box that names a position is left out, as are metadata tracks,
+ * which are where GPS logs live, and free space. Reads the card's file, so it comes before `stripMp4`.
+ */
+export function mp4CameraData(input: ArrayBuffer): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(input);
+  const { boxes, find } = reader(b);
+  const copy = (x: Box) => boxOf(b.subarray(x.start + 4, x.start + 8), b.subarray(x.payload, x.end));
+  const taken: Uint8Array[] = [];
+  const add = (x: Box) => {
+    const bytes = copy(x);
+    if (!namesPosition(bytes)) taken.push(bytes);
+  };
+  /** The boxes of a `udta`, or null when it isn't a list of them. Counted apart from the file's, so one full of boxes stops no upload. */
+  const list = (udta: Box, to: number): Box[] | null => {
+    try {
+      return [...reader(b).boxes(udta.payload, to)];
+    } catch {
+      return null;
+    }
+  };
+  /** User data, box by box, so a position takes nothing else with it. */
+  const userData = (udta: Box) => {
+    // A zero word may end the list, too short for a box.
+    const inside = list(udta, udta.end) ?? list(udta, udta.end - 4);
+    if (!inside) return add(udta);
+    const kept = inside.filter((x) => !FREE_SPACE.has(x.type)).map(copy).filter((x) => !namesPosition(x));
+    if (kept.length) taken.push(boxOf(ascii('udta'), ...kept));
+  };
+  const walk = (from: number, to: number, depth: number) => {
+    if (depth > MAX_DEPTH) throw unreadable('MP4 nests too deep');
+    for (const x of boxes(from, to)) {
+      if (x.type === 'udta') userData(x);
+      else if (METADATA.has(x.type)) add(x);
+      else if (CONTAINERS.has(x.type)) walk(x.payload, x.end, depth + 1);
+    }
+  };
+  walk(0, b.length, 0);
+  const ftyp = find('ftyp', wholeFile(b));
+  const mvhd = find('mvhd', find('moov', wholeFile(b)));
+  return joined(...(ftyp ? [copy(ftyp)] : []), boxOf(ascii('moov'), ...(mvhd ? [copy(mvhd)] : []), ...taken));
+}
+
+const ascii = (s: string) => new TextEncoder().encode(s);
+
+function joined(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+function boxOf(type: Uint8Array, ...parts: Uint8Array[]): Uint8Array {
+  const out = joined(new Uint8Array(4), type, ...parts);
+  new DataView(out.buffer).setUint32(0, out.length);
   return out;
 }
 

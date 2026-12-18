@@ -400,7 +400,8 @@ export async function sendCard(job: Job): Promise<Outcome> {
 
 /**
  * Every file is made before any is stored, so a photo that can't be decoded
- * never has its original stored. The original goes up without its camera data.
+ * never has its original stored. The original goes up without its camera data,
+ * which goes beside it, less the position.
  * A video's thumb and view are a still frame.
  */
 async function putPhoto(shards: Shards, photo: Photo, missing: string[], pool: Pool) {
@@ -411,6 +412,7 @@ async function putPhoto(shards: Shards, photo: Photo, missing: string[], pool: P
   const puts = await Promise.allSettled([
     missing.includes('thumb') && shards.put(keys.thumb, d.thumb, d.thumbSha256, 'image/jpeg'),
     missing.includes('view') && shards.put(keys.view, d.view, d.viewSha256, 'image/jpeg'),
+    missing.includes('cameraData') && shards.put(keys.cameraData, d.cameraData, d.cameraDataSha256, 'application/octet-stream'),
     missing.includes('original') && shards.put(keys.original, d.original, d.originalSha256, mediaTypeOf(photo.file.name)),
   ]);
   const refused = puts.find((r) => r.status === 'rejected');

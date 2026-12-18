@@ -1,5 +1,5 @@
 import exifr from 'exifr';
-import { mp4Time, stripJpeg, stripMp4 } from '@sparcd/bucket/clean';
+import { jpegCameraData, mp4CameraData, mp4Time, stripJpeg, stripMp4 } from '@sparcd/bucket/clean';
 import { isVideo } from '../send/scan';
 
 export type ReadResult = {
@@ -8,6 +8,8 @@ export type ReadResult = {
   offsetTimeOriginal?: string;
   make?: string;
   model?: string;
+  /** CAMERA_FIELDS, as JSON. */
+  exifData?: string;
 };
 
 /**
@@ -23,6 +25,9 @@ export type Derived = {
   /** The file as stored: the card's file without its camera data. */
   original: Blob;
   originalSha256: string;
+  /** The camera data taken out of it, but its position. */
+  cameraData: Blob;
+  cameraDataSha256: string;
 };
 
 /** `frame` is a video's still, drawn on the main thread; a video without one gets a placeholder. */
@@ -34,16 +39,27 @@ const sha256 = async (bytes: BufferSource) => hex(await crypto.subtle.digest('SH
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
+/** What media.csv says of a photo's camera. Few and short, since the file is saved whole; the rest is in the camera-data file. */
+const CAMERA_FIELDS = ['Make', 'Model', 'SerialNumber', 'ExposureTime', 'FNumber', 'ISO', 'Flash'];
+
+function exifData(tags: Record<string, unknown> = {}): string | undefined {
+  // Some cameras write 0/0 for what they don't know.
+  const value = (v: unknown) => (typeof v !== 'number' ? text(v) : Number.isFinite(v) ? Number(v.toPrecision(4)) : undefined);
+  const found = Object.fromEntries(CAMERA_FIELDS.map((k) => [k, value(tags[k])]).filter(([, v]) => v !== undefined));
+  return Object.keys(found).length ? JSON.stringify(found) : undefined;
+}
+
 async function read(file: File): Promise<ReadResult> {
   if (isVideo(file.name)) {
     const bytes = await file.arrayBuffer();
     return { sha256: await sha256(bytes), dateTimeOriginal: mp4Time(new Uint8Array(bytes)) };
   }
-  const [hash, tags] = await Promise.all([
+  const pick = (fields: string[]) => exifr.parse(file, { pick: fields, reviveValues: false }).catch(() => undefined);
+  // Read apart: one field that can't be read fails the whole read, and the time matters most.
+  const [hash, tags, camera] = await Promise.all([
     file.arrayBuffer().then(sha256),
-    exifr
-      .parse(file, { pick: ['DateTimeOriginal', 'OffsetTimeOriginal', 'Make', 'Model'], reviveValues: false })
-      .catch(() => undefined),
+    pick(['DateTimeOriginal', 'OffsetTimeOriginal', 'Make', 'Model']),
+    pick(CAMERA_FIELDS),
   ]);
   return {
     sha256: hash,
@@ -51,6 +67,7 @@ async function read(file: File): Promise<ReadResult> {
     offsetTimeOriginal: text(tags?.OffsetTimeOriginal),
     make: text(tags?.Make),
     model: text(tags?.Model),
+    exifData: exifData(camera),
   };
 }
 
@@ -95,13 +112,25 @@ async function derive(file: File, frame?: ImageBitmap): Promise<Derived> {
   }
   const thumb = scaled(view, view.width, view.height, 320);
   const bytes = await file.arrayBuffer();
+  // First: stripMp4 cleans the bytes in place.
+  const cameraData = video ? mp4CameraData(bytes) : jpegCameraData(bytes);
   const original = video ? stripMp4(bytes) : stripJpeg(bytes);
-  const [[viewBlob, viewSha256], [thumbBlob, thumbSha256], originalSha256] = await Promise.all([
+  const [[viewBlob, viewSha256], [thumbBlob, thumbSha256], originalSha256, cameraDataSha256] = await Promise.all([
     jpeg(view, 0.82),
     jpeg(thumb, 0.75),
     sha256(original),
+    sha256(cameraData),
   ]);
-  return { thumb: thumbBlob, thumbSha256, view: viewBlob, viewSha256, original: new Blob([original]), originalSha256 };
+  return {
+    thumb: thumbBlob,
+    thumbSha256,
+    view: viewBlob,
+    viewSha256,
+    original: new Blob([original]),
+    originalSha256,
+    cameraData: new Blob([cameraData]),
+    cameraDataSha256,
+  };
 }
 
 const post = (msg: WorkerResponse) => (self as unknown as Worker).postMessage(msg);

@@ -20,6 +20,7 @@ export {
   burstEventId,
   newShareId,
   storedName,
+  cameraDataKey,
   originalKey,
   labTagsKey,
   thumbKey,
