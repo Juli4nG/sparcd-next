@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { S3Error, forgetSignIn, restoreSession, saveSignIn, savedSignIn, signIn, signOut, type Config } from '../src';
+import { S3Error, forgetSignIn, putMs, restoreSession, saveSignIn, savedSignIn, signIn, signOut, type Config } from '../src';
 import { fakeS3 } from './fakeS3';
 
 const gate: Config = { gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' };
@@ -77,6 +77,22 @@ describe('storage', () => {
     expect(s3.objects.get('sparcd-next-ana/media.csv')!.contentType).toBe('text/csv; charset=utf-8');
     expect(await bucket.getText('media.csv')).toBe('mediaID\n');
     expect(await bucket.getText('deployments.csv')).toBeNull();
+  });
+
+  it('tries a PUT again when its body stalled on the way, or when no answer came in the time it gets', async () => {
+    const { bucket } = await signIn(gate, 'ana', 'pw');
+    s3.failures.push(408);
+    await bucket.putCached('media.csv', 'mediaID\n', []);
+    expect(s3.text('sparcd-next-ana/media.csv')).toBe('mediaID\n');
+
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(AbortSignal.abort(new DOMException('too long', 'TimeoutError')));
+    vi.stubGlobal('fetch', async (req: Request, init?: RequestInit) => {
+      init?.signal?.throwIfAborted();
+      return s3.fetch(req);
+    });
+    await bucket.putCached('media.csv', 'mediaID\nm1\n', []);
+    expect(s3.text('sparcd-next-ana/media.csv')).toBe('mediaID\nm1\n');
+    expect(limit.mock.calls).toEqual([[putMs(11)], [putMs(11)]]);
   });
 
   it('retries 5xx and gives up after five attempts', async () => {

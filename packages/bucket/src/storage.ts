@@ -36,6 +36,13 @@ export async function sha256Hex(bytes: Bytes): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * How long a PUT gets before it is tried again: a minute, plus the time to send it at 8 KB a second, a slow uplink
+ * shared by every file in flight. A request that stays connected without an answer would otherwise hold whatever
+ * waits on it forever. The gate gives a file of one's own as long (`handle` in apps/gate/server.mjs).
+ */
+export const putMs = (bytes: number) => 60_000 + Math.ceil(bytes / 8);
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function ok(res: Response, ...allowed: number[]): Promise<Response> {
@@ -87,7 +94,7 @@ class Connection {
     return this.endpoint.replace(/\/+$/, '') + path + queryString(query);
   }
 
-  /** Signs every header (the gate wants content-type signed) and a real body hash; retries network errors, 429 and 5xx. */
+  /** Signs every header (the gate wants content-type signed) and a real body hash; retries network errors, 429, 5xx, and a 408, the gate saying the body stalled on the way. */
   async send(path: string, { method = 'GET', query, headers, body, sha256, once }: SendOptions = {}): Promise<Response> {
     const hash = sha256 ?? (await sha256Hex(body ?? new Uint8Array()));
     const attempts = once ? 1 : MAX_ATTEMPTS;
@@ -100,8 +107,8 @@ class Connection {
       });
       try {
         // A re-read before a merge has to reach storage, never a browser cache.
-        const res = await fetch(request, { cache: 'no-store' });
-        if ((res.status < 500 && res.status !== 429) || attempt === attempts) return res;
+        const res = await fetch(request, { cache: 'no-store', ...(method === 'PUT' && { signal: AbortSignal.timeout(putMs(body?.length ?? 0)) }) });
+        if ((res.status < 500 && res.status !== 429 && res.status !== 408) || attempt === attempts) return res;
         await res.body?.cancel();
       } catch (err) {
         if (attempt === attempts) throw err;

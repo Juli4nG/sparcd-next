@@ -250,13 +250,14 @@ export async function createGate(input) {
     if (route?.admin && person.admin !== true) return refuse(403, 'AccessDenied', 'this login is not an admin');
     // An unsigned header is one someone else added to a captured request.
     const signedHeader = (name) => (verified.signedHeaders.has(name) ? headers.get(name) : null);
-    // An upload of one's own photo that the rules let through gets as long as the Uploader gives its declared length
-    // (primaryPutMs in apps/uploader/src/send/shards.ts); a body that stops arriving is still the 408's.
+    // A file of one's own that the rules let through gets as long as the apps give its declared length (putMs in
+    // packages/bucket/src/storage.ts): a photo, or a list, which is megabytes for someone with many photos. A body
+    // that stops arriving is still the 408's.
     if (req.headers['content-length'] !== undefined) {
       const bucket = bucketFromPath(url.pathname);
       const key = keyFromPath(url.pathname);
       const op = classify({ method: req.method, bucket, key, query: url.searchParams, headers });
-      if (op === 'PutObject' && key.startsWith('Media/') && inNamespace(bucket) && safeKeySegments(key)
+      if (op === 'PutObject' && bucket === ownBucket(person.code) && safeKeySegments(key)
           && decide(person, { op, bucket, key, settingsBucket: config.settingsBucket, ifNoneMatch: signedHeader('if-none-match') }).allow) {
         deadline(60_000 + Math.ceil(Number(req.headers['content-length']) / 8));
       }
@@ -269,12 +270,18 @@ export async function createGate(input) {
       if (!res.writableFinished) left.abort();
     });
     let account = null;
+    const startedAt = Date.now();
     try {
       let body;
       let bodyHash = EMPTY_SHA256;
       if (!bodyless) {
         account = budget.open(verified.accessKeyId, perKeyCap);
         const read = await readBody(req, maxBody, account, config.bodyIdleMs);
+        // Nothing else says why an upload stopped or a list wasn't saved.
+        if (read.error) {
+          log(`${person.code} ${req.method} ${isApi ? url.pathname : fileKind(keyFromPath(url.pathname))}: body ${read.error} after `
+            + `${Math.round((Date.now() - startedAt) / 1000)} s, ${read.size} of ${req.headers['content-length'] ?? '?'} bytes`);
+        }
         const refuseBody = (status, code, message) => {
           res.setHeader('Connection', 'close');
           res.on('finish', () => req.destroy());
@@ -563,6 +570,9 @@ function receiveBy(req, ms) {
   return set;
 }
 
+/** What a log line calls a file: the names under a folder can say whose photo or which site it is. */
+const fileKind = (key) => (key?.includes('/') ? `${key.slice(0, key.indexOf('/'))}/…` : key);
+
 // Draining a refused body to its end would let anyone hold the connection by trickling it, and closing at once
 // resets a client still sending before it reads the answer. What arrives is dropped, and a body still arriving ms
 // after the answer is cut off.
@@ -596,7 +606,7 @@ function readBody(req, limit, account, idleMs) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(result);
+      resolve({ ...result, size });
     };
     // A socket that announces a body and goes quiet would otherwise hold its
     // slot until Node's 300 s request timeout.

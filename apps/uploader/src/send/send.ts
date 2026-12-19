@@ -232,7 +232,6 @@ export async function sendCard(job: Job): Promise<Outcome> {
     /** The photos and videos this run means to put in the upload: what the count in its row is made of. */
     const planned = [...plan.rowOnly, ...plan.send.map((s) => s.photo)];
     let saving: Promise<unknown> = Promise.resolve();
-    let wrote = false;
     /** A save of this run's went through, so the package describes at least one upload. */
     let opened = false;
     /** The run tried to save the upload's row before its photos, so its last save has a row to finish whatever came of it. */
@@ -243,7 +242,6 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const save = (photos: Photo[], end?: Pick<UploadSave, 'finished' | 'unread'>): Promise<PackageRows> => {
       const { site, deploymentID, comments } = details!;
       const rows = photos.map((p) => mediaRow(p, deploymentID));
-      wrote ||= rows.length > 0;
       for (const r of rows) job.mine.add(r.mediaID);
       const upload = { site, deploymentID, comments, cameraModel, added: rows, planned: planned.map((p) => mediaRow(p, deploymentID)), finished: false, ...end };
       const changes: Changes = {
@@ -304,19 +302,23 @@ export async function sendCard(job: Job): Promise<Outcome> {
       }
     };
     const inFlight = byteBudget(IN_FLIGHT_BYTES, job.signal);
-    let checkpoints = true;
+    /** How many photos waiting for their rows bring on the next save. One that fails puts it off, and the run goes on saving after. */
+    let dueAt = FIRST_CHECKPOINT;
+    const putOff = () => void (dueAt = pending.length + CHECKPOINT_EVERY);
+    /** One save at a time: on a slow connection a long list can take longer to save than the next photos to upload. */
+    let checkpointing = false;
     // The upload's row and its count go before its photos, or as soon as the details are in, so a run cut short still
     // says how many photos it had. A run already at its last saves leaves the row to them.
     early = planned.length > 0;
     const first = job.details.then(() => {
       if (!early) return;
       attempted = true;
-      // Like a checkpoint that fails, the row then waits for the last save.
-      return save([]).catch(() => void (checkpoints = false));
+      // Like a checkpoint that fails, the row then waits for the next save.
+      return save([]).catch(putOff);
     });
     if (details) await first;
 
-    const due = () => details && checkpoints && pending.length >= (wrote ? CHECKPOINT_EVERY : FIRST_CHECKPOINT);
+    const due = () => details && !checkpointing && pending.length >= dueAt;
     const sendOne = async ({ photo, missing }: (typeof plan.send)[number]) => {
       const result = await inFlight(photo.file.size, async () => (halted ? undefined : tryPhoto(photo, missing)));
       if (!result) return void notTried.push(photo);
@@ -328,12 +330,17 @@ export async function sendCard(job: Job): Promise<Outcome> {
       if (!due()) return;
       await first;
       if (!due()) return;
+      checkpointing = true;
       const batch = pending.splice(0);
-      await save(batch).catch(() => {
-        // Its rows wait for the last save, with the photos the other lanes finish meanwhile.
+      try {
+        await save(batch);
+        dueAt = CHECKPOINT_EVERY;
+      } catch {
+        // Its rows wait for the next save, with the photos the other lanes finish meanwhile.
         pending.push(...batch);
-        checkpoints = false;
-      });
+        putOff();
+      }
+      checkpointing = false;
     };
 
     let next = 0;
@@ -364,7 +371,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
     progress('waiting');
     details = await unlessAborted(job.details, job.signal);
     const { deploymentID } = details;
-    for (let i = 0; i < pending.length; i += CHECKPOINT_EVERY) await save(pending.slice(i, i + CHECKPOINT_EVERY));
+    if (pending.length) await save(pending);
     // The last save rewrites datapackage.json, repairing an earlier interrupted write, and takes the count away once
     // nothing planned could still go. A bucket with no rows at all has no package to describe yet.
     const end = { finished: ![...failedIDs.values()].some(mayGoLater), unread: failed.some((f) => f.reason === 'unreadable') };

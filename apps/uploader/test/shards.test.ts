@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AwsClient } from 'aws4fetch';
-import { S3Error, type Session } from '@sparcd/bucket';
-import { openShards, primaryPutMs } from '../src/send/shards';
+import { S3Error, putMs, type Session } from '@sparcd/bucket';
+import { openShards } from '../src/send/shards';
 
 const config = vi.hoisted(() => ({ gate: true }));
 vi.mock('@sparcd/bucket', async (actual) => ({ ...(await actual<object>()), loadConfig: async () => config }));
@@ -176,9 +176,9 @@ describe('openShards put', () => {
       const shards = await openShards(session);
       await shards.put('Media/a/view.jpg', bytes, SHA, JPEG);
       expect(puts()[0].signal).toBeInstanceOf(AbortSignal);
-      expect(primaryPutMs(0)).toBe(60_000);
+      expect(putMs(0)).toBe(60_000);
       // A 5 MB photo at 8 KB a second.
-      expect(primaryPutMs(5_000_000)).toBe(685_000);
+      expect(putMs(5_000_000)).toBe(685_000);
     });
 
     it('gives up after five attempts with the last status', async () => {

@@ -1,4 +1,4 @@
-import { S3Error, loadConfig, type Session } from '@sparcd/bucket';
+import { S3Error, loadConfig, putMs, type Session } from '@sparcd/bucket';
 
 /**
  * Photo PUTs spread round-robin over the gate's extra ports (8443-8449) next
@@ -11,15 +11,6 @@ const PROBE_MS = 4000;
 const SHARD_PUT_MS = 120_000;
 const MAX_ATTEMPTS = 5;
 const BASE_BACKOFF_MS = 500;
-
-/**
- * How long 443 gives one file before trying it again: a minute, plus the time
- * to send it at 8 KB a second, a slow uplink shared by every file in flight.
- * A request that stays connected without an answer would otherwise hold its
- * lane, and the whole upload, forever. The gate gives a whole request as long
- * as this gives the biggest body (requestTimeout in apps/gate/server.mjs).
- */
-export const primaryPutMs = (bytes: number) => 60_000 + Math.ceil(bytes / 8);
 
 const encode = (s: string) =>
   encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -87,7 +78,7 @@ export async function openShards(session: Session): Promise<Shards> {
             aws: { allHeaders: true },
           });
           // A shard that stops answering mid-photo is dropped instead of holding up its lane; on 443 the file is tried again.
-          const res = await fetch(req, { cache: 'no-store', signal: AbortSignal.timeout(shard.primary ? primaryPutMs(body.size) : SHARD_PUT_MS) });
+          const res = await fetch(req, { cache: 'no-store', signal: AbortSignal.timeout(shard.primary ? putMs(body.size) : SHARD_PUT_MS) });
           status = res.status;
           if (res.ok || res.status === 412) return void (await res.body?.cancel());
           // A photo too big, or any refusal on 443, is the photo's or the login's problem; any other refusal on a shard drops the shard.

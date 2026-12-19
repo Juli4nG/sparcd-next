@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { S3Error, parseTable, serializeTable, uploadingCount, type Observation, type Session } from '@sparcd/bucket';
-import { FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard, type Failure, type Progress } from '../src/send/send';
+import { CHECKPOINT_EVERY, FIRST_CHECKPOINT, IN_FLIGHT_BYTES, MAX_FILE_BYTES, sendCard, type Failure, type Progress } from '../src/send/send';
 
 const sha = (name: string) => createHash('sha256').update(name).digest('hex');
 const MiB = 2 ** 20;
@@ -515,6 +515,43 @@ describe('sendCard', () => {
     expect(refused).toBeGreaterThan(1);
     expect(outcome.failed).toEqual([]);
     expect(rows(store)).toHaveLength(60);
+  });
+
+  /** A card long enough for more checkpoints, and how many rows each save of media.csv had, refused ones included. */
+  const longCard = Array.from({ length: 2 * CHECKPOINT_EVERY + 100 }, (_, i) => sized(`IMG_${i}.JPG`, 1));
+  const watchMedia = (session: Session, onSave: (save: number) => unknown) => {
+    const saves: number[] = [];
+    const { putCached } = session.bucket;
+    session.bucket.putCached = async (key, text, value) => {
+      if (key === 'media.csv') await onSave(saves.push(text.trim().split('\n').length - 1));
+      await putCached(key, text, value);
+    };
+    return saves;
+  };
+
+  it('goes on saving checkpoints after one fails', async () => {
+    const { store, session } = fakeSession();
+    const saves = watchMedia(session, (save) => {
+      if (save === 2) throw new S3Error(408, 'S3 408');
+    });
+    await send(session, 'x_2026-11-17', longCard);
+    expect(saves.slice(0, 2)).toEqual([0, FIRST_CHECKPOINT]);
+    // The next one has the failed one's rows too, and comes while photos are still going.
+    expect(saves[2]).toBeGreaterThanOrEqual(FIRST_CHECKPOINT + CHECKPOINT_EVERY);
+    expect(saves[2]).toBeLessThan(longCard.length);
+    expect(saves.at(-1)).toBe(longCard.length);
+    expect(rows(store)).toHaveLength(longCard.length);
+  });
+
+  it('takes one checkpoint at a time, so a slow save holds up no other photo', async () => {
+    const { store, session } = fakeSession();
+    const saves = watchMedia(session, async (save) => {
+      // The first checkpoint's save ends only once every photo is up, with the four files of each.
+      if (save === 2) await vi.waitUntil(() => puts.length === 4 * longCard.length, { timeout: 4000 });
+    });
+    await send(session, 'x_2026-11-17', longCard);
+    expect(saves).toEqual([0, FIRST_CHECKPOINT, longCard.length]);
+    expect(rows(store)).toHaveLength(longCard.length);
   });
 });
 
