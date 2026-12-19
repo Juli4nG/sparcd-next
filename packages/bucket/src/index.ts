@@ -64,7 +64,6 @@ export {
 } from './settings';
 export { buildDatapackage, type DatapackageInput } from './datapackage';
 export {
-  putMs,
   loadConfig,
   signIn,
   restoreSession,

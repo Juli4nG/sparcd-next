@@ -329,18 +329,20 @@ export async function sendCard(job: Job): Promise<Outcome> {
       // Long uploads save rows as they go, once the details are in and the row's opening save has come through.
       if (!due()) return;
       await first;
-      if (!due()) return;
-      checkpointing = true;
-      const batch = pending.splice(0);
-      try {
-        await save(batch);
-        dueAt = CHECKPOINT_EVERY;
-      } catch {
-        // Its rows wait for the next save, with the photos the other lanes finish meanwhile.
-        pending.push(...batch);
-        putOff();
+      // Enough photos for the next one may have come in during a slow save.
+      while (due()) {
+        checkpointing = true;
+        const batch = pending.splice(0);
+        try {
+          await save(batch);
+          dueAt = CHECKPOINT_EVERY;
+        } catch {
+          // Its rows wait for the next save, with the photos the other lanes finish meanwhile.
+          pending.push(...batch);
+          putOff();
+        }
+        checkpointing = false;
       }
-      checkpointing = false;
     };
 
     let next = 0;
