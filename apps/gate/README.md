@@ -32,6 +32,8 @@ layout is [`docs/next/FORMAT.md`](../../docs/next/FORMAT.md).
 | `people.mjs` | people records and the registry that changes them, passwords |
 | `upstream.mjs` | the one upstream client |
 | `cli.mjs` | lab admin commands |
+| `backup.mjs` | hourly copies of tables, tags and settings, and putting them back |
+| `backup-file.mjs` | the encrypted file a copy leaves the server in, and checking how the backups stand |
 
 ## Configuration
 
@@ -74,6 +76,57 @@ Besides `list`, the password is the only thing on stdout. The CLI never deletes
 anything. `add` refuses a bucket that already exists; `--adopt-bucket` takes
 over one a failed `add` left behind.
 `settings-example/` holds a made-up lab, sites and species list to start from.
+
+## Backups
+
+`sparcd-backup.timer` runs `backup.mjs run` every hour. It copies everything in
+each person's bucket but `Media/`, and the settings bucket, to
+`sparcd-next-backups`, which no login can reach. Only files that changed are
+read, and a person gets a new copy only when something of theirs changed.
+
+- **Photos and videos aren't in it.** They are write-once and nothing is deleted
+  through the gate, but a lost bucket or project takes them with it.
+- **How long:** every copy for 30 days, then the last of each day for a year. The
+  newest copy always stays, and so does the newest one with nothing wrong.
+- **What's wrong shows up:** a run fails when a bucket can't be read, its tables
+  are gone or don't fit together, or someone's login and bucket are both gone.
+  `check` says so, and also fails when the last run is over 3 hours old.
+- **Size:** a person with 300,000 photos takes a run about 540 MB of memory. The
+  service allows 1 GB, so raise `MemoryMax` before anyone passes 500,000.
+- **To drop a person for good**, delete `sets/<code>/` in the backups bucket as
+  well as their login and bucket.
+
+```sh
+node --env-file=<env file> backup.mjs check
+node --env-file=<env file> backup.mjs list ana                          # the times ana can go back to
+node --env-file=<env file> cli.mjs pause ana                            # so an open page can't save over it
+node --env-file=<env file> backup.mjs restore ana 2026-11-20T17-07-02Z
+node --env-file=<env file> cli.mjs resume ana
+node --env-file=<env file> backup.mjs restore settings 2026-11-20T17-07-02Z
+```
+
+- `restore` copies what's there first, so it can be undone the same way, and
+  reads every saved file once before it changes any. Files added since that time
+  stay. Right after a pause it waits a minute for saves already on their way.
+- A person who is gone from the list comes back with the password and access
+  they last had.
+- `restore settings` brings back `lab.json`, the sites and the species list,
+  position rounding included. It leaves people alone; restore them by code.
+
+**A copy away from the server.** `deploy/fetch-backup.mjs` runs on another
+computer once a day. It fetches the newest copy of everything as one encrypted
+file, checks every copy in it, and keeps the newest 60:
+
+```sh
+node --env-file=<file with the server's DATA_KEY> apps/gate/deploy/fetch-backup.mjs \
+  ubuntu@server.example.org <folder> --identity <ssh key>
+```
+
+`check`, `list` and `restore` read such a file with `--from <file>`. On a new
+server, put the old `DATA_KEY` and `ACCESS_MASTER_KEY` in its env file, then
+restore `settings` and each person. **Keep both keys somewhere else too:**
+without `DATA_KEY` the file can't be opened, and without `ACCESS_MASTER_KEY`
+everyone needs a new password.
 
 ## Local recipe (Windows, Apple-silicon Mac or Linux x64)
 
@@ -165,7 +218,8 @@ sudo node --env-file=/etc/sparcd-next/gate.env /opt/sparcd-next/gate/cli.mjs add
 - `install.sh` installs Node 24 and Caddy, creates the `sparcd` and
   `sparcd-site` users, copies the gate to `/opt/sparcd-next/gate`, writes
   `/etc/sparcd-next/gate.env` (root, 0600, with a fresh `ACCESS_MASTER_KEY`)
-  if it doesn't exist, and installs the services and the Caddyfile.
+  if it doesn't exist, and installs the services, the hourly backup and the
+  Caddyfile.
 - Re-running `install.sh` updates the code and keeps the env file. It also
   restarts Caddy and the gate, which cuts off requests in flight.
 - Then run `deploy/smoke.mjs` against `https://server.example.org` as a demo

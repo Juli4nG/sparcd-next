@@ -217,7 +217,7 @@ function AddPerson({ people, groups, onAdd, onClose }: { people: Person[]; group
   const problem = () => {
     if (!name.trim()) return 'Give the person a name.';
     if (people.some((p) => p.code === code)) return `${code} is already someone's login name.`;
-    if (!isPersonCode(code)) return "A login name is 2 to 20 lowercase letters and digits and starts with a letter. It can't be settings, gate or admin.";
+    if (!isPersonCode(code)) return "A login name is 2 to 20 lowercase letters and digits and starts with a letter. It can't be settings, gate, admin or backups.";
     return accessProblem(given, dates, groups);
   };
   return (

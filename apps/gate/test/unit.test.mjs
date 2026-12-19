@@ -31,7 +31,7 @@ const lookup = (id) => (id === KEY.accessKeyId ? KEY.secretAccessKey : null);
 const aws = new AwsClient({ ...KEY, service: 's3', region: 'us-east-1' });
 
 test('server and CLI reject settings buckets that a person could own or outside the prefix', async () => {
-  for (const settingsBucket of ['lab-settings', 'sparcd-next-ana']) {
+  for (const settingsBucket of ['sparcd-next-backups', 'lab-settings', 'sparcd-next-ana']) {
     await assert.rejects(createGate({ settingsBucket, allow: '*', dataKey: 'none' }), /SETTINGS_BUCKET/);
     assert.throws(() => openAdmin({ SETTINGS_BUCKET: settingsBucket, BUCKET_ALLOW: '*' }), /SETTINGS_BUCKET/);
   }

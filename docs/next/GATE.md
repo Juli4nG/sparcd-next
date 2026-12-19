@@ -403,7 +403,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - Every bucket must start with `sparcd-next-` and match `BUCKET_ALLOW`.
   - The gate and CLI reject a `SETTINGS_BUCKET` that a person could own.
     The suffix must be invalid as a person code or reserved (`settings`,
-    `gate`, or `admin`).
+    `gate`, `admin` or `backups`).
   - A response naming any other bucket is a 502.
 - **Payload hashing:**
   - UNSIGNED-PAYLOAD is refused on header-signed requests. Clients send the

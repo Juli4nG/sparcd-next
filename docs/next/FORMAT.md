@@ -11,6 +11,7 @@ the gate and `packages/bucket` are built against.
 | --- | --- | --- |
 | `sparcd-next-<person code>` | one Camtrap DP package | its owner, plus helpers' tags files (see Sharing, Lab tagging and Area access) |
 | `sparcd-next-settings` | lab settings | the lab admin (gate CLI) |
+| `sparcd-next-backups` | hourly copies of both, without `Media/` | `backup.mjs` on the server |
 
 Apps never hard-code a bucket name. With the gate they learn both names from
 `/-/whoami` (see GATE.md); without it, from `config.json`.
@@ -36,6 +37,33 @@ tags/<deploymentID>/<code>.csv        one lab member's tags on that upload (lab 
 
 An empty bucket has no package files yet. The first saved card writes all four
 package files.
+
+### The backups bucket
+
+No login reaches it, and the apps don't know it. `apps/gate/README.md`
+(Backups) has the commands.
+
+```
+files/<sha256>.gz          a file's bytes, gzipped, stored once however many copies name it
+sets/<who>/<time>.json     one copy of a person's bucket, or of `settings`, taken when something had changed
+status.json                { "at", "problems", "pruned" }: when the last run ended and what it found wrong
+running.json               there while a run or a restore works, so there's one at a time
+```
+
+`<time>` is UTC, `2026-11-20T17-07-02Z`. A copy lists every file by key:
+
+```json
+{
+  "files": { "media.csv": { "etag": "...", "sha256": "...", "contentType": "text/csv; charset=utf-8" } },
+  "had": true,
+  "rows": { "deployments.csv": 3, "media.csv": 410, "observations.csv": 388 },
+  "problems": []
+}
+```
+
+`had` says there have been tables, so losing them all counts as a problem.
+`etag` is the listing's, used only to see what changed. `sha256` names the file
+under `files/` and is checked whenever it's read.
 
 ### The settings bucket
 
@@ -148,7 +176,7 @@ A volunteer can also add a site of their own in the Uploader:
 
 | ID | rule | example |
 | --- | --- | --- |
-| person code | `^[a-z][a-z0-9]{1,19}$`. `settings`, `gate` and `admin` are reserved | `ana` |
+| person code | `^[a-z][a-z0-9]{1,19}$`. `settings`, `gate`, `admin` and `backups` are reserved | `ana` |
 | `mediaID` | lowercase hex SHA-256 of the file's bytes as it came off the card | `9f2c…` (64 chars) |
 | `deploymentID` | `<locationID>_<YYYY-MM-DD>`, using the date the card came out of the camera | `juniper-draw_2026-11-17` |
 | `observationID` | `<mediaID>-<person code>-<n>`, n = 1, 2, … within that photo | `9f2c…-ana-1` |
