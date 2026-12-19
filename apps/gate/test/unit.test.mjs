@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
 import { AwsClient } from 'aws4fetch';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -106,7 +107,10 @@ test('gate HTTP requests and responses', async (t) => {
       return res.end(VIDEO.subarray(Number(from), Number(to) + 1));
     }
     if (url.searchParams.get('prefix') === 'access/people/') {
-      return res.end('<Contents><Key>access/people/ana.json</Key><ETag>person</ETag></Contents>');
+      return res.end(['ana', 'tia'].map((code) => `<Contents><Key>access/people/${code}.json</Key><ETag>person</ETag></Contents>`).join(''));
+    }
+    if (url.pathname.endsWith('/tia.json')) {
+      return res.end(JSON.stringify({ status: 'active', wrappedSecret, canUpload: false, areaAccess: 'tag', areas: ['East'] }));
     }
     if (url.pathname.endsWith('/ana.json')) return res.end(JSON.stringify({ status: 'active', wrappedSecret }));
     if (url.pathname.endsWith('/slow')) return;
@@ -308,8 +312,9 @@ test('gate HTTP requests and responses', async (t) => {
     }
   });
 
-  await t.test("a body must arrive in time, and only an upload of one's own photo gets as long as the Uploader gives it", async () => {
-    const quick = await createGate({ ...gateConfig, receiveMs: 300 });
+  await t.test("a body must arrive in time, and only a file of one's own gets as long as the apps give it", async () => {
+    const said = [];
+    const quick = await createGate({ ...gateConfig, receiveMs: 300, log: (line) => said.push(line) });
     try {
       const to = await quick.listen(0);
       /** Sends four bytes, then six more 600 ms later; the status line, or null when the gate hangs up first. */
@@ -337,10 +342,15 @@ test('gate HTTP requests and responses', async (t) => {
         });
       };
       puts.length = 0;
-      assert.equal(await trickle('notes.txt'), null);
+      // A list gets its time like a photo: with many photos it's megabytes.
+      assert.equal(await trickle('media.csv'), 'HTTP/1.1 200 OK');
+      assert.deepEqual(puts.map(String), ['0123456789']);
+      assert.deepEqual(said, []);
+      puts.length = 0;
       // Without If-None-Match: * it is no photo upload, which the rules would refuse anyway.
       assert.equal(await trickle('Media/slow.jpg'), null);
       // Nor is a request the rules would refuse for its operation, nor one with no length to give it time for.
+      assert.deepEqual(said, ['ana PUT a photo: body aborted after 0 s, 4 of 10 bytes']);
       assert.equal(await trickle('Media/slow.jpg?tagging', { 'if-none-match': '*' }), null);
       assert.equal(await trickle('Media/slow.jpg', { 'if-none-match': '*' }, true), null);
       assert.equal(await trickle('Media/slow.jpg', { 'if-none-match': '*' }), 'HTTP/1.1 200 OK');
@@ -350,10 +360,22 @@ test('gate HTTP requests and responses', async (t) => {
     }
   });
 
+  await t.test('a Tagger, who uploads nothing, saves its keys', async () => {
+    const path = '/sparcd-next-tia/tagger-keys.json';
+    const body = '{"numbers":[],"letters":{}}';
+    const tia = new AwsClient({ ...KEY, accessKeyId: 'tia', service: 's3', region: 'us-east-1' });
+    const { headers } = await tia.sign(`http://gate.test${path}`, {
+      method: 'PUT', body, aws: { allHeaders: true },
+      headers: { 'content-type': 'application/json', 'if-none-match': '*', 'x-amz-content-sha256': createHash('sha256').update(body).digest('hex') },
+    });
+    assert.equal((await call(path, { method: 'PUT', body, sign: false, headers: Object.fromEntries(headers) })).status, 200);
+  });
+
   await t.test('a body shorter than its declared length stalls into 408; bytes past it are not body', async () => {
+    const said = [];
     const quick = await createGate({
       ...KEY, masterKey, dataKey: 'none', upstream: `http://127.0.0.1:${upstream.address().port}`,
-      allowedHosts: 'gate.test', log: () => {}, bodyIdleMs: 200,
+      allowedHosts: 'gate.test', log: (line) => said.push(line), bodyIdleMs: 200,
     });
     try {
       const to = await quick.listen(0);
@@ -373,6 +395,7 @@ test('gate HTTP requests and responses', async (t) => {
       const req = await signed(new URL(`http://gate.test${bucket}/body.bin`), { method: 'PUT', body: '0123456789' });
       const head = [`PUT ${bucket}/body.bin HTTP/1.1`, 'host: gate.test', 'content-length: 10', ...[...req.headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n');
       assert.equal(await raw(`${head}0123`), 'HTTP/1.1 408 Request Timeout');
+      assert.deepEqual(said, ['ana PUT another file: body idle after 0 s, 4 of 10 bytes']);
       puts.length = 0;
       // What follows the ten bytes is the start of a next request, which never finishes.
       assert.equal(await raw(`${head}0123456789GET / HTTP/1.1\r\n`), 'HTTP/1.1 200 OK');

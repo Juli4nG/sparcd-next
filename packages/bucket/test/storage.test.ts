@@ -79,6 +79,13 @@ describe('storage', () => {
     expect(await bucket.getText('deployments.csv')).toBeNull();
   });
 
+  it('tries a PUT again when its body stalled on the way', async () => {
+    const { bucket } = await signIn(gate, 'ana', 'pw');
+    s3.failures.push(408);
+    await bucket.putCached('media.csv', 'mediaID\n', []);
+    expect(s3.text('sparcd-next-ana/media.csv')).toBe('mediaID\n');
+  });
+
   it('retries 5xx and gives up after five attempts', async () => {
     const { bucket } = await signIn(gate, 'ana', 'pw');
     s3.failures.push(503, 500);
