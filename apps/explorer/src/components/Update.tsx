@@ -13,7 +13,7 @@ export function ago(at: number, now: number): string {
   return `Updated ${plural(Math.floor(min / (24 * 60)), 'day')} ago`;
 }
 
-/** How old what is shown is, and Update. */
+/** How old what is shown is, and Update. Coming back after an update, "Updated just now" is read out. */
 export function Update() {
   const checking = useStore((s) => s.checking);
   const checkedAt = useStore((s) => s.checkedAt);
@@ -26,7 +26,7 @@ export function Update() {
   return (
     <div className="update">
       <span className="updated" aria-live="polite">
-        {checkedAt !== null && ago(checkedAt, now)}
+        {!checking && checkedAt !== null && ago(checkedAt, now)}
       </span>
       <button type="button" className="btn updatebtn" disabled={checking} onClick={checkForUploads}>
         {UPDATE_ICON}

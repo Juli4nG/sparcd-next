@@ -21,6 +21,7 @@ class FakeWorker {
   asked: { ask: string; [key: string]: unknown }[] = [];
   ended = false;
   onmessage: ((e: { data: Tell }) => void) | null = null;
+  onerror: (() => void) | null = null;
   constructor() {
     FakeWorker.last = this;
   }
@@ -41,11 +42,11 @@ const ana = person('Ana', 'ana')
   .build();
 const { photos, detections, ...rest } = buildModel([ana], []);
 const settings = { lab: { title: 'Example Wildlife Lab', timeZone: 'America/Phoenix', shareLicenses: [] }, species: [] };
-const model = (build: number, kept = false, checkedAt = Date.now()): Tell[] => [
+const model = (build: number, checking = false, checkedAt = Date.now()): Tell[] => [
   { tell: 'photos', photos: photos.slice(0, 1) },
   { tell: 'photos', photos: photos.slice(1) },
   { tell: 'detections', detections },
-  { tell: 'model', build, settings, rest, failed: [], checkedAt, kept },
+  { tell: 'model', build, settings, rest, failed: [], checkedAt, checking },
 ];
 
 const sessionOf = (admin: boolean) => ({ code: 'ana', name: 'Ana', parts: { login: 'ana', password: 'pw', who: { admin } } }) as unknown as Session;
@@ -99,6 +100,21 @@ describe('reading the lab', () => {
     expect(state().model).toBeNull();
   });
 
+  it('starts another worker when asked again after one that could not be loaded', () => {
+    const old = { people: [] } as never;
+    state().setOld(old);
+    const dead = worker();
+    dead.onerror!();
+    expect([dead.ended, state().checking, state().checkError]).toEqual([true, false, 'Check your internet connection and try again.']);
+    checkForUploads();
+    expect(worker()).not.toBe(dead);
+    expect(worker().asked.map((m) => m.ask)).toEqual(['open', 'old']);
+    worker().tell(...model(1));
+    expect(state().model).not.toBeNull();
+    dead.tell(...model(9));
+    expect(state().build).toBe(1);
+  });
+
   it('asks once at a time, and leaves the view alone when nothing changed', () => {
     worker().tell(...model(1, false, 5));
     const before = state().model;
@@ -131,7 +147,7 @@ describe('reading the lab', () => {
   it('lets nothing land after a sign-out, and ends a download under way', async () => {
     const w = worker();
     w.tell(...model(1));
-    const files = camtrapFiles(any, any, any);
+    const files = camtrapFiles(1, any, any, any);
     stop();
     await expect(files).rejects.toThrow();
     state().setSession(null);
@@ -141,8 +157,8 @@ describe('reading the lab', () => {
 
   it('gives each download its own files', async () => {
     worker().tell(...model(3));
-    const one = camtrapFiles(any, any, any);
-    const two = camtrapFiles(any, any, any);
+    const one = camtrapFiles(3, any, any, any);
+    const two = camtrapFiles(3, any, any, any);
     const asks = worker().asked.filter((m) => m.ask === 'camtrap');
     expect(asks.map((m) => m.build)).toEqual([3, 3]);
     worker().tell({ tell: 'camtrap', id: asks[1].id as number, files: { b: '2' } }, { tell: 'camtrap', id: asks[0].id as number, files: null });

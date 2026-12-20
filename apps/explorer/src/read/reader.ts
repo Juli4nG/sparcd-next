@@ -27,8 +27,8 @@ export type Tell =
   /** The next piece of the model that follows. */
   | { tell: 'photos'; photos: Photo[] }
   | { tell: 'detections'; detections: Detection[] }
-  /** The model whose pieces came before. `kept` is true for what this computer kept, shown while the check goes on. */
-  | { tell: 'model'; build: number; settings: LabSettings; rest: Pieces['rest']; failed: string[]; checkedAt: number; kept: boolean }
+  /** The model whose pieces came before. `checking` while more may follow. */
+  | { tell: 'model'; build: number; settings: LabSettings; rest: Pieces['rest']; failed: string[]; checkedAt: number; checking: boolean }
   /** What the page shows is all there is. */
   | { tell: 'same'; failed: string[]; checkedAt: number }
   | { tell: 'failed'; refused: boolean }
@@ -57,6 +57,8 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
   let shown: { version: string; old: OldData | null; build: number } | null = null;
   let builds = 0;
   let checkedAt = 0;
+  /** A check is on its way, and `lists` are still the ones before it. */
+  let reading = false;
 
   let last: number | null = -1;
   /** Every hundredth, not every few kilobytes. */
@@ -66,11 +68,11 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
     last = now;
   }
 
-  function show({ settings, pieces, version }: Omit<Shown, 'checkedAt'>, from: OldData | null, failed: string[], isKept: boolean) {
+  function show({ settings, pieces, version }: Omit<Shown, 'checkedAt'>, from: OldData | null, failed: string[]) {
     shown = { version, old: from, build: ++builds };
     for (const photos of pieces.photos) tell({ tell: 'photos', photos });
     for (const detections of pieces.detections) tell({ tell: 'detections', detections });
-    tell({ tell: 'model', build: builds, settings, rest: pieces.rest, failed, checkedAt, kept: isKept });
+    tell({ tell: 'model', build: builds, settings, rest: pieces.rest, failed, checkedAt, checking: reading });
   }
 
   /** Brings the page up to date with `lists` and `old`. */
@@ -78,20 +80,24 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
     const { version, failed } = lists!;
     const from = old;
     if (shown?.version === version && shown.old === from) {
+      if (reading) return;
       tell({ tell: 'same', failed: built?.failed ?? failed, checkedAt });
-      return kept.saveChecked(checkedAt);
+      return kept.saveChecked(version, checkedAt);
     }
-    progress(DOWNLOADED);
+    if (!reading) progress(DOWNLOADED);
     built = await build(lists!, from);
-    progress(BUILT);
+    if (!reading) progress(BUILT);
     const made = { version, settings: built.settings, pieces: inPieces(built.model) };
-    show(made, from, built.failed, false);
-    // With old data, or without someone who couldn't be read, it isn't what the next visit starts from.
-    if (!from && !built.failed.length) await kept.saveShown({ ...made, checkedAt });
+    show(made, from, built.failed);
+    // With old data, or without someone who couldn't be read, it isn't what the next visit starts from. Nor with anyone
+    // else's, but for an admin: what a login may see in a package can narrow, and only the gate's answer says so.
+    const mayStay = session.admin || built.model.people.every((p) => p.key === session.code);
+    if (!from && !built.failed.length && mayStay) await kept.saveShown({ ...made, checkedAt });
   }
 
   async function check(first: boolean): Promise<void> {
     try {
+      reading = true;
       progress(null);
       const loading = first ? kept.load() : null;
       const lab = await readWho(session);
@@ -102,7 +108,7 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
         const readable = new Set(lab.members.map((m) => m.code));
         if (before.shown?.pieces.rest.people.every((p) => readable.has(p.key))) {
           ({ checkedAt } = before.shown);
-          show(before.shown, null, [], true);
+          show(before.shown, null, []);
         }
       }
       lists = await readLists(session, lab, (path) => files.get(path), (done) => progress(done && done * DOWNLOADED));
@@ -111,9 +117,11 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
       const { unreached } = lists;
       for (const [path, file] of files) if (unreached.some((bucket) => path.startsWith(pathOf(bucket, '')))) read.set(path, file);
       files = read;
+      reading = false;
       await settle();
       await kept.saveFiles(files);
     } catch (err) {
+      reading = false;
       const refused = refuses(err);
       if (refused) {
         files.clear();
@@ -128,7 +136,7 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
     let made: Record<string, string> | null = null;
     try {
       if (shown?.build === number && lists && shown.version === lists.version) {
-        built ??= await build(lists, old);
+        built ??= await build(lists, shown.old);
         made = camtrapPackage(built.model, built.counted, result, display, facts);
       }
     } catch {
@@ -137,18 +145,22 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
     tell({ tell: 'camtrap', id, files: made });
   }
 
-  // One thing at a time, in the order asked.
-  let turn = Promise.resolve();
-  return (message) => {
-    if (message.ask === 'old') ({ old } = message);
-    return (turn = turn.then(async () => {
-      if (message.ask === 'open') {
+  let checked = Promise.resolve();
+  return async (message) => {
+    switch (message.ask) {
+      case 'open':
         session = sessionOf(message.parts);
         kept = keep(session);
-        await check(true);
-      } else if (message.ask === 'check') await check(false);
-      else if (message.ask === 'camtrap') await camtrap(message);
-      else if (lists) await settle();
-    }));
+        return (checked = check(true));
+      case 'check':
+        return (checked = checked.then(() => check(false)));
+      case 'old':
+        // Not after the check under way: old data goes the moment its login does.
+        ({ old } = message);
+        return lists ? settle() : undefined;
+      case 'camtrap':
+        if (!lists) await checked;
+        return camtrap(message);
+    }
   };
 }

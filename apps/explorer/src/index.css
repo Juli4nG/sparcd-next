@@ -205,18 +205,6 @@ input[type='range'] { accent-color: var(--accent); width: 100%; margin: 4px 0 10
   display: grid;
   gap: 14px;
 }
-.progress {
-  height: 8px;
-  background: var(--ruleSoft);
-  border-radius: 0;
-  overflow: hidden;
-}
-.progress i {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.15s;
-}
 .steps {
   list-style: none;
   margin: 0;
@@ -1478,6 +1466,9 @@ dl.fields dd {
   .topslot { display: none; }
   .collname button { font-size: 18px; padding: 0 6px; gap: 6px; }
   .phoneacts { display: flex; align-items: center; gap: 8px; padding: 12px var(--gutter-r) 0 var(--gutter-l); }
+  .phoneacts .update { flex: 1; min-width: 0; gap: 8px; }
+  .phoneacts .updatebtn { min-width: 0; }
+  .phoneacts .updated { flex: 1; min-width: 0; white-space: normal; line-height: 1.25; }
   .summary { padding: 16px var(--gutter-r) 10px var(--gutter-l); }
   .fig .v { font-size: 28px; }
   .fig.da .v { font-size: 22px; }

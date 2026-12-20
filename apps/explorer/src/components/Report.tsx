@@ -167,6 +167,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
   const sorting = useStore((s) => s.sorting);
   const display = useStore((s) => s.display);
   const session = useStore((s) => s.session!);
+  const build = useStore((s) => s.build);
   const me = session.name;
   const { lab } = useStore((s) => s.settings!);
   const mapMode = useStore((s) => s.mapMode);
@@ -301,7 +302,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
         saveBlob(exportFileName(own, 'csv.zip', prepared), await zipBlob(csvFiles(model, result, opts, facts, filters.people.hidden)));
       } else {
         const name = exportFileName(own, 'camtrap-dp.zip', prepared);
-        const files = await camtrapFiles(result, display, {
+        const files = await camtrapFiles(build, result, display, {
           name: slug(name.replace(/\.zip$/, '')),
           title: own === null ? lab.title : `Photos from ${own}`,
           lab,

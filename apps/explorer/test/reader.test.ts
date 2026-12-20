@@ -24,6 +24,8 @@ type Storage = {
   admin: boolean;
   /** Buckets that answer with this status, or 0 for no answer. */
   broken: Record<string, number>;
+  /** What a read of each `bucket key` waits for. */
+  held: Record<string, Promise<void>>;
   /** What was asked of storage, as `bucket key`, or `bucket ?` for a listing; `=` before a key answered "unchanged". */
   asked: string[];
 };
@@ -36,6 +38,7 @@ const storage = (files: Storage['files'], admin = true): Storage => ({
   people: Object.keys(files).filter((name) => name !== 'ana'),
   admin,
   broken: {},
+  held: {},
   asked: [],
 });
 
@@ -70,6 +73,7 @@ function sessionOn(s: Storage): Session {
         ask(`${same ? '=' : ''}${key}`);
         if (text === undefined) return null;
         if (same) return 'same';
+        await s.held[`${name} ${key}`];
         onBytes(text.length);
         return { text, etag: text };
       },
@@ -92,7 +96,7 @@ function computer(): Computer {
     load: async () => ({ files: new Map(c.files), shown: c.shown }),
     saveFiles: async (files) => void (c.files = new Map(files)),
     saveShown: async (shown) => void (c.shown = structuredClone(shown)),
-    saveChecked: async (at) => void (c.shown = { ...c.shown!, checkedAt: at }),
+    saveChecked: async (version, at) => void (c.shown?.version === version && (c.shown = { ...c.shown, checkedAt: at })),
     forget: async () => {
       c.files.clear();
       c.shown = null;
@@ -101,7 +105,7 @@ function computer(): Computer {
   return c;
 }
 
-type Told = { build: number; people: string[]; photos: Photo[]; detections: Detection[]; failed: string[]; kept: boolean };
+type Told = { build: number; people: string[]; photos: Photo[]; detections: Detection[]; failed: string[]; checking: boolean };
 
 /** A visit to the Explorer, with all the page is told. */
 function visit(s: Storage, kept: Kept = computer()) {
@@ -115,7 +119,7 @@ function visit(s: Storage, kept: Kept = computer()) {
       if (message.tell === 'photos') photos.push(...message.photos);
       if (message.tell === 'detections') detections.push(...message.detections);
       if (message.tell !== 'model') return;
-      models.push({ build: message.build, people: message.rest.people.map((p) => p.key), photos, detections, failed: message.failed, kept: message.kept });
+      models.push({ build: message.build, people: message.rest.people.map((p) => p.key), photos, detections, failed: message.failed, checking: message.checking });
       photos = [];
       detections = [];
     },
@@ -139,7 +143,7 @@ describe('reading the lab', () => {
   it('shows the person’s own package first and everyone’s they may read, without those who have no uploads', async () => {
     const v = visit(storage({ ana: ANA, ben: BEN, cleo: {} }));
     await v.open();
-    expect(v.models).toMatchObject([{ people: ['ana', 'ben'], failed: [], kept: false }]);
+    expect(v.models).toMatchObject([{ people: ['ana', 'ben'], failed: [], checking: false }]);
     expect([v.shown().photos.map((p) => Number(p.mediaID)), v.shown().detections.length]).toEqual([[1, 2, 3], 1]);
   });
 
@@ -193,6 +197,19 @@ describe('reading the lab', () => {
     expect(known.length).toBeGreaterThan(2);
     expect(known).toEqual([...known].sort((a, b) => a - b));
     expect(known[known.length - 1]).toBeLessThanOrEqual(1);
+  });
+
+  it('hears nothing more from a package it has given up on', async () => {
+    const s = storage({ ana: ANA, ben: { ...BEN, 'observations.csv': undefined as unknown as string } });
+    let letGo = () => {};
+    s.held['ben media.csv'] = new Promise((resolve) => (letGo = resolve));
+    const v = visit(s);
+    await v.open();
+    expect(v.models).toMatchObject([{ people: ['ana'], failed: ['ben'] }]);
+    const { length } = v.told;
+    letGo();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(v.told).toHaveLength(length);
   });
 
   it('hands a big lab over in pieces', async () => {
@@ -264,7 +281,7 @@ describe('a second visit', () => {
     s.asked = [];
     const v = visit(s, kept);
     await v.open();
-    expect(v.models.map((m) => [m.kept, m.photos.length])).toEqual([[true, 3], [false, 4]]);
+    expect(v.models.map((m) => [m.checking, m.photos.length])).toEqual([[true, 3], [false, 4]]);
     expect(downloaded(s)).toEqual(['ana media.csv']);
     expect(v.told.findIndex((m) => m.tell === 'model')).toBeLessThan(v.told.findIndex((m) => m.tell === 'progress' && m.done !== null));
   });
@@ -276,7 +293,7 @@ describe('a second visit', () => {
     kept.shown!.checkedAt = 5;
     const v = visit(s, kept);
     await v.open();
-    expect(v.models.map((m) => m.kept)).toEqual([true]);
+    expect(v.models.map((m) => m.checking)).toEqual([true]);
     expect(v.told.find((m) => m.tell === 'model')).toMatchObject({ checkedAt: 5 });
     expect(v.last().tell).toBe('same');
     expect(kept.shown!.checkedAt).toBeGreaterThan(5);
@@ -292,6 +309,37 @@ describe('a second visit', () => {
     expect(v.models.map((m) => m.people)).toEqual([['ana']]);
     expect([...kept.files.keys()].filter((path) => path.startsWith('ben/'))).toEqual([]);
     expect(JSON.stringify(kept.shown)).not.toContain('"ben"');
+  });
+
+  it('waits for the storage before showing someone else’s photos to a login that is no admin', async () => {
+    const s = storage({ ana: ANA, ben: BEN }, false);
+    const kept = computer();
+    await visit(s, kept).open();
+    expect([kept.shown, kept.files.has('ben/media.csv')]).toEqual([null, true]);
+    // Ben is still listed, but fewer of his photos are.
+    s.files.ben = packageOf(upload('BB01', 2));
+    const v = visit(s, kept);
+    await v.open();
+    expect(v.models.map((m) => m.photos.length)).toEqual([2]);
+    // With only their own to see, it shows at once.
+    s.people = [];
+    await visit(s, kept).open();
+    const alone = visit(s, kept);
+    await alone.open();
+    expect(alone.models.map((m) => [m.checking, m.people])).toEqual([[true, ['ana']]]);
+  });
+
+  it('never calls what was kept before someone couldn’t be reached up to date', async () => {
+    const s = storage({ ana: ANA, ben: BEN });
+    const kept = computer();
+    const v = visit(s, kept);
+    await v.open();
+    kept.shown!.checkedAt = 5;
+    s.broken.ben = 0;
+    await v.ask({ ask: 'check' });
+    await v.ask({ ask: 'check' });
+    expect(v.last()).toMatchObject({ tell: 'same', failed: ['ben'] });
+    expect(kept.shown!.checkedAt).toBe(5);
   });
 
   it('shows nothing kept when the gate refuses, and forgets it all', async () => {
@@ -316,7 +364,7 @@ describe('a second visit', () => {
     s.asked = [];
     const next = visit(s, kept);
     await next.open();
-    expect(next.models.map((m) => [m.kept, m.people])).toEqual([[true, ['ana', 'ben']]]);
+    expect(next.models.map((m) => [m.checking, m.people])).toEqual([[true, ['ana', 'ben']]]);
     expect(downloaded(s)).toEqual([]);
   });
 });
@@ -351,6 +399,27 @@ describe('old SPARC’d data alongside', () => {
   });
 });
 
+describe('old data during a check', () => {
+  it('goes at once, and the check goes on', async () => {
+    const s = storage({ ana: ANA });
+    const v = visit(s);
+    await v.open();
+    await v.ask({ ask: 'old', old: { people: [{ code: 'old-1', name: 'Old 1', bucket: 'old', rows: upload('ZZ01', 91), old: { storage: 'https://old.test' } }], species: [], from: '2024-01-01', to: '2024-12-31', failed: 0, unknownSites: 0, untimed: 0 } as OldData });
+    expect(v.shown().people).toEqual(['ana', 'old-1']);
+    s.files.ana = packageOf(upload('AA01', 1, 4));
+    let letGo = () => {};
+    s.held['ana media.csv'] = new Promise((resolve) => (letGo = resolve));
+    const check = v.ask({ ask: 'check' });
+    await v.ask({ ask: 'old', old: null });
+    expect(v.shown()).toMatchObject({ people: ['ana'], checking: true });
+    expect(v.shown().photos).toHaveLength(1);
+    letGo();
+    await check;
+    expect(v.shown()).toMatchObject({ people: ['ana'], checking: false });
+    expect(v.shown().photos).toHaveLength(2);
+  });
+});
+
 describe('the Camtrap DP download', () => {
   const all = { photos: [0, 1], detections: [0], effort: [0, 1], total: 2 } as never;
   const facts = {
@@ -378,7 +447,7 @@ describe('the Camtrap DP download', () => {
     expect(made.files!['media.csv'].trim().split('\n')).toHaveLength(3);
     const again = visit(s, kept);
     await again.open();
-    expect(again.shown().kept).toBe(true);
+    expect(again.shown().checking).toBe(true);
     expect((await ask(again, again.shown().build)).files).toEqual(made.files);
     expect((await ask(again, 99)).files).toBeNull();
   });

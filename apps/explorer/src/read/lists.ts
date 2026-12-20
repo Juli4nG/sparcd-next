@@ -68,6 +68,8 @@ export async function readLists(session: Session, lab: Lab, had: (path: string) 
       return null;
     }
   });
+  // What a package given up on is still downloading counts for nothing now.
+  onProgress = () => {};
   const people = read.filter((p) => p !== null && p.files.size > 0) as Package[];
   const version = JSON.stringify([
     lab.lab,

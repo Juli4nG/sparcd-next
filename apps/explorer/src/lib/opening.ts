@@ -11,6 +11,7 @@ export const REREAD_MS = 60_000;
 
 type Reading = {
   ask: (message: Ask) => void;
+  stop: () => void;
   /** The pieces so far of the model on its way. */
   photos: Photo[];
   detections: Detection[];
@@ -22,7 +23,7 @@ let reading: Reading | null = null;
 /** Kept lists answer to this sign-in and what it may read, and only while the person is kept signed in. */
 function keepFor({ parts: { login, who } }: Session): string | null {
   const signIn = savedSignIn();
-  return signIn?.keep ? JSON.stringify([login, signIn.rev, who.admin, who.canUpload, who.areaAccess, who.areas, who.sites]) : null;
+  return signIn?.keep ? JSON.stringify([login, signIn.rev, who]) : null;
 }
 
 function hear(r: Reading, message: Tell): void {
@@ -36,11 +37,11 @@ function hear(r: Reading, message: Tell): void {
       for (const d of message.detections) r.detections.push(d);
       return;
     case 'model': {
-      const { build, settings, rest, failed, checkedAt, kept } = message;
+      const { build, settings, rest, failed, checkedAt, checking } = message;
       const model = { ...rest, photos: r.photos, detections: r.detections };
       r.photos = [];
       r.detections = [];
-      return useStore.getState().applyRead({ build, settings, model, failed, checkedAt, checking: kept });
+      return useStore.getState().applyRead({ build, settings, model, failed, checkedAt, checking });
     }
     case 'same':
       return useStore.setState({ failed: message.failed, checkedAt: message.checkedAt, checking: false, checkError: null });
@@ -57,21 +58,41 @@ function hear(r: Reading, message: Tell): void {
   }
 }
 
-/** Reads everyone's packages for `session`, and again whenever asked. Returns how to stop, after which nothing more lands. */
-export function startReading(session: Session): () => void {
+function begin(session: Session): void {
   const worker = new Worker(new URL('../read/worker.ts', import.meta.url), { type: 'module' });
-  const r: Reading = { ask: (message) => worker.postMessage(message), photos: [], detections: [], files: new Map() };
+  const r: Reading = {
+    ask: (message) => worker.postMessage(message),
+    stop: () => {
+      reading = null;
+      worker.terminate();
+      for (const end of r.files.values()) end(null);
+    },
+    photos: [],
+    detections: [],
+    files: new Map(),
+  };
   reading = r;
   useStore.setState({ checking: true });
   worker.onmessage = ({ data }: MessageEvent<Tell>) => reading === r && hear(r, data);
-  worker.onerror = () => reading === r && hear(r, { tell: 'failed', refused: false });
+  worker.onerror = () => {
+    if (reading !== r) return;
+    // It couldn't be loaded, so it answers nothing: the next thing asked starts another.
+    r.stop();
+    reading = { ...r, ask: () => begin(session), stop: () => (reading = null) };
+    hear(r, { tell: 'failed', refused: false });
+  };
   worker.postMessage({ ask: 'open', parts: session.parts, keep: keepFor(session) });
-  const stopOld = useStore.subscribe((s, before) => s.old !== before.old && r.ask({ ask: 'old', old: s.old }));
+  const { old } = useStore.getState();
+  if (old) r.ask({ ask: 'old', old });
+}
+
+/** Reads everyone's packages for `session`, and again whenever asked. Returns how to stop, after which nothing more lands. */
+export function startReading(session: Session): () => void {
+  begin(session);
+  const stopOld = useStore.subscribe((s, before) => s.old !== before.old && reading?.ask({ ask: 'old', old: s.old }));
   return () => {
-    reading = null;
     stopOld();
-    worker.terminate();
-    for (const end of r.files.values()) end(null);
+    reading?.stop();
   };
 }
 
@@ -93,13 +114,13 @@ export function rereadWhenShown(): () => void {
 
 let downloads = 0;
 
-/** The Camtrap DP files of what is shown. The rows they are made from aren't on the page. */
-export async function camtrapFiles(result: FilterResult, display: Display, facts: CamtrapFacts): Promise<Record<string, string>> {
+/** The Camtrap DP files of `result`, of model number `build`. The rows they are made from aren't on the page. */
+export async function camtrapFiles(build: number, result: FilterResult, display: Display, facts: CamtrapFacts): Promise<Record<string, string>> {
   const id = ++downloads;
   const files = await new Promise<Record<string, string> | null>((resolve) => {
     if (!reading) return resolve(null);
     reading.files.set(id, resolve);
-    reading.ask({ ask: 'camtrap', id, build: useStore.getState().build, result, display, facts });
+    reading.ask({ ask: 'camtrap', id, build, result, display, facts });
   });
   if (!files) throw new Error('What is shown changed while the files were made.');
   return files;

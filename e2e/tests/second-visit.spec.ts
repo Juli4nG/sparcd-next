@@ -26,6 +26,33 @@ function downloads(p: Page): string[] {
   return names;
 }
 
+/** Whose lists the computer keeps, the last check it knows of, and each list's version. `owner` hands them to someone else. */
+const inside = (p: Page, owner?: string) =>
+  p.evaluate(
+    (owner) =>
+      new Promise((resolve) => {
+        const open = indexedDB.open('sparcd-next-explorer-lists');
+        open.onsuccess = () => {
+          const tx = open.result.transaction(['owner', 'files'], 'readwrite');
+          if (owner) tx.objectStore('owner').put(owner, 'owner');
+          const [who, checked, files] = [tx.objectStore('owner').get('owner'), tx.objectStore('owner').get('checked'), tx.objectStore('files').getAll()];
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve({ owner: who.result, checked: checked.result, files: files.result.map((f) => f.etag) });
+          };
+        };
+      }),
+    owner,
+  );
+
+async function tag(p: Page, n: number, name: string) {
+  const tagger = await p.context().newPage();
+  await tagger.goto(upload);
+  await tagFromFilter(tagger, n, name);
+  await expect(tagger.locator('[data-save-status]')).toHaveText('Saved ✓');
+  await tagger.close();
+}
+
 test.beforeAll(async ({ browser }) => {
   page = await (await browser.newContext()).newPage();
   folder = await makeFolder(page, 'second-visit', 2, 10);
@@ -66,12 +93,7 @@ test('a second visit shows the photos before any list arrives, and downloads non
 });
 
 test('Update brings a tag saved since, downloading only the tags', async () => {
-  const tagger = await page.context().newPage();
-  await tagger.goto(upload);
-  await tagFromFilter(tagger, 1, 'Bobcat');
-  await expect(tagger.locator('[data-save-status]')).toHaveText('Saved ✓');
-  await tagger.close();
-
+  await tag(page, 1, 'Bobcat');
   await page.getByRole('tab', { name: 'Species' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Bobcat' })).toHaveCount(0);
   const sent = downloads(page);
@@ -79,6 +101,20 @@ test('Update brings a tag saved since, downloading only the tags', async () => {
   await expect(page.getByRole('row').filter({ hasText: 'Bobcat' })).toHaveCount(1);
   await expect(update(page)).toBeEnabled();
   expect(sent).toEqual(['observations.csv']);
+});
+
+test('a tab writes nothing over what another sign-in has come to keep, and the next visit starts afresh', async () => {
+  const taken = await inside(page, 'someone else');
+  await tag(page, 2, 'Coyote');
+  await update(page).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Coyote' })).toHaveCount(1);
+  await expect(update(page)).toBeEnabled();
+  expect(await inside(page)).toEqual(taken);
+  const sent = downloads(page);
+  await page.reload();
+  await expect(update(page)).toBeEnabled();
+  expect(sent.sort()).toEqual(['deployments.csv', 'media.csv', 'observations.csv']);
+  await expect.poll(() => inside(page)).toMatchObject({ owner: expect.stringContaining('ren'), files: { length: 3 } });
 });
 
 test('a Logout in another app leaves none of it on the computer', async () => {

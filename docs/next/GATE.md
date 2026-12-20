@@ -43,8 +43,11 @@ people store and CLI.
 - A later visit shows the kept view once `/-/whoami` and `/-/lab` have
   answered, and only if it holds nobody the gate no longer names. Then it asks
   for each list with `If-None-Match` and downloads the ones that changed.
-- What is kept answers to one login, its `rev`, and its grants. Anything else
-  finds nothing and clears it. A refusal clears it too.
+- A view with anyone else's photos is kept only for an admin. What another
+  login may see of a person can narrow, and only the gate's answer for each
+  list says so.
+- What is kept answers to one login, its `rev`, and its `/-/whoami` answer.
+  Anything else finds nothing and clears it. A refusal clears it too.
 - A Logout in any app deletes the database, and so does signing in as someone
   else or with the box unticked.
 - Nothing is saved from kept lists: the apps that write read the list again
