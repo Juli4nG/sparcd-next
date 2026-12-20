@@ -121,6 +121,8 @@ export type PutOptions = { contentType: string; sha256?: string };
  */
 export const etagOf = (res: Response) => res.headers.get('etag')?.replace(/-(gzip|zstd|br)(?="$)/, '') ?? null;
 
+/** Says a list is sent compressed (GATE.md, Compressed lists). */
+const LIST_ENCODING = 'x-amz-sparcd-list-encoding';
 /** Shorter lists aren't worth compressing. */
 const GZIP_FROM = 64 * 1024;
 const gzip = async (text: string): Promise<Bytes> =>
@@ -190,11 +192,14 @@ export class Bucket {
     const headers = { 'content-type': contentTypeOf(key) };
     let res: Response | null = null;
     if (this.connection.gzipLists && text.length > GZIP_FROM) {
-      res = await this.connection.send(path, { method: 'PUT', headers: { ...headers, 'x-amz-sparcd-list-encoding': 'gzip' }, body: await gzip(text) });
-      // An older gate, put back since this page signed in, refuses the header.
-      if (res.status === 403) this.connection.gzipLists = false;
+      res = await this.connection.send(path, { method: 'PUT', headers: { ...headers, [LIST_ENCODING]: 'gzip' }, body: await gzip(text) });
+      // An older gate, put back since this page signed in, refuses the header by name.
+      if (res.status === 403 && (await res.clone().text()).includes(LIST_ENCODING)) {
+        this.connection.gzipLists = false;
+        res = null;
+      }
     }
-    if (!res || res.status === 403) res = await this.connection.send(path, { method: 'PUT', headers, body: new TextEncoder().encode(text) });
+    res ??= await this.connection.send(path, { method: 'PUT', headers, body: new TextEncoder().encode(text) });
     await ok(res);
     const etag = etagOf(res);
     if (etag) this.connection.cache.set(path, { etag, value });
