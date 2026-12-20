@@ -186,6 +186,11 @@ function CardPage({ session, cardId, owner, back, queue }: { session: Session; c
       () => setState('failed'),
     );
   }, [session, cardId, owner]);
+  // The queue's next upload opens in full screen when the last one was. One that can't open has no button to leave it.
+  const stopped = state === 'failed' || (!!state && !state.card);
+  useEffect(() => {
+    if (stopped) leaveFullScreen();
+  }, [stopped]);
 
   if (!state) return <Message>Loading the photos…</Message>;
   if (state === 'failed') return <Message warn>We couldn't open these photos. Check your internet connection, then reload the page.</Message>;

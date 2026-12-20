@@ -466,19 +466,21 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
           <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
         </div>
+        {/* Zooming in narrows the page too, and the way out must stay. */}
         {document.fullscreenEnabled && (
           <button
             onClick={toggleFullScreen}
             title={full ? 'Exit full screen (Esc)' : 'Full screen'}
-            className={`max-md:hidden shrink-0 h-9 px-3 inline-flex items-center gap-2 border border-rule bg-panel text-body text-ink whitespace-nowrap hover:border-ink ${focusRing}`}
+            className={`${full ? '' : 'max-md:hidden'} shrink-0 h-9 px-3 inline-flex items-center gap-2 border border-rule bg-panel text-body text-ink whitespace-nowrap hover:border-ink ${focusRing}`}
           >
             <FullScreenIcon exit={full} />
             <span className="max-[1099px]:sr-only">{full ? 'Exit full screen' : 'Full screen'}</span>
           </button>
         )}
         {actions}
+        {/* Where the bar is tight, a failed save's warning takes its place. */}
         {queue && (
-          <span className="max-sm:hidden shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap">
+          <span className={`${tagging.status === 'error' ? 'max-[899px]:hidden' : 'max-sm:hidden'} shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap`}>
             Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
           </span>
         )}
