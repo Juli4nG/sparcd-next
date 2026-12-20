@@ -1,6 +1,14 @@
 # SPARC'd Next on one origin. Caddy gets the certificate and serves HTTP/2 on
 # 443 by itself. install.sh sets SITE_ADDRESS in a systemd drop-in for caddy.
 
+# No HTTP/3. Browsers pick it when it is offered, and big lists sometimes took
+# ten times as long over it as over HTTP/2 (measured 2026-12-19).
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
 # An app page is anything outside assets/. It falls back to the app's
 # index.html and is always revalidated, so a deploy reaches open tabs on their
 # next load. A missing hashed file is a real 404, not the app's HTML.
