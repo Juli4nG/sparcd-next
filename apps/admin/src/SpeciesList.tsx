@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
+import { focusRing } from '@sparcd/auth-ui';
 import type { Session, Species } from '@sparcd/bucket';
-import { indexOfSpecies, putSpecies, readSpecies, speciesOf, speciesProblem, TYPES, writeSpecies, type Entry } from './speciesEntries';
+import { indexOfSpecies, keyName, putSpecies, readSpecies, SHIFT, speciesOf, speciesProblem, TYPES, writeSpecies, type Entry } from './speciesEntries';
 import { ConfirmDialog, EditDialog, Field, Page, Search, TextField, Waiting, inputClass, mainButton, smallButton } from './ui';
 import { useSettingsFile, type Settings } from './useSettingsFile';
 
@@ -47,10 +48,10 @@ export function SpeciesList({ session }: { session: Session }) {
                     <p className="truncate font-display italic text-detail text-inkSoft">{s.scientificName}</p>
                   </div>
                   <span className="text-small text-inkSoft">{typeName(s.observationType)}</span>
-                  <span className="shrink-0 w-8 h-8">
+                  <span className="shrink-0 w-14 h-8 flex justify-end">
                     {s.keyBinding && (
-                      <kbd title={`Letter key ${s.keyBinding.toUpperCase()}`} className="w-8 h-8 grid place-items-center border border-rule font-mono text-small text-ink">
-                        {s.keyBinding.toUpperCase()}
+                      <kbd title={`Key ${keyName(s.keyBinding)}`} className="min-w-8 h-8 px-1.5 grid place-items-center border border-rule font-mono text-small text-ink">
+                        {keyName(s.keyBinding)}
                       </kbd>
                     )}
                   </span>
@@ -103,6 +104,7 @@ function EditSpecies({ settings, entries, before, onClose }: { settings: Setting
     keyBinding: form.keyBinding?.trim() || null,
   };
   const index = before && indexOfSpecies(entries, before.scientificName);
+  const shift = form.keyBinding === SHIFT;
   return (
     <EditDialog
       title={before ? `Edit ${before.name}` : 'Add a species'}
@@ -124,13 +126,29 @@ function EditSpecies({ settings, entries, before, onClose }: { settings: Setting
         onText={(scientificName) => set({ scientificName })}
       />
       <div className="grid sm:grid-cols-2 gap-5">
-        <TextField
-          label="Letter key"
-          hint="Optional. Pressing it in the Tagger tags this species."
-          value={form.keyBinding ?? ''}
-          onText={(keyBinding) => set({ keyBinding: keyBinding || null })}
-          maxLength={1}
-        />
+        <Field label="Key" hint="Optional. One letter, or Shift. Pressing it in the Tagger tags this species.">
+          {(ids) => (
+            <div className="flex gap-2">
+              <input
+                {...ids}
+                value={shift ? '' : (form.keyBinding ?? '')}
+                onChange={(e) => set({ keyBinding: e.target.value || null })}
+                maxLength={1}
+                autoComplete="off"
+                spellCheck={false}
+                className={`${inputClass} min-w-0`}
+              />
+              <button
+                type="button"
+                aria-pressed={shift}
+                onClick={() => set({ keyBinding: shift ? null : SHIFT })}
+                className={`shrink-0 h-11 px-4 border text-body ${shift ? 'bg-ink border-ink text-paper' : 'bg-panel border-rule text-ink hover:bg-paperHover'} ${focusRing}`}
+              >
+                Shift
+              </button>
+            </div>
+          )}
+        </Field>
         <Field label="Type">
           {(ids) => (
           <select {...ids} value={form.observationType} onChange={(e) => set({ observationType: e.target.value as Species['observationType'] })} className={inputClass}>

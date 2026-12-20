@@ -8,23 +8,23 @@ import { addTag, incrementTag, NOTHING, removeTag, setCount as setTagCount, spec
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
+import { toggleFullScreen, useFullScreen } from '../fullScreen';
 import { bigPrimary, dialogOpen, focusRing, press, quietLink, type VideoHandle } from '@sparcd/auth-ui';
 import { AdjustPanel } from './AdjustPanel';
 import { BatchDialog } from './BatchDialog';
 import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb, useWarm } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
-import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
+import { FullScreenIcon, GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
-import { commonSpecies, tagUses } from './favorites';
+import { tagUses } from './uses';
 import { SHIFT, keyOf, keyPressed, type LoadedKeys } from './keys';
 import { useKeys, useShiftTap, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, storedAdjust, type GridFilter } from './view';
-import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chipRing, chosen, clearOfTags } from './speciesParts';
+import { Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chipRing, chosen, clearOfTags } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
 
-const FAVORITES = 6;
 const STRIP = 9;
 const UNDO_LIMIT = 50;
 const NONE: PhotoTag[] = [];
@@ -124,11 +124,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   // The lab's blank entry is listed under its own name too, so looking for that name finds it.
   const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
   const keyed = keys.all;
-  // A shared upload, or one with no site, has no history to rank by.
-  const history = card.own || !!card.lab;
-  // Counted once, as the upload opens, so the buttons stay put while someone tags.
-  const [siteUses] = useState(() => tagUses(card.site.observations, history && card.deployment.locationID ? card.site.cards : new Set(), photos, tags));
-  const common = useMemo(() => commonSpecies(species, siteUses, FAVORITES, keyed), [species, siteUses, keyed]);
   // Counted as the Keys dialog opens, over every upload stored with this one; null while it's closed.
   const [keysUses, setKeysUses] = useState<Map<string, number> | null>(null);
   // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its own key.
@@ -157,6 +152,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const [moveOn, setMoveOn] = useMoveOn();
   const left = usePanelSide()[0] === 'left';
   const wide = useWide();
+  const full = useFullScreen();
   const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
@@ -363,7 +359,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
   const applied = new Set(currentTags.map((t) => t.key));
   const searching = !!query.trim();
-  /** A species picked from the filter's matches; the filter empties so the buttons come back. */
+  /** A species picked from the filter's matches; the filter empties so the whole list comes back. */
   const pickFound = (s: Species) => {
     // Before the photo has shown nothing is tagged, so the query stays for another try.
     if (!shown) {
@@ -451,7 +447,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           }}
         />
       )}
-      <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />
+      {!full && <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />}
     </section>
   );
 
@@ -470,6 +466,16 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
           <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
         </div>
+        {document.fullscreenEnabled && (
+          <button
+            onClick={toggleFullScreen}
+            title={full ? 'Exit full screen (Esc)' : 'Full screen'}
+            className={`max-md:hidden shrink-0 h-9 px-3 inline-flex items-center gap-2 border border-rule bg-panel text-body text-ink whitespace-nowrap hover:border-ink ${focusRing}`}
+          >
+            <FullScreenIcon exit={full} />
+            <span className="max-[1099px]:sr-only">{full ? 'Exit full screen' : 'Full screen'}</span>
+          </button>
+        )}
         {actions}
         {queue && (
           <span className="max-sm:hidden shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap">
@@ -637,24 +643,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
               </div>
             ) : (
               <>
-                <div role="group" aria-label="Common species" className="flex flex-col gap-1.5">
-                  <div className="flex items-end justify-between gap-3">
-                    <Kicker>Common species</Kicker>
-                    <button
-                      onClick={() => setKeysUses(tagUses(card.site.observations, history ? null : new Set(), photos, tags))}
-                      title="What each key tags, and how to change it"
-                      className={`-mb-1 h-9 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`}
-                    >
-                      Keys
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-2 gap-1.5">
-                    {common.map((s) => (
-                      <Favorite key={speciesKey(s)} species={s} on={applied.has(speciesTag(s).key)} keycap={keyOf(s, keyed)} onClick={() => pickSpecies(s)} />
-                    ))}
-                  </div>
-                </div>
-
                 <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-1 items-center gap-1.5">
                   <button
                     onClick={() => apply(NOTHING)}
@@ -674,7 +662,16 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                 </div>
 
                 <div role="group" aria-label="All species" className="flex flex-col gap-1.5">
-                  <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
+                  <div className="flex items-end justify-between gap-3">
+                    <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
+                    <button
+                      onClick={() => setKeysUses(tagUses(card.observations, photos, tags))}
+                      title="What each key tags, and how to change it"
+                      className={`h-9 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`}
+                    >
+                      Keys
+                    </button>
+                  </div>
                   <SpeciesRows species={pickable} applied={applied} keys={keyed} onPick={pickSpecies} />
                 </div>
               </>
@@ -692,7 +689,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           counts={batch.counts}
           oneBurst={!!batch.event}
           pickable={pickable}
-          common={common}
           keys={keyed}
           blankName={blankName}
           blankKey={blankKey}

@@ -140,7 +140,8 @@ export function Shell({
 
   return (
     <div className="h-[100dvh] flex flex-col bg-paper">
-      <header className="h-14 shrink-0 bg-panel border-b border-rule flex items-center gap-3 px-4 sm:gap-4 sm:px-5">
+      {/* An app that puts the whole page full screen wants its room. */}
+      <header className="h-14 shrink-0 bg-panel border-b border-rule flex items-center gap-3 px-4 sm:gap-4 sm:px-5 [:root:fullscreen_&]:hidden">
         <BrandSwitcher toolName={toolName} tools={session.admin ? ADMIN_TOOLS : TOOLS} />
         <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
           <ConnectionChip

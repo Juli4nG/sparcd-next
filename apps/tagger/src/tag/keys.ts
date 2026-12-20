@@ -264,14 +264,14 @@ async function oldLayout(session: Session): Promise<(string | null)[]> {
 }
 
 /**
- * The letter keys, lower-cased: the lab's (a species whose keyBinding is one letter, whatever the case; the first
- * species wins a shared letter), then the person's own on top.
+ * The letter keys, lower-cased, and Shift: the lab's (a species whose keyBinding is one letter, whatever the case, or
+ * Shift; the first species wins a shared key), then the person's own on top.
  */
 export function letterKeys(species: Species[], own: SavedKeys['letters'] = {}): Map<string, Species> {
   const keys = new Map<string, Species>();
   for (const s of species) {
-    const key = s.keyBinding?.toLowerCase();
-    if (key && /^\p{L}$/u.test(key) && !keys.has(key)) keys.set(key, s);
+    const key = s.keyBinding === SHIFT ? SHIFT : s.keyBinding?.toLowerCase();
+    if (key && (key === SHIFT || /^\p{L}$/u.test(key)) && !keys.has(key)) keys.set(key, s);
   }
   const byKey = new Map(species.map((s) => [speciesKey(s), s]));
   for (const [letter, key] of Object.entries(own)) {

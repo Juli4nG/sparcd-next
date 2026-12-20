@@ -163,3 +163,46 @@ test('an upload of photos and videos is in time order, and the arrows step throu
   }
   await showing('Photo 6', 6);
 });
+
+test('full screen lasts from photo to photo, with a video on top of it, and ends on the way back to the uploads', async () => {
+  await page.goto(photosHref);
+  const photo = page.getByRole('region', { name: 'Photo' });
+  const strip = page.getByTestId('strip');
+  const header = page.getByRole('button', { name: 'Logout' });
+  const full = () => page.evaluate(() => document.fullscreenElement?.tagName ?? null);
+  await expect(photo).toHaveAttribute('data-shown', 'true');
+  await expect(strip).toBeVisible();
+  const before = (await photo.locator('> div').first().boundingBox())!;
+
+  await page.getByRole('button', { name: 'Full screen' }).click();
+  await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+  expect(await full()).toBe('HTML');
+  await expect(header).toBeHidden();
+  await expect(strip).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Species' })).toBeVisible();
+  expect((await photo.locator('> div').first().boundingBox())!.height).toBeGreaterThan(before.height + 100);
+
+  // A dialog opens over it, and the arrows and the grid keep it.
+  await page.getByRole('button', { name: 'Keys', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Keys' }).getByRole('button', { name: 'Done' }).click();
+  await page.keyboard.press('ArrowRight');
+  await expect(photo).toHaveAttribute('data-shown', 'true');
+  await page.getByRole('button', { name: 'All photos' }).click();
+  await page.getByRole('list', { name: 'All photos' }).getByRole('button', { name: /^Photo 1\b/ }).click();
+  await showing('Photo 1', 6);
+  expect(await full()).toBe('HTML');
+
+  // So does another upload opened in place. Its video goes on top, and leaving that goes back to the page.
+  await page.evaluate((hash) => void (location.hash = hash), mixedHref.slice(mixedHref.indexOf('#')));
+  await page.getByRole('button', { name: 'All photos' }).click();
+  await page.getByRole('list', { name: 'All photos' }).getByRole('button', { name: /^Video/ }).first().click();
+  const player = photo.getByRole('group').filter({ has: page.locator('video') });
+  await player.getByRole('button', { name: 'Full screen' }).click();
+  await expect.poll(full).toBe('DIV');
+  await player.getByRole('button', { name: 'Exit full screen' }).click();
+  await expect.poll(full).toBe('HTML');
+
+  await page.getByRole('link', { name: 'Back to uploads' }).first().click();
+  await expect(header).toBeVisible();
+  expect(await full()).toBeNull();
+});

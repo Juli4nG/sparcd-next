@@ -14,6 +14,11 @@ export const TYPES: [Species['observationType'], string][] = [
   ['blank', 'Nothing in the photo'],
 ];
 
+/** The one key with a name: either Shift key, spelled as FORMAT.md has it. */
+export const SHIFT = 'Shift';
+/** How a key shows. */
+export const keyName = (key: string) => (key === SHIFT ? SHIFT : key.toUpperCase());
+
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What stops this species being saved, or null. `index` is the entry being edited; it isn't compared with itself. */
@@ -26,9 +31,9 @@ export function speciesProblem(entries: Entry[], next: Species, index?: number):
   const twin = next.scientificName !== before?.scientificName && others.find((s) => same(s.scientificName, next.scientificName));
   if (twin) return `${next.scientificName} is already on the list, as ${twin.name}.`;
   if (next.keyBinding && next.keyBinding !== before?.keyBinding) {
-    if (!/^\p{L}$/u.test(next.keyBinding)) return 'The letter key is one letter.';
+    if (next.keyBinding !== SHIFT && !/^\p{L}$/u.test(next.keyBinding)) return 'The key is one letter or Shift.';
     const owner = others.find((s) => s.keyBinding && same(s.keyBinding, next.keyBinding!));
-    if (owner) return `The key ${next.keyBinding.toUpperCase()} already belongs to ${owner.name}.`;
+    if (owner) return `The key ${keyName(next.keyBinding)} already belongs to ${owner.name}.`;
   }
   if (next.speciesIconURL && next.speciesIconURL !== before?.speciesIconURL && !/^https:\/\/\S+$/.test(next.speciesIconURL))
     return 'The picture is a web address that starts with https://.';

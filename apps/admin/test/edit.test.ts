@@ -29,7 +29,10 @@ describe('species', () => {
     expect(speciesProblem(entries, { ...puma, name: 'bobcat' })).toMatch('already on the list');
     expect(speciesProblem(entries, { ...puma, scientificName: 'lynx RUFUS' })).toMatch('as Bobcat');
     expect(speciesProblem(entries, { ...puma, keyBinding: 'l' })).toMatch('belongs to Bobcat');
-    expect(speciesProblem(entries, { ...puma, keyBinding: '7' })).toMatch('one letter');
+    expect(speciesProblem(entries, { ...puma, keyBinding: '7' })).toMatch('one letter or Shift');
+    expect(speciesProblem(entries, { ...puma, keyBinding: 'Shift' })).toBeNull();
+    const taken = putSpecies(entries, { ...bobcat, keyBinding: 'Shift' }, 0);
+    expect(speciesProblem(taken, { ...puma, keyBinding: 'Shift' })).toBe('The key Shift already belongs to Bobcat.');
     expect(speciesProblem(entries, { ...puma, speciesIconURL: 'javascript:x' })).toMatch('https://');
     expect(speciesProblem(entries, { ...puma, scientificName: '' })).toMatch('scientific name');
   });

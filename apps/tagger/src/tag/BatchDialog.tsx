@@ -1,22 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Species } from '@sparcd/bucket';
 import { Dialog, DialogHeader, focusRing, press } from '@sparcd/auth-ui';
-import { NOTHING, speciesKey, speciesTag, type PhotoTag } from '../data/tags';
+import { NOTHING, speciesTag, type PhotoTag } from '../data/tags';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
-import { SHIFT, keyOf, keyPressed } from './keys';
+import { SHIFT, keyPressed } from './keys';
 import { useShiftTap } from './useKeys';
 import type { BatchCounts } from './select';
-import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
+import { Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chosen } from './speciesParts';
 
 const NO_TAGS = new Set<string>();
 
 /** One answer for every photo selected. The lines under the title say what happens to the ones already tagged. */
-export function BatchDialog({ what, counts, oneBurst, pickable, common, keys, blankName, blankKey, onPick, onClose }: {
+export function BatchDialog({ what, counts, oneBurst, pickable, keys, blankName, blankKey, onPick, onClose }: {
   what: string;
   counts: BatchCounts;
   oneBurst: boolean;
   pickable: Species[];
-  common: Species[];
   keys: Map<string, Species>;
   blankName: string;
   blankKey: string | null | undefined;
@@ -83,14 +82,6 @@ export function BatchDialog({ what, counts, oneBurst, pickable, common, keys, bl
           <SpeciesRows species={results} applied={NO_TAGS} keys={keys} onPick={pick} empty={`No species matches “${query.trim()}”.`} />
         ) : (
           <>
-            <div role="group" aria-label="Common species" className="flex flex-col gap-1.5">
-              <Kicker>Common species</Kicker>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {common.map((s) => (
-                  <Favorite key={speciesKey(s)} species={s} on={false} keycap={keyOf(s, keys)} onClick={() => pick(s)} />
-                ))}
-              </div>
-            </div>
             <button
               onClick={() => onPick(NOTHING)}
               disabled={noBlank}

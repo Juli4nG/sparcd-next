@@ -34,8 +34,14 @@ describe('letterKeys', () => {
     expect(keys.get('g')).toBe(ghost);
   });
 
-  it('leaves out digits, /, longer bindings and none, and keeps the first species on a shared letter', () => {
-    expect([...keys.keys()].sort()).toEqual(['b', 'g', 'l']);
+  it('takes Shift, spelled so, and shows it so', () => {
+    expect(keys.get(SHIFT)).toBe(shift);
+    expect(keyOf(shift, keys)).toBe('Shift');
+  });
+
+  it('leaves out digits, /, longer bindings and none, and keeps the first species on a shared key', () => {
+    expect([...keys.keys()].sort()).toEqual(['Shift', 'b', 'g', 'l']);
+    expect([...letterKeys([sp('Lower', 'shift'), sp('Control', 'Control'), shift, sp('Second', 'Shift')])]).toEqual([[SHIFT, shift]]);
   });
 
   it('shows the key upper-case, only on the species that owns it', () => {
@@ -44,6 +50,21 @@ describe('letterKeys', () => {
     expect(keyOf(badger, keys)).toBeNull();
     expect(keyOf(seven, keys)).toBeNull();
     expect(keyOf(none, keys)).toBeNull();
+  });
+});
+
+describe("the lab's Shift under the person's own keys", () => {
+  const list = [bear, { ...ghost, keyBinding: 'Shift' }];
+  const [, lab] = list;
+
+  it('is the lab species until the person puts another on it, or takes it off', () => {
+    expect(allKeys(list, { numbers: [], letters: {} }).get(SHIFT)).toBe(lab);
+    expect(allKeys(list, { numbers: [], letters: { Shift: 'Bear' } }).get(SHIFT)).toBe(bear);
+    const off = withoutKeys({ numbers: [], letters: {} }, letterKeys(list), lab);
+    expect(off.letters).toEqual({ Shift: null });
+    expect(allKeys(list, off).has(SHIFT)).toBe(false);
+    // Given back, it's the lab's again and isn't in the file.
+    expect(withKey(off, letterKeys(list), lab, SHIFT)).toEqual({ numbers: [], letters: {} });
   });
 });
 

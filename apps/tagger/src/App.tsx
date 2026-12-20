@@ -9,6 +9,7 @@ import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
+import { leaveFullScreen } from './fullScreen';
 import { hashOf, routeOf, routeTo, type Filters, type Route } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { loadKeys, type LoadedKeys } from './tag/keys';
@@ -46,6 +47,11 @@ export function App() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [place]);
+
+  // Full screen lasts from photo to photo and upload to upload. Home has no button to leave it, so it ends there.
+  useEffect(() => {
+    if (route.view === 'home') leaveFullScreen();
+  }, [route.view]);
 
   const back = hashOf({ view: 'home', filters: route.filters });
   // A filter change on Home replaces the hash, so it adds no history entry and doesn't pass through leave().
@@ -172,7 +178,7 @@ function CardPage({ session, cardId, owner, back, queue }: { session: Session; c
         setState({ ...settings, card, keys });
         // Others' tags come after the photos; the screen works without them.
         if (card?.own)
-          readHelpers(session.bucket, card.photos, settings.species, card.site.observations, cardId).then(
+          readHelpers(session.bucket, card.photos, settings.species, card.observations, cardId).then(
             (found) => setHelpers(found.get(cardId) ?? []),
             () => {},
           );

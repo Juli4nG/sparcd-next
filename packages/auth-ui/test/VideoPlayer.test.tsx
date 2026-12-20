@@ -300,6 +300,19 @@ it('on an iPhone hands the loaded video to its own player, and a refusal changes
   expect(v.webkitEnterFullscreen).toHaveBeenCalled();
 });
 
+it('goes full screen over a page that is full screen already', () => {
+  render(<VideoPlayer src="a.mp4" label="Video" />);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: document.documentElement });
+  act(() => void document.dispatchEvent(new Event('fullscreenchange')));
+  const root = screen.getByRole('group');
+  root.requestFullscreen = vi.fn(() => Promise.resolve());
+  document.exitFullscreen = vi.fn(() => Promise.resolve());
+  fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+  expect(root.requestFullscreen).toHaveBeenCalled();
+  expect(document.exitFullscreen).not.toHaveBeenCalled();
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+});
+
 it('goes full screen with its controls, and back', () => {
   render(<VideoPlayer src="a.mp4" label="Video" />);
   const root = screen.getByRole('group');

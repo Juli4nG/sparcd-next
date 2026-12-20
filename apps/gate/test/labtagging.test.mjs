@@ -761,6 +761,7 @@ describe('settings files', () => {
       ['species.json', species({ scientificName: undefined }), /entry 1 has no scientificName/],
       ['species.json', species({ name: 7 }), /entry 1 has no name/],
       ['species.json', species({ keyBinding: 'AB' }), /keyBinding/],
+      ['species.json', species({ keyBinding: 'shift' }), /keyBinding/],
       ['species.json', species({ keyBinding: '' }), /keyBinding/],
       ['species.json', species({ keyBinding: undefined }), /keyBinding/],
       ['species.json', species({ observationType: 'ghost' }), /observationType/],
@@ -776,6 +777,8 @@ describe('settings files', () => {
       await assert.rejects(put(name, text), (err) => err.status === 400 && why.test(err.message), `${name} ${text}`);
     }
     assert.deepEqual(puts, []);
+    await put('species.json', species({ keyBinding: 'Shift' }));
+    assert.deepEqual(puts.splice(0), ['species.json']);
     for (const shareLinks of ['everyone', 'admins']) await put('lab.json', JSON.stringify({ shareLinks }));
     assert.equal(puts.filter((key) => key === 'lab.json').length, 2);
   });

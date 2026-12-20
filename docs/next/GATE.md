@@ -515,7 +515,7 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
   `shareLinks` is `everyone` or `admins`. Every site has its own `locationID`
   of the FORMAT.md form and a position that is a number in range.
   `species.json` is a list whose entries each have their own `name` and
-  `scientificName`, a `keyBinding` that is one character or null, and an
+  `scientificName`, a `keyBinding` that is one character, `Shift` or null, and an
   `observationType` that is absent or one of FORMAT.md's four.
 - It stores `sites.csv` exactly as given at `access/sites.csv`, then
   publishes `sites.csv`: the same bytes, or rounded when `lab.json` (the one

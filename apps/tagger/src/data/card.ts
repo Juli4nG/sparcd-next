@@ -46,8 +46,8 @@ export type Card = {
   tags: Map<string, PhotoTag[]>;
   own: boolean;
   imageUrl: (mediaID: string, size: ImageSize, fresh?: boolean) => Promise<string>;
-  /** Every card at this card's site and their tags, to rank the species buttons. */
-  site: { cards: Set<string>; observations: Observation[] };
+  /** Every tag stored with this card, those on its package's other cards too. Empty on a share. */
+  observations: Observation[];
   share?: { bucket: string; id: string; by: string; ends: number };
   lab?: LabMember;
 };
@@ -144,10 +144,7 @@ export async function loadCard(session: Session, deploymentID: string): Promise<
     tags: tagsFromRows(observations),
     own: !isShared(deployment),
     imageUrl: bucketImages(session.bucket, new Map(photos.filter(isOwnRow).map((m) => [m.mediaID, m.filePath]))),
-    site: {
-      cards: new Set(rows.deployments.filter((d) => d.locationID === deployment.locationID).map((d) => d.deploymentID)),
-      observations: rows.observations,
-    },
+    observations: rows.observations,
   };
 }
 

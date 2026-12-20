@@ -116,9 +116,10 @@ export function VideoPlayer({ src, poster, label, filter, onError, handle }: {
     rememberSpeed(next);
     setRate(next);
   };
+  // The page may be full screen already: the video then goes on top, and leaving it goes back to the page.
   // A refusal leaves the page as it was, with nothing more to say about it.
   const toggleFull = () => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (full) document.exitFullscreen().catch(() => {});
     else if (document.fullscreenEnabled) root.current!.requestFullscreen().catch(() => {});
     else
       try {

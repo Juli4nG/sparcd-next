@@ -5,11 +5,11 @@ import { allKeys, letterKeys, shiftTap, withKey, withoutKeys, type LoadedKeys, t
 export type Keys = {
   /** Every key, lower-case but Shift, to the species it tags. */
   all: Map<string, Species>;
-  /** The lab's letter keys. */
+  /** The lab's keys: letters and Shift. */
   lab: Map<string, Species>;
   /** Puts the species on `key`, a letter, 1 to 9 or Shift, and on no other key. */
   set: (s: Species, key: string) => void;
-  /** Takes every key off the species, a lab letter included. */
+  /** Takes every key off the species, the lab's included. */
   clear: (s: Species) => void;
   /** A save failed and goes again with the next change, or a change was dropped since the keys changed elsewhere. */
   problem: SaveProblem;

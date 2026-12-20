@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { Species } from '@sparcd/bucket';
-import { focusRing, press } from '@sparcd/auth-ui';
+import { focusRing } from '@sparcd/auth-ui';
 import { speciesTag } from '../data/tags';
 import { keyOf } from './keys';
 
@@ -28,7 +28,7 @@ export function Keycap({ children }: { children: ReactNode }) {
 
 /**
  * Always there: `/` focuses it, typing narrows every species by common and scientific name,
- * Enter tags the top match, Escape lets go. While it holds a query its matches stand in for the buttons.
+ * Enter tags the top match, Escape lets go. While it holds a query its matches stand in for the list.
  */
 export function SpeciesFilter({ inputRef, query, onQuery, top, onPick, autoFocus }: {
   inputRef: React.RefObject<HTMLInputElement>;
@@ -131,28 +131,6 @@ export function Picture({ species: s }: { species: Species }) {
       onError={() => setState('none')}
       className={`shrink-0 w-8 h-8 object-cover ${state === 'ok' ? '' : 'opacity-0'}`}
     />
-  );
-}
-
-export function Favorite({ species: s, on, keycap, onClick }: { species: Species; on: boolean; keycap: string | null; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={on}
-      title={fullName(s)}
-      className={`min-w-0 h-12 flex items-center gap-2 pl-2 pr-1.5 border text-left ${chosen(on)} ${clearOfTags} ${press} ${focusRing}`}
-    >
-      <Picture species={s} />
-      <span className="flex-1 min-w-0 flex flex-col">
-        <span className="truncate text-body font-[600] leading-tight text-ink">{s.name}</span>
-        <span className="truncate font-display italic text-small leading-tight text-inkSoft">{s.scientificName}</span>
-      </span>
-      {keycap && (
-        <span className="self-start pt-0.5">
-          <Keycap>{keycap}</Keycap>
-        </span>
-      )}
-    </button>
   );
 }
 

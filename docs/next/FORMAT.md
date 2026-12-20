@@ -168,9 +168,8 @@ A volunteer can also add a site of their own in the Uploader:
   `human`, the "Unknown" entry is `unknown`, and "Ghost" (a false trigger) is
   `blank`.
 - `scientificName` is the species key. Values are trimmed.
-- `keyBinding` is one character or null. The Tagger also has its own
-  standalone Shift and Control bindings (#628), which live in the Tagger, not
-  in this file.
+- `keyBinding` is one character, `Shift` or null. The Tagger takes a letter, in
+  either case, or `Shift`, spelled so, and ignores any other character.
 
 ## IDs
 
@@ -459,10 +458,10 @@ package resource.
   person put on each. null, or no entry, is a key that tags nothing. Only the
   person changes a key; nothing fills or moves one by itself. 0 always marks
   the photo with the lab's blank entry and isn't in the file.
-- `letters` are the person's own letter keys, lower-case, over the lab's
-  `keyBinding`s. null turns one of the lab's off. `Shift`, spelled so, is
-  either Shift key, which tags when let go with nothing else pressed while it
-  was down; the lab's `keyBinding`s never use it.
+- `letters` are the person's own letter keys, lower-case, and `Shift`, over the
+  lab's `keyBinding`s. null turns one of the lab's off. `Shift`, here and in a
+  `keyBinding`, is either Shift key, which tags when let go with nothing else
+  pressed while it was down.
 - The Tagger keeps a species on one key: giving it a key takes it off any
   other, the lab's letter included, and the species that had that key loses
   it. A lab letter given back to its own species is left out of `letters`.

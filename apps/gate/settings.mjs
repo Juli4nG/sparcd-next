@@ -109,8 +109,8 @@ function checkSpecies(bytes) {
       seen[field].add(value);
     }
     const key = s.keyBinding;
-    if (key !== null && !(typeof key === 'string' && [...key].length === 1 && key.trim())) {
-      refuse(`${which}: keyBinding is one character or null`);
+    if (key !== null && key !== 'Shift' && !(typeof key === 'string' && [...key].length === 1 && key.trim())) {
+      refuse(`${which}: keyBinding is one character, Shift or null`);
     }
     if (s.observationType !== undefined && !OBSERVATION_TYPES.includes(s.observationType)) {
       refuse(`${which}: observationType is one of ${OBSERVATION_TYPES.join(', ')}`);

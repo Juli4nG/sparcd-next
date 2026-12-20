@@ -86,11 +86,10 @@ describe('loadCard', () => {
     expect(card.tags.get('m2')).toEqual([{ key: 'blank', observationType: 'blank', scientificName: '', count: 1 }]);
   });
 
-  it('holds every deployment at the same location as the card, shares included, and all observations', async () => {
+  it('holds every observation in the package, those on other cards too', async () => {
     const { session } = fakeSession();
     const card = (await loadCard(session, A.deploymentID))!;
-    expect([...card.site.cards].sort()).toEqual([A.deploymentID, B.deploymentID, S.deploymentID]);
-    expect(card.site.observations.map((o) => o.mediaID)).toEqual(['m1', 'm2', 'm4', 'm5']);
+    expect(card.observations.map((o) => o.mediaID)).toEqual(['m1', 'm2', 'm4', 'm5']);
   });
 
   it('marks a card copied from a share as not the person\'s own', async () => {
