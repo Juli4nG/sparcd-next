@@ -101,11 +101,23 @@ export function makeUpstream({
   // A body is a list of buffers, signed by its declared x-amz-content-sha256,
   // and goes as a stream of views into them: given a buffer, undici copies it
   // once into the Request and again on the way out.
-  const send = async (u, { body, ...init } = {}) => {
-    const deadline = AbortSignal.timeout(timeoutMs);
+  //
+  // `streamed` is an object on its way to a client: its time limit ends once it
+  // starts arriving, since how long the rest takes is up to the client's
+  // connection. The caller watches for one that stops.
+  const send = async (u, { body, streamed, ...init } = {}) => {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const late = new AbortController();
+    const end = () => late.abort(timeout.reason);
+    if (streamed) timeout.addEventListener('abort', end, { once: true });
+    const deadline = streamed ? late.signal : timeout;
     const options = signAll(u, init, deadline);
     const signed = await aws.sign(u, options);
-    if (!body) return fetchHeld(signed, deadline, options.signal);
+    if (!body) {
+      const res = await fetchHeld(signed, deadline, options.signal);
+      if (res.ok) timeout.removeEventListener('abort', end);
+      return res;
+    }
     const headers = new Headers(signed.headers);
     headers.set('content-length', String(body.reduce((n, part) => n + part.length, 0)));
     let part = 0;

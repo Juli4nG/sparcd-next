@@ -90,6 +90,7 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
             admin: person.admin === true,
             ...access(person),
             canShare: await labTagging.mayShare(person),
+            gzipLists: true,
           },
         };
       case 'lab': {

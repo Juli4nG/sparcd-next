@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { AwsClient } from 'aws4fetch';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -118,6 +119,11 @@ test('gate HTTP requests and responses', async (t) => {
       slowObjects += 1;
       onSlowObject(res);
       return res.write('partial object');
+    }
+    if (url.pathname.endsWith('/trickle/media.csv')) {
+      let n = 0;
+      const timer = setInterval(() => (n += 1) === 8 ? (clearInterval(timer), res.end('end')) : res.write('row\n'), 100);
+      return undefined;
     }
     if (url.pathname.endsWith('/slow-error')) {
       res.writeHead(404, { 'content-type': 'application/xml' });
@@ -518,6 +524,64 @@ test('gate HTTP requests and responses', async (t) => {
     await delay(2 * upstreamTimeoutMs);
     assert.equal((await call('/-/health', { sign: false, to })).status, 200);
     assert.equal(slowObjects, before);
+  });
+
+  await t.test('a download takes as long as it takes, and only one that stops is cut off, with whose it was in the log', { timeout: 10_000 }, async (subtest) => {
+    const said = [];
+    const quick = await createGate({ ...gateConfig, upstreamTimeoutMs: 300, stallMs: 300, log: (line, err) => said.push(`${line}: ${err?.message}`) });
+    subtest.after(() => quick.close());
+    const to = await quick.listen(0);
+    // 700 ms of it, past the 300 ms an answer has to begin in.
+    assert.equal((await call(`${bucket}/trickle/media.csv`, { to })).text, `${'row\n'.repeat(7)}end`);
+    assert.deepEqual(said, []);
+    await assert.rejects(call(`${bucket}/slow-object`, { to }), /aborted|hang up/);
+    assert.equal(said.length, 1);
+    assert.match(said[0], /^ana GET another file in sparcd-next-ana: cut off after \d s: nothing sent for 0 s$/);
+  });
+
+  await t.test('a list sent compressed is stored as the file it is, and nothing else is unpacked', async () => {
+    const list = `mediaID,deploymentID\n${'a,b\n'.repeat(50_000)}`;
+    const zipped = gzipSync(list);
+    const put = async (path, body, headers = { 'content-encoding': 'gzip' }) => {
+      puts.length = 0;
+      putHeaders.length = 0;
+      return call(path, { method: 'PUT', body, signBody: true, headers });
+    };
+    for (const name of ['deployments.csv', 'media.csv', 'observations.csv']) {
+      const res = await put(`${bucket}/${name}`, zipped);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.etag, '"e"');
+      assert.equal(puts[0].toString(), list);
+      const [sent] = putHeaders;
+      assert.equal(sent['content-encoding'], undefined);
+      assert.equal(sent['content-length'], String(list.length));
+      assert.equal(sent['x-amz-content-sha256'], createHash('sha256').update(list).digest('hex'));
+    }
+    assert.equal((await put(`${bucket}/media.csv`, 'mediaID\n', {})).status, 200);
+    assert.equal(puts[0].toString(), 'mediaID\n');
+    for (const broken of ['mediaID\n', zipped.subarray(0, 200)]) {
+      const res = await put(`${bucket}/media.csv`, broken);
+      assert.equal(res.status, 400);
+      assert.match(res.text, /not gzip/);
+      assert.equal(puts.length, 0);
+    }
+    assert.equal((await put(`${bucket}/notes.csv`, zipped)).status, 200);
+    assert.deepEqual(puts[0], zipped);
+    assert.equal(putHeaders[0]['content-encoding'], 'gzip');
+  });
+
+  await t.test('a compressed list counts at its full size', async () => {
+    const small = await createGate({ ...gateConfig, maxBodyBytes: 50_000, maxBufferedBytes: 60_000 });
+    try {
+      const to = await small.listen(0);
+      const put = (n) => call(`${bucket}/media.csv`, { method: 'PUT', body: gzipSync('x'.repeat(n)), signBody: true, headers: { 'content-encoding': 'gzip' }, to });
+      puts.length = 0;
+      assert.equal((await put(50_001)).status, 413);
+      assert.equal(puts.length, 0);
+      for (let i = 0; i < 3; i += 1) assert.equal((await put(40_000)).status, 200);
+    } finally {
+      await small.close();
+    }
   });
 
   await t.test('a client leaving mid-object closes the stalled upstream response', { timeout: 5000 }, async (subtest) => {

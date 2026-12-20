@@ -27,6 +27,14 @@ describe('csv', () => {
     expect(Object.keys(row)).toEqual([...COLUMNS.media]);
   });
 
+  it('reads rows with quotes, line ends in a field, blank lines and plain rows mixed', () => {
+    const text = 'a,b\n1,2\n"x,y","l\nm"\n\n3,"say ""hi"""\r\n4\r5,6,7\n""\n8,9';
+    expect(parseCsv(text)).toEqual([
+      { a: '1', b: '2' }, { a: 'x,y', b: 'l\nm' }, { a: '3', b: 'say "hi"' }, { a: '4', b: '' }, { a: '5', b: '6' }, { a: '8', b: '9' },
+    ]);
+    expect(() => parseCsv('a,b\n1,2\n"3,4\n5,6')).toThrow('unclosed quote');
+  });
+
   it('writes the full column set in FORMAT.md row order, comparing times as instants', () => {
     const media = (mediaID: string, deploymentID: string, timestamp: string): Media => ({
       mediaID, deploymentID, timestamp, filePath: `Media/${mediaID}/a.jpg`, filePublic: 'true', fileMediatype: 'image/jpeg',
