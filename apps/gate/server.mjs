@@ -7,7 +7,9 @@
 
 import { createHash } from 'node:crypto';
 import { createServer, STATUS_CODES } from 'node:http';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { createGunzip } from 'node:zlib';
 
 import {
   verifySignature, peekAccessKeyId, escapeXml, DROP_FROM_CLIENT, EMPTY_SHA256,
@@ -51,6 +53,9 @@ const RESPONSE_HEADERS = new Set([
   'accept-ranges', 'content-disposition', 'x-amz-request-id', 'x-amz-version-id',
 ]);
 const OBJECT_CSP = "sandbox; default-src 'none'";
+/** The lists an app may send compressed, and the header that says one is (GATE.md, Compressed lists). */
+const LISTS = /^(deployments|media|observations)\.csv$/;
+const LIST_ENCODING = 'x-amz-sparcd-list-encoding';
 const RESPONSE_PREFIXES = ['x-amz-meta-', 'x-amz-checksum-'];
 
 export function configFromEnv(env = process.env) {
@@ -80,6 +85,7 @@ export function withDefaults(input) {
     maxBodyBytes: 268435456,
     maxBufferedBytes: 536870912,
     bodyIdleMs: 10000,
+    stallMs: 60000,
     receiveMs: 300000,
     lingerMs: 5000,
     pollMs: 5000,
@@ -308,13 +314,14 @@ export async function createGate(input) {
         });
         return respond(res, out.status, out.contentType ?? 'application/json', out.bytes ?? JSON.stringify(out.json), out.headers);
       }
-      return await handleS3({ req, res, url, headers, signedHeader, body, person, verified, signal: left.signal });
+      return await handleS3({ req, res, url, headers, signedHeader, body, account, person, verified, left });
     } finally {
       account?.release();
     }
   }
 
-  async function handleS3({ req, res, url, headers, signedHeader, body, person, verified, signal }) {
+  async function handleS3({ req, res, url, headers, signedHeader, body, account, person, verified, left }) {
+    const { signal } = left;
     const bucket = bucketFromPath(url.pathname);
     const key = keyFromPath(url.pathname);
     const denied = (reason) => {
@@ -325,8 +332,9 @@ export async function createGate(input) {
     if (!bucket) return denied(url.pathname === '/' ? 'ListBuckets is not served' : 'invalid bucket name');
     if (!inNamespace(bucket)) return denied('bucket is outside the namespace');
     if (key === null || !safeKeySegments(key)) return denied('unusable object key');
+    const zipped = req.method === 'PUT' && bucket === ownBucket(person.code) && LISTS.test(key) && headers.get(LIST_ENCODING) === 'gzip';
     for (const [name] of headers) {
-      if (!name.startsWith('x-amz-')) continue;
+      if (!name.startsWith('x-amz-') || (zipped && name === LIST_ENCODING)) continue;
       if (AMZ_ACCEPT_AND_DROP.has(name) || forwardableAmz(name)) continue;
       return denied(`header not accepted: ${name}`);
     }
@@ -410,7 +418,15 @@ export async function createGate(input) {
       out.set(name, name === 'if-match' ? normalizeIfMatch(value) : name === 'if-none-match' ? withoutEncoding(value) : value);
     }
     if (body) out.set('x-amz-content-sha256', verified.payloadHash);
-    const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal })
+    if (zipped) {
+      const list = await unzip(body, config.maxBodyBytes, account);
+      if (list.error === 'too-large') return respondXml(res, 413, 'EntityTooLarge', 'the list is over MAX_BODY_BYTES');
+      if (list.error === 'busy') return respondXml(res, 503, 'SlowDown', 'too much request body in flight');
+      if (list.error) return respondXml(res, 400, 'InvalidRequest', 'the body is not gzip');
+      out.set('x-amz-content-sha256', list.hash);
+      body = list.body;
+    }
+    const upstreamRes = await upstream.send(target, { method: req.method, headers: out, body, signal, streamed: op === 'GetObject' })
       .finally(() => {
         // So others see new photos and rows, and lose ones just tagged Human, at once.
         if (op === 'PutObject') labTagging.forget(bucket, key);
@@ -443,10 +459,13 @@ export async function createGate(input) {
       if (!upstreamRes.body) return res.end();
       // Let pipeline take the body directly so a failed setup cannot orphan a
       // Node adapter whose reader can still be aborted.
-      await pipeline(upstreamRes.body, res).catch((err) => {
-        log('response stream failed', err);
+      const startedAt = Date.now();
+      const unwatch = watchSending(res, config.stallMs, () => left.abort(new Error(`nothing sent for ${Math.round(config.stallMs / 1000)} s`)));
+      // The signal ends the wait for a client that stopped reading too, which aborting the fetch alone doesn't.
+      await pipeline(upstreamRes.body, res, { signal }).catch((err) => {
+        log(`${person.code} GET ${fileKind(key)} in ${bucket}: cut off after ${Math.round((Date.now() - startedAt) / 1000)} s`, signal.reason ?? err);
         res.destroy();
-      });
+      }).finally(unwatch);
     } finally {
       await discardBody(upstreamRes);
     }
@@ -571,7 +590,36 @@ function receiveBy(req, ms) {
 }
 
 /** What a log line calls a file. Any other name is the sender's own words, and can say which site it is. */
-const fileKind = (key) => (key?.startsWith('Media/') ? 'a photo' : /^(deployments|media|observations)\.csv$/.test(key) ? key : 'another file');
+const fileKind = (key) => (key?.startsWith('Media/') ? 'a photo' : LISTS.test(key) ? key : 'another file');
+
+/** Calls `stalled` when nothing has gone out to the client for `ms` or more, however slowly the rest went. Returns how to stop. */
+function watchSending(res, ms, stalled) {
+  let sent = res.socket?.bytesWritten;
+  const timer = setInterval(() => {
+    if (res.socket?.bytesWritten === sent) stalled();
+    sent = res.socket?.bytesWritten;
+  }, ms);
+  return () => clearInterval(timer);
+}
+
+/** A gzip body's bytes and their hash, charged and limited as if they had arrived that way. */
+async function unzip(body, limit, account) {
+  const chunks = [];
+  const hash = createHash('sha256');
+  let size = 0;
+  try {
+    for await (const chunk of Readable.from(body).pipe(createGunzip())) {
+      size += chunk.length;
+      if (size > limit) return { error: 'too-large' };
+      if (!account.charge(chunk.length)) return { error: 'busy' };
+      hash.update(chunk);
+      chunks.push(chunk);
+    }
+  } catch {
+    return { error: 'not-gzip' };
+  }
+  return { body: chunks, hash: hash.digest('hex') };
+}
 
 // Draining a refused body to its end would let anyone hold the connection by trickling it, and closing at once
 // resets a client still sending before it reads the answer. What arrives is dropped, and a body still arriving ms

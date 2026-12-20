@@ -79,13 +79,14 @@ with the real SHA-256 of the body in `x-amz-content-sha256` (of the empty body
 for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
 
 - `GET /-/whoami` →
-  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false, "canUpload": true, "areas": [], "sites": [], "areaAccess": "view", "dataFrom": null, "dataTo": null, "canShare": true }`.
+  `{ "name": "Ana", "code": "ana", "bucket": "sparcd-next-ana", "settingsBucket": "sparcd-next-settings", "admin": false, "canUpload": true, "areas": [], "sites": [], "areaAccess": "view", "dataFrom": null, "dataTo": null, "canShare": true, "gzipLists": true }`.
   The apps use this as their sign-in check. `canUpload`, `areas`, `sites`,
   `areaAccess`, `dataFrom` and `dataTo` are the person record's, with their
   defaults (People and buckets), and `canUpload` is always `true` for an
   admin. `canShare` is whether this person may make share links: false
   when `canUpload` is `false`, and for someone who isn't an admin while
-  lab.json's `shareLinks` is `admins` (**Share links**, below).
+  lab.json's `shareLinks` is `admins` (**Share links**, below). `gzipLists`
+  says this gate takes compressed lists (**Compressed lists**, below).
 - `GET /-/lab` → `{ "tagging": true, "people": [{ "code", "name", "bucket" }] }`:
   whose packages this person may read besides their own, by name.
   - An admin gets every other person, paused ones too.
@@ -384,6 +385,15 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   a continuation token takes its place when both are given. A `max-keys`
   over 1000, or not a whole number, counts as 1000, and `MaxKeys` says what
   was used; 0 lists nothing and isn't truncated.
+- **Compressed lists.** A PutObject of the person's own `deployments.csv`,
+  `media.csv` or `observations.csv` with a signed
+  `x-amz-sparcd-list-encoding: gzip` is unpacked by the gate and stored as the
+  plain file, so the bucket and its ETag are the same as after a plain PUT.
+  `x-amz-content-sha256` is the hash of the bytes sent, the compressed ones.
+  The unpacked file counts against the same size and memory limits as a body:
+  413 over `MAX_BODY_BYTES`. A body that isn't gzip is a 400. On any other
+  request the header is refused, as a gate from before this does on every one,
+  so a compressed list is never stored by mistake.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.
@@ -430,6 +440,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `Content-Security-Policy: sandbox; default-src 'none'`.
 - Upstream errors use S3 XML with a gate message. Upstream fetches have a
   60-second deadline and return 504 if it expires before the response starts.
+  A GetObject that has started takes as long as the client's connection needs,
+  and is cut off when nothing has gone out for 60 to 120 seconds.
   A client that disconnects stops its upstream request.
 - A paused person gets 403 on everything.
 

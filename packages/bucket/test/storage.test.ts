@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { S3Error, forgetSignIn, restoreSession, saveSignIn, savedSignIn, signIn, signOut, type Config } from '../src';
 import { fakeS3 } from './fakeS3';
@@ -84,6 +85,49 @@ describe('storage', () => {
     s3.failures.push(408);
     await bucket.putCached('media.csv', 'mediaID\n', []);
     expect(s3.text('sparcd-next-ana/media.csv')).toBe('mediaID\n');
+  });
+
+  it('sends a big list compressed to a gate that takes it so, and any other as it is', async () => {
+    const list = `mediaID\n${'a\n'.repeat(40_000)}`;
+    const save = async (who: object, text: string) => {
+      vi.stubGlobal('fetch', async (req: Request) =>
+        new URL(req.url).pathname === '/-/whoami' ? Response.json({ name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', ...who }) : s3.fetch(req),
+      );
+      const { bucket } = await signIn(gate, 'ana', 'pw');
+      await bucket.putCached('media.csv', text, []);
+      return s3.requests.at(-1)!;
+    };
+    const zipped = await save({ gzipLists: true }, list);
+    expect(zipped.headers.get('x-amz-sparcd-list-encoding')).toBe('gzip');
+    expect(signedHeaders(zipped.headers)).toContain('x-amz-sparcd-list-encoding');
+    expect(zipped.headers.get('x-amz-content-sha256')).toBe(createHash('sha256').update(zipped.body).digest('hex'));
+    expect(gunzipSync(zipped.body).toString()).toBe(list);
+    for (const plain of [await save({ gzipLists: true }, 'mediaID\na\n'), await save({}, list)]) {
+      expect(plain.headers.get('x-amz-sparcd-list-encoding')).toBeNull();
+      expect(new TextDecoder().decode(plain.body)).toMatch(/^mediaID\na\n/);
+    }
+  });
+
+  it('saves a big list plain, from then on, when the gate turns out to be an older one', async () => {
+    const list = `mediaID\n${'a\n'.repeat(40_000)}`;
+    const refused: string[] = [];
+    vi.stubGlobal('fetch', async (req: Request) => {
+      const { pathname } = new URL(req.url);
+      if (pathname === '/-/whoami') return Response.json({ name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', gzipLists: true });
+      if (!req.headers.has('x-amz-sparcd-list-encoding')) return s3.fetch(req);
+      refused.push(pathname);
+      const why = refused.length === 1 ? 'login is paused' : 'header not accepted: x-amz-sparcd-list-encoding';
+      return new Response(`<Error><Code>AccessDenied</Code><Message>${why}</Message></Error>`, { status: 403 });
+    });
+    const { bucket } = await signIn(gate, 'ana', 'pw');
+    // Any other refusal is the save's answer, and the next one is still tried compressed.
+    await expect(bucket.putCached('media.csv', list, [])).rejects.toMatchObject({ status: 403 });
+    expect(s3.objects.size).toBe(0);
+    await bucket.putCached('media.csv', list, []);
+    expect(s3.text('sparcd-next-ana/media.csv')).toBe(list);
+    await bucket.putCached('media.csv', `${list}b\n`, []);
+    expect(s3.text('sparcd-next-ana/media.csv')).toBe(`${list}b\n`);
+    expect(refused).toHaveLength(2);
   });
 
   it('retries 5xx and gives up after five attempts', async () => {

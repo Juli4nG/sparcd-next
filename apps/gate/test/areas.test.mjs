@@ -546,7 +546,7 @@ describe('the endpoints', () => {
     const { call } = setup();
     assert.deepEqual((await call('pat', 'whoami')).json, {
       name: 'Pat', code: 'pat', bucket: 'sparcd-next-pat', settingsBucket: 'sparcd-next-settings', admin: false,
-      canUpload: false, areas: ['Area 1'], sites: [], areaAccess: 'view', dataFrom: null, dataTo: null, canShare: false,
+      canUpload: false, areas: ['Area 1'], sites: [], areaAccess: 'view', dataFrom: null, dataTo: null, canShare: false, gzipLists: true,
     });
     const vic = (await call('vic', 'whoami')).json;
     assert.deepEqual([vic.canUpload, vic.areas, vic.sites, vic.areaAccess, vic.canShare], [true, [], [], 'view', true]);

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { AwsClient } from 'aws4fetch';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -119,6 +120,12 @@ test('gate HTTP requests and responses', async (t) => {
       onSlowObject(res);
       return res.write('partial object');
     }
+    if (url.pathname.endsWith('/trickle/media.csv')) {
+      let n = 0;
+      const timer = setInterval(() => (n += 1) === 8 ? (clearInterval(timer), res.end('end')) : res.write('row\n'), 100);
+      return undefined;
+    }
+    if (url.pathname.endsWith('/big/media.csv')) return res.end(Buffer.alloc(64 << 20, 'a'));
     if (url.pathname.endsWith('/slow-error')) {
       res.writeHead(404, { 'content-type': 'application/xml' });
       return res.write('<Error>');
@@ -518,6 +525,86 @@ test('gate HTTP requests and responses', async (t) => {
     await delay(2 * upstreamTimeoutMs);
     assert.equal((await call('/-/health', { sign: false, to })).status, 200);
     assert.equal(slowObjects, before);
+  });
+
+  await t.test('a download takes as long as it takes, and only one that stops is cut off, with whose it was in the log', { timeout: 10_000 }, async (subtest) => {
+    const said = [];
+    const quick = await createGate({ ...gateConfig, upstreamTimeoutMs: 300, stallMs: 300, log: (line, err) => said.push(`${line}: ${err?.message}`) });
+    subtest.after(() => quick.close());
+    const to = await quick.listen(0);
+    // 700 ms of it, past the 300 ms an answer has to begin in.
+    assert.equal((await call(`${bucket}/trickle/media.csv`, { to })).text, `${'row\n'.repeat(7)}end`);
+    assert.deepEqual(said, []);
+    await assert.rejects(call(`${bucket}/slow-object`, { to }), /aborted|hang up/);
+    assert.equal(said.length, 1);
+    assert.match(said[0], /^ana GET another file in sparcd-next-ana: cut off after \d s: nothing sent for 0 s$/);
+  });
+
+  await t.test('a client that stops reading is let go, even when storage has sent everything', { timeout: 10_000 }, async (subtest) => {
+    const { promise: cut, resolve: said } = Promise.withResolvers();
+    const quick = await createGate({ ...gateConfig, stallMs: 300, log: (line, err) => said(`${line}: ${err?.message}`) });
+    subtest.after(() => quick.close());
+    const to = await quick.listen(0);
+    const path = `${bucket}/big/media.csv`;
+    const { headers } = await signed(new URL(`http://gate.test${path}`));
+    const client = connect(to, '127.0.0.1');
+    subtest.after(() => client.destroy());
+    client.on('error', () => {});
+    client.pause();
+    client.write([`GET ${path} HTTP/1.1`, 'host: gate.test', ...[...headers].map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n'));
+    assert.match(await cut, /^ana GET another file in sparcd-next-ana: cut off after \d s: nothing sent for 0 s$/);
+    const open = () => new Promise((resolve) => quick.server.getConnections((_err, n) => resolve(n)));
+    for (let i = 0; i < 20 && (await open()) > 0; i += 1) await delay(50);
+    assert.equal(await open(), 0);
+  });
+
+  await t.test('a list sent compressed is stored as the file it is, and nothing else is unpacked', async () => {
+    const list = `mediaID,deploymentID\n${'a,b\n'.repeat(50_000)}`;
+    const zipped = gzipSync(list);
+    const put = async (path, body, headers = { 'x-amz-sparcd-list-encoding': 'gzip' }) => {
+      puts.length = 0;
+      putHeaders.length = 0;
+      return call(path, { method: 'PUT', body, signBody: true, headers });
+    };
+    for (const name of ['deployments.csv', 'media.csv', 'observations.csv']) {
+      const res = await put(`${bucket}/${name}`, zipped);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.etag, '"e"');
+      assert.equal(puts[0].toString(), list);
+      const [sent] = putHeaders;
+      assert.equal(sent['x-amz-sparcd-list-encoding'], undefined);
+      assert.equal(sent['content-length'], String(list.length));
+      assert.equal(sent['x-amz-content-sha256'], createHash('sha256').update(list).digest('hex'));
+    }
+    assert.equal((await put(`${bucket}/media.csv`, 'mediaID\n', {})).status, 200);
+    assert.equal(puts[0].toString(), 'mediaID\n');
+    for (const broken of ['mediaID\n', zipped.subarray(0, 200)]) {
+      const res = await put(`${bucket}/media.csv`, broken);
+      assert.equal(res.status, 400);
+      assert.match(res.text, /not gzip/);
+      assert.equal(puts.length, 0);
+    }
+    for (const path of [`${bucket}/notes.csv`, `${bucket}/Media/x.jpg`, '/sparcd-next-ben/media.csv']) {
+      const res = await put(path, zipped);
+      assert.equal(res.status, 403);
+      assert.match(res.text, /header not accepted/);
+    }
+    assert.equal((await put(`${bucket}/media.csv`, zipped, { 'x-amz-sparcd-list-encoding': 'br' })).status, 403);
+    assert.equal(puts.length, 0);
+  });
+
+  await t.test('a compressed list counts at its full size', async () => {
+    const small = await createGate({ ...gateConfig, maxBodyBytes: 50_000, maxBufferedBytes: 60_000 });
+    try {
+      const to = await small.listen(0);
+      const put = (n) => call(`${bucket}/media.csv`, { method: 'PUT', body: gzipSync('x'.repeat(n)), signBody: true, headers: { 'x-amz-sparcd-list-encoding': 'gzip' }, to });
+      puts.length = 0;
+      assert.equal((await put(50_001)).status, 413);
+      assert.equal(puts.length, 0);
+      for (let i = 0; i < 3; i += 1) assert.equal((await put(40_000)).status, 200);
+    } finally {
+      await small.close();
+    }
   });
 
   await t.test('a client leaving mid-object closes the stalled upstream response', { timeout: 5000 }, async (subtest) => {

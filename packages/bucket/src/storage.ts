@@ -73,6 +73,8 @@ class Connection {
   readonly aws: AwsClient;
   /** What `getCached` last made of each object, by path, with the ETag it came with. */
   readonly cache = new Map<string, { etag: string; value: unknown }>();
+  /** The gate takes lists compressed and stores them plain (GATE.md, Compressed lists). Storage without a gate would keep them compressed. */
+  gzipLists = false;
 
   constructor(
     readonly endpoint: string,
@@ -118,6 +120,13 @@ export type PutOptions = { contentType: string; sha256?: string };
  * wouldn't match, and takes it off a request's If-None-Match again, which breaks the signature.
  */
 export const etagOf = (res: Response) => res.headers.get('etag')?.replace(/-(gzip|zstd|br)(?="$)/, '') ?? null;
+
+/** Says a list is sent compressed (GATE.md, Compressed lists). */
+const LIST_ENCODING = 'x-amz-sparcd-list-encoding';
+/** Shorter lists aren't worth compressing. */
+const GZIP_FROM = 64 * 1024;
+const gzip = async (text: string): Promise<Bytes> =>
+  new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
 
 const contentTypeOf = (key: string) => (key.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/json');
 
@@ -175,11 +184,23 @@ export class Bucket {
 
   /**
    * `putText`, and `value` becomes what `getCached` gives for `key`: the next read of it is a 304,
-   * with nothing to download or parse, unless someone else wrote it since.
+   * with nothing to download or parse, unless someone else wrote it since. `key` is one of the person's
+   * own lists: the gate takes those compressed, and big ones are sent that way.
    */
   async putCached<T>(key: string, text: string, value: T): Promise<void> {
     const path = this.path(key);
-    const res = await ok(await this.connection.send(path, { method: 'PUT', headers: { 'content-type': contentTypeOf(key) }, body: new TextEncoder().encode(text) }));
+    const headers = { 'content-type': contentTypeOf(key) };
+    let res: Response | null = null;
+    if (this.connection.gzipLists && text.length > GZIP_FROM) {
+      res = await this.connection.send(path, { method: 'PUT', headers: { ...headers, [LIST_ENCODING]: 'gzip' }, body: await gzip(text) });
+      // An older gate, put back since this page signed in, refuses the header by name.
+      if (res.status === 403 && (await res.clone().text()).includes(LIST_ENCODING)) {
+        this.connection.gzipLists = false;
+        res = null;
+      }
+    }
+    res ??= await this.connection.send(path, { method: 'PUT', headers, body: new TextEncoder().encode(text) });
+    await ok(res);
     const etag = etagOf(res);
     if (etag) this.connection.cache.set(path, { etag, value });
     else this.connection.cache.delete(path);
@@ -363,9 +384,11 @@ export async function signIn(config: Config, login: string, password: string): P
     areaAccess?: 'view' | 'tag';
     areas?: string[];
     sites?: string[];
+    gzipLists?: boolean;
   };
   if (config.gate) {
     who = await (await ok(await connection.send('/-/whoami'))).json();
+    connection.gzipLists = who.gzipLists === true;
   } else {
     who = { name: login, code: login, bucket: `${config.bucketPrefix}${login}`, settingsBucket: config.settingsBucket! };
     await ok(await connection.send(`/${encode(who.bucket)}`, { query: { 'list-type': '2', 'max-keys': '1' } }));

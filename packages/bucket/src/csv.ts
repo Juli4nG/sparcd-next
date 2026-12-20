@@ -40,18 +40,13 @@ export type Observation = RowOf<
 >;
 export type PackageRows = { deployments: Deployment[]; media: Media[]; observations: Observation[] };
 
-function parseRows(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
+/** One row that has a quote or a carriage return in it, from `from`, and where the next one starts. */
+function parseRow(text: string, from: number): { row: string[]; next: number } {
+  const row: string[] = [];
   let field = '';
   let quoted = false;
-  const endRow = () => {
-    row.push(field);
-    if (row.length > 1 || row[0] !== '') rows.push(row);
-    row = [];
-    field = '';
-  };
-  for (let i = 0; i < text.length; i++) {
+  let i = from;
+  for (; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
       if (c !== '"') field += c;
@@ -61,24 +56,54 @@ function parseRows(text: string): string[][] {
     else if (c === ',') {
       row.push(field);
       field = '';
-    } else if (c === '\n') endRow();
+    } else if (c === '\n') break;
     else if (c === '\r') {
       if (text[i + 1] === '\n') i++;
-      endRow();
+      break;
     } else field += c;
   }
   if (quoted) throw new Error('CSV has an unclosed quote');
-  if (field !== '' || row.length) endRow();
+  row.push(field);
+  return { row, next: i + 1 };
+}
+
+/** Most rows have no quote and are only cut at their commas: going through a 20 MB list letter by letter freezes the page. */
+function parseRows(text: string): string[][] {
+  const rows: string[][] = [];
+  const find = (what: string, from: number) => {
+    const i = text.indexOf(what, from);
+    return i === -1 ? text.length : i;
+  };
+  let quote = -1;
+  let cr = -1;
+  let end = -1;
+  for (let at = 0; at < text.length; ) {
+    if (quote < at) quote = find('"', at);
+    if (cr < at) cr = find('\r', at);
+    if (end < at) end = find('\n', at);
+    const { row, next } = quote < end || cr < end ? parseRow(text, at) : { row: text.slice(at, end).split(','), next: end + 1 };
+    if (row.length > 1 || row[0] !== '') rows.push(row);
+    at = next;
+  }
   return rows;
 }
 
-/** Rows keyed by header name. Accepts a leading BOM and CRLF. */
-export function parseCsv(text: string): Record<string, string>[] {
-  const [header, ...body] = parseRows(text.replace(/^﻿/, ''));
+/** The rows under their header, with only `columns` when given: a missing one is empty. Accepts a leading BOM and CRLF. */
+function keyed(text: string, columns?: readonly string[]): Record<string, string>[] {
+  const [header, ...body] = parseRows(text.replace(/^\uFEFF/, ''));
   if (!header) return [];
   if (new Set(header).size !== header.length) throw new Error('CSV repeats a column name');
-  return body.map((cells) => Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ''])));
+  const names = columns ?? header;
+  const from = names.map((name) => header.indexOf(name));
+  return body.map((cells) => {
+    const row: Record<string, string> = {};
+    for (let i = 0; i < names.length; i++) row[names[i]] = cells[from[i]] ?? '';
+    return row;
+  });
 }
+
+/** Rows keyed by header name. Accepts a leading BOM and CRLF. */
+export const parseCsv = (text: string): Record<string, string>[] => keyed(text);
 
 const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
@@ -89,10 +114,7 @@ export function toCsv(columns: readonly string[], rows: Partial<Record<string, s
 }
 
 /** Rows with every standard column (missing ones empty) and nothing else. */
-export function parseTable<T extends Table>(table: T, text: string): PackageRows[T] {
-  const columns: readonly string[] = COLUMNS[table];
-  return parseCsv(text).map((r) => Object.fromEntries(columns.map((c) => [c, r[c] ?? '']))) as PackageRows[T];
-}
+export const parseTable = <T extends Table>(table: T, text: string): PackageRows[T] => keyed(text, COLUMNS[table]) as PackageRows[T];
 
 const byText = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0);
 const byTime = (a: string, b: string) => instant(a) - instant(b);
