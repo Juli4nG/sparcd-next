@@ -76,10 +76,11 @@ function parseRows(text: string): string[][] {
   };
   let quote = -1;
   let cr = -1;
+  let end = -1;
   for (let at = 0; at < text.length; ) {
     if (quote < at) quote = find('"', at);
     if (cr < at) cr = find('\r', at);
-    const end = find('\n', at);
+    if (end < at) end = find('\n', at);
     const { row, next } = quote < end || cr < end ? parseRow(text, at) : { row: text.slice(at, end).split(','), next: end + 1 };
     if (row.length > 1 || row[0] !== '') rows.push(row);
     at = next;

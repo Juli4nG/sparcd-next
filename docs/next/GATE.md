@@ -386,13 +386,14 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   over 1000, or not a whole number, counts as 1000, and `MaxKeys` says what
   was used; 0 lists nothing and isn't truncated.
 - **Compressed lists.** A PutObject of the person's own `deployments.csv`,
-  `media.csv` or `observations.csv` with a signed `Content-Encoding: gzip` is
-  unpacked by the gate and stored as the plain file, without that header, so
-  the bucket and its ETag are the same as after a plain PUT.
+  `media.csv` or `observations.csv` with a signed
+  `x-amz-sparcd-list-encoding: gzip` is unpacked by the gate and stored as the
+  plain file, so the bucket and its ETag are the same as after a plain PUT.
   `x-amz-content-sha256` is the hash of the bytes sent, the compressed ones.
   The unpacked file counts against the same size and memory limits as a body:
-  413 over `MAX_BODY_BYTES`. A body that isn't gzip is a 400. Any other key
-  keeps its `Content-Encoding` and is stored as sent.
+  413 over `MAX_BODY_BYTES`. A body that isn't gzip is a 400. On any other
+  request the header is refused, as a gate from before this does on every one,
+  so a compressed list is never stored by mistake.
 - **Write-once photos:**
   - A PutObject under `Media/` must carry `If-None-Match: *`, and is refused
     without it.

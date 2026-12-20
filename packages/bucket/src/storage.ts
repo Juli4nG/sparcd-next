@@ -187,12 +187,15 @@ export class Bucket {
    */
   async putCached<T>(key: string, text: string, value: T): Promise<void> {
     const path = this.path(key);
-    const zip = this.connection.gzipLists && text.length > GZIP_FROM;
-    const res = await ok(await this.connection.send(path, {
-      method: 'PUT',
-      headers: { 'content-type': contentTypeOf(key), ...(zip && { 'content-encoding': 'gzip' }) },
-      body: zip ? await gzip(text) : new TextEncoder().encode(text),
-    }));
+    const headers = { 'content-type': contentTypeOf(key) };
+    let res: Response | null = null;
+    if (this.connection.gzipLists && text.length > GZIP_FROM) {
+      res = await this.connection.send(path, { method: 'PUT', headers: { ...headers, 'x-amz-sparcd-list-encoding': 'gzip' }, body: await gzip(text) });
+      // An older gate, put back since this page signed in, refuses the header.
+      if (res.status === 403) this.connection.gzipLists = false;
+    }
+    if (!res || res.status === 403) res = await this.connection.send(path, { method: 'PUT', headers, body: new TextEncoder().encode(text) });
+    await ok(res);
     const etag = etagOf(res);
     if (etag) this.connection.cache.set(path, { etag, value });
     else this.connection.cache.delete(path);

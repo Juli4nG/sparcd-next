@@ -98,14 +98,32 @@ describe('storage', () => {
       return s3.requests.at(-1)!;
     };
     const zipped = await save({ gzipLists: true }, list);
-    expect(zipped.headers.get('content-encoding')).toBe('gzip');
-    expect(signedHeaders(zipped.headers)).toContain('content-encoding');
+    expect(zipped.headers.get('x-amz-sparcd-list-encoding')).toBe('gzip');
+    expect(signedHeaders(zipped.headers)).toContain('x-amz-sparcd-list-encoding');
     expect(zipped.headers.get('x-amz-content-sha256')).toBe(createHash('sha256').update(zipped.body).digest('hex'));
     expect(gunzipSync(zipped.body).toString()).toBe(list);
     for (const plain of [await save({ gzipLists: true }, 'mediaID\na\n'), await save({}, list)]) {
-      expect(plain.headers.get('content-encoding')).toBeNull();
+      expect(plain.headers.get('x-amz-sparcd-list-encoding')).toBeNull();
       expect(new TextDecoder().decode(plain.body)).toMatch(/^mediaID\na\n/);
     }
+  });
+
+  it('saves a big list plain, from then on, when the gate turns out to be an older one', async () => {
+    const list = `mediaID\n${'a\n'.repeat(40_000)}`;
+    const refused: string[] = [];
+    vi.stubGlobal('fetch', async (req: Request) => {
+      const { pathname } = new URL(req.url);
+      if (pathname === '/-/whoami') return Response.json({ name: 'Ana', code: 'ana', bucket: 'sparcd-next-ana', settingsBucket: 'sparcd-next-settings', gzipLists: true });
+      if (!req.headers.has('x-amz-sparcd-list-encoding')) return s3.fetch(req);
+      refused.push(pathname);
+      return new Response('<Error><Code>AccessDenied</Code></Error>', { status: 403 });
+    });
+    const { bucket } = await signIn(gate, 'ana', 'pw');
+    await bucket.putCached('media.csv', list, []);
+    expect(s3.text('sparcd-next-ana/media.csv')).toBe(list);
+    await bucket.putCached('media.csv', `${list}b\n`, []);
+    expect(s3.text('sparcd-next-ana/media.csv')).toBe(`${list}b\n`);
+    expect(refused).toEqual(['/sparcd-next-ana/media.csv']);
   });
 
   it('retries 5xx and gives up after five attempts', async () => {

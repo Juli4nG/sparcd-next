@@ -53,8 +53,9 @@ const RESPONSE_HEADERS = new Set([
   'accept-ranges', 'content-disposition', 'x-amz-request-id', 'x-amz-version-id',
 ]);
 const OBJECT_CSP = "sandbox; default-src 'none'";
-/** The lists an app may send compressed (GATE.md, Compressed lists). */
+/** The lists an app may send compressed, and the header that says one is (GATE.md, Compressed lists). */
 const LISTS = /^(deployments|media|observations)\.csv$/;
+const LIST_ENCODING = 'x-amz-sparcd-list-encoding';
 const RESPONSE_PREFIXES = ['x-amz-meta-', 'x-amz-checksum-'];
 
 export function configFromEnv(env = process.env) {
@@ -331,8 +332,9 @@ export async function createGate(input) {
     if (!bucket) return denied(url.pathname === '/' ? 'ListBuckets is not served' : 'invalid bucket name');
     if (!inNamespace(bucket)) return denied('bucket is outside the namespace');
     if (key === null || !safeKeySegments(key)) return denied('unusable object key');
+    const zipped = req.method === 'PUT' && bucket === ownBucket(person.code) && LISTS.test(key) && headers.get(LIST_ENCODING) === 'gzip';
     for (const [name] of headers) {
-      if (!name.startsWith('x-amz-')) continue;
+      if (!name.startsWith('x-amz-') || (zipped && name === LIST_ENCODING)) continue;
       if (AMZ_ACCEPT_AND_DROP.has(name) || forwardableAmz(name)) continue;
       return denied(`header not accepted: ${name}`);
     }
@@ -416,12 +418,11 @@ export async function createGate(input) {
       out.set(name, name === 'if-match' ? normalizeIfMatch(value) : name === 'if-none-match' ? withoutEncoding(value) : value);
     }
     if (body) out.set('x-amz-content-sha256', verified.payloadHash);
-    if (op === 'PutObject' && bucket === ownBucket(person.code) && LISTS.test(key) && out.get('content-encoding') === 'gzip') {
+    if (zipped) {
       const list = await unzip(body, config.maxBodyBytes, account);
       if (list.error === 'too-large') return respondXml(res, 413, 'EntityTooLarge', 'the list is over MAX_BODY_BYTES');
       if (list.error === 'busy') return respondXml(res, 503, 'SlowDown', 'too much request body in flight');
       if (list.error) return respondXml(res, 400, 'InvalidRequest', 'the body is not gzip');
-      out.delete('content-encoding');
       out.set('x-amz-content-sha256', list.hash);
       body = list.body;
     }
@@ -460,8 +461,9 @@ export async function createGate(input) {
       // Node adapter whose reader can still be aborted.
       const startedAt = Date.now();
       const unwatch = watchSending(res, config.stallMs, () => left.abort(new Error(`nothing sent for ${Math.round(config.stallMs / 1000)} s`)));
-      await pipeline(upstreamRes.body, res).catch((err) => {
-        log(`${person.code} GET ${fileKind(key)} in ${bucket}: cut off after ${Math.round((Date.now() - startedAt) / 1000)} s`, err);
+      // The signal ends the wait for a client that stopped reading too, which aborting the fetch alone doesn't.
+      await pipeline(upstreamRes.body, res, { signal }).catch((err) => {
+        log(`${person.code} GET ${fileKind(key)} in ${bucket}: cut off after ${Math.round((Date.now() - startedAt) / 1000)} s`, signal.reason ?? err);
         res.destroy();
       }).finally(unwatch);
     } finally {
@@ -592,11 +594,10 @@ const fileKind = (key) => (key?.startsWith('Media/') ? 'a photo' : LISTS.test(ke
 
 /** Calls `stalled` when nothing has gone out to the client for `ms` or more, however slowly the rest went. Returns how to stop. */
 function watchSending(res, ms, stalled) {
-  const { socket } = res;
-  let sent = socket.bytesWritten;
+  let sent = res.socket?.bytesWritten;
   const timer = setInterval(() => {
-    if (socket.bytesWritten === sent) stalled();
-    sent = socket.bytesWritten;
+    if (res.socket?.bytesWritten === sent) stalled();
+    sent = res.socket?.bytesWritten;
   }, ms);
   return () => clearInterval(timer);
 }
