@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@sparcd/bucket';
-import { applyFilters, onlyLocations, onlySpecies, type LoadedPerson } from '../../src/data';
+import { applyFilters, buildModel, onlyLocations, onlySpecies, type LoadedPerson } from '../../src/data';
 import { nothingTicked } from '../../src/lib/filterLabels';
 import { DEFAULT_SORTING, useStore } from '../../src/store';
 import { deployment, fileNames, media, observation, person, species } from '../support/fixtures';
@@ -33,7 +33,14 @@ const alpha = loaded('Alpha', 'aaa', 'AA01');
 const bravo = loaded('Bravo', 'bbb', 'BB01');
 const charlie = loaded('Charlie', 'ccc', 'CC01');
 
-const read = (people: LoadedPerson[], failed: string[] = [], list = NAMES) => ({ settings: { lab, species: list }, people, failed });
+const read = (people: LoadedPerson[], failed: string[] = [], list = NAMES) => ({
+  build: 1,
+  settings: { lab, species: list },
+  model: buildModel(people, list),
+  failed,
+  checkedAt: Date.now(),
+  checking: false,
+});
 const open = (...people: LoadedPerson[]) => useStore.getState().applyRead(read(people));
 
 beforeEach(() => {
@@ -42,9 +49,8 @@ beforeEach(() => {
 });
 
 describe('a read', () => {
-  it('shows everyone who has uploads, and names who could not be read', () => {
-    const empty = person('Empty', 'eee').build();
-    useStore.getState().applyRead(read([alpha, empty, bravo], ['Cleo']));
+  it('shows everyone in it, and names who could not be read', () => {
+    useStore.getState().applyRead(read([alpha, bravo], ['Cleo']));
     const s = useStore.getState();
     expect(s.model!.people.map((p) => p.name)).toEqual(['Alpha', 'Bravo']);
     expect([s.failed, s.checking]).toEqual([['Cleo'], false]);
@@ -54,34 +60,13 @@ describe('a read', () => {
     open(alpha, bravo);
     useStore.getState().applyRead(read([alpha], ['Bravo']));
     const s = useStore.getState();
-    expect([s.loaded.map((p) => p.name), s.model!.people.map((p) => p.name), s.failed]).toEqual([['Alpha'], ['Alpha'], ['Bravo']]);
+    expect([s.model!.people.map((p) => p.name), s.failed]).toEqual([['Alpha'], ['Bravo']]);
   });
 
   it('renames a species the lab renamed', () => {
     open(alpha);
     useStore.getState().applyRead(read([alpha], [], [species('Bobcat (renamed)', 'Lynx rufus')]));
     expect(useStore.getState().model!.species[0].name).toBe('Bobcat (renamed)');
-  });
-
-  it("keeps the model when a read brings nothing new, the same rows again or helpers' tags made again", () => {
-    open(alpha, bravo);
-    const before = useStore.getState().model;
-    const again = (p: LoadedPerson): LoadedPerson => ({ ...p, rows: { ...p.rows, observations: p.rows.observations.map((o) => ({ ...o })) } });
-    useStore.getState().applyRead(read([again(alpha), bravo], ['Cleo']));
-    expect(useStore.getState().model).toBe(before);
-    expect(useStore.getState().failed).toEqual(['Cleo']);
-    const retagged = { ...alpha, rows: { ...alpha.rows, observations: alpha.rows.observations.map((o) => ({ ...o, count: '2' })) } };
-    useStore.getState().applyRead(read([retagged, bravo]));
-    expect(useStore.getState().model).not.toBe(before);
-  });
-
-  it('keeps the model and the map highlight when no old data is let go', () => {
-    open(alpha, bravo);
-    const before = useStore.getState().model;
-    useStore.getState().setHighlight([0]);
-    useStore.getState().setOld(null);
-    expect(useStore.getState().model).toBe(before);
-    expect(useStore.getState().highlight).toEqual([0]);
   });
 
   it('carries the filters, and keeps "only these" when a new person brings more', () => {
@@ -97,11 +82,9 @@ describe('a read', () => {
   it('leaves nothing for the next person to sign in', () => {
     open(alpha);
     useStore.getState().setFilters((f) => ({ ...f, years: [2024] }));
-    const before = useStore.getState().generation;
     useStore.getState().setSession(session('bob'));
     const s = useStore.getState();
-    expect([s.model, s.loaded, s.filters.years]).toEqual([null, [], []]);
-    expect(s.generation).toBeGreaterThan(before);
+    expect([s.model, s.filters.years]).toEqual([null, []]);
   });
 
   it('never stores filters', () => {

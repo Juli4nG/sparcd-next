@@ -1,48 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { togglePerson } from '@/data';
 import { pageTitle, plural, whoLabel } from '@/lib/format';
-import { checkForUploads } from '@/lib/opening';
 import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
 import { DataChecksPanel, useDataChecks } from './DataChecks';
 import { Popover, usePopover } from './Popover';
 import { SelClear } from './SelClear';
 import { usePersonCounts } from './pickers/PeoplePicker';
-
-function ago(at: number, now: number): string {
-  const min = Math.floor((now - at) / 60_000);
-  if (min < 1) return 'Updated just now';
-  if (min < 60) return `Updated ${min} min ago`;
-  if (min < 24 * 60) return `Updated ${Math.floor(min / 60)} h ago`;
-  return `Updated ${new Date(at).toISOString().slice(0, 10)}`;
-}
-
-/** "Updated ..." and Check for new uploads. */
-function Status() {
-  const checking = useStore((s) => s.checking);
-  const checkedAt = useStore((s) => s.checkedAt);
-  const error = useStore((s) => s.checkError);
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  useEffect(() => setNow(Date.now()), [checkedAt]);
-  return (
-    <div className="tp-status">
-      <span className={error ? 'updated warn' : 'updated'} aria-live="polite">
-        {checking
-          ? 'Checking for new uploads…'
-          : error
-            ? `Couldn't check for new uploads. ${error}`
-            : checkedAt !== null && ago(checkedAt, now)}
-      </span>
-      <button type="button" className="linkbtn" disabled={checking} onClick={() => void checkForUploads()}>
-        Check for new uploads
-      </button>
-    </div>
-  );
-}
 
 /** Each open person's name filters to it, with its counts. */
 function ByPerson() {
@@ -84,8 +48,8 @@ function ByPerson() {
 
 /**
  * Whose uploads these are, as a button whose menu holds what belongs to the
- * data: each person as a filter link, the data checks, and when it was last
- * updated. The data checks open from here too, in their own panel under it.
+ * data: each person as a filter link, and the data checks, which open from
+ * here too, in their own panel under it.
  */
 export function TitleMenu() {
   const people = useStore((s) => s.model!.people);
@@ -134,7 +98,6 @@ export function TitleMenu() {
               {n ? `${n} data check${n === 1 ? '' : 's'}` : 'No data problems'}
             </button>
           </div>
-          <Status />
         </Popover>
       )}
       {checksOpen && <DataChecksPanel anchor={menu.anchor} onClose={closeChecks} />}

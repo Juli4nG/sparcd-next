@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   NO_FILTERS,
   applyFilters,
-  camtrapPackage,
   peopleTable,
   csvFiles,
   exportFileName,
@@ -29,7 +28,7 @@ import { saveBlob } from '@/lib/download';
 import { filterWords, matchLegend } from '@/lib/filterLabels';
 import { fmtN, formatPosition, ownName, whoLabel } from '@/lib/format';
 import { countByMonth, monthLabel, yearOf } from '@/lib/months';
-import { storageUrl } from '@/lib/opening';
+import { camtrapFiles, storageUrl } from '@/lib/opening';
 import { ACTIVE_DAYS_HELP, IDENTIFIABLE_HELP, INDEPENDENT_HELP, tableOrder } from '@/lib/tables';
 import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
@@ -170,7 +169,6 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
   const session = useStore((s) => s.session!);
   const me = session.name;
   const { lab } = useStore((s) => s.settings!);
-  const counted = useStore((s) => s.counted);
   const mapMode = useStore((s) => s.mapMode);
   const basemap = basemapOf(useStore((s) => s.basemap));
   const checks = useDataChecks();
@@ -303,7 +301,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
         saveBlob(exportFileName(own, 'csv.zip', prepared), await zipBlob(csvFiles(model, result, opts, facts, filters.people.hidden)));
       } else {
         const name = exportFileName(own, 'camtrap-dp.zip', prepared);
-        const files = camtrapPackage(model, counted, result, display, {
+        const files = await camtrapFiles(result, display, {
           name: slug(name.replace(/\.zip$/, '')),
           title: own === null ? lab.title : `Photos from ${own}`,
           lab,

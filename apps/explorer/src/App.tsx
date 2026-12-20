@@ -3,7 +3,8 @@ import { Message, Shell } from '@sparcd/auth-ui';
 import type { Session } from '@sparcd/bucket';
 import { DisplaySettings } from './components/DisplaySettings';
 import { Workspace } from './components/Workspace';
-import { checkForUploads, rereadWhenShown } from './lib/opening';
+import { Progress } from './components/Progress';
+import { rereadWhenShown, startReading } from './lib/opening';
 import { OldSparcdSection } from './old/OldSparcd';
 import { followOtherTabs, restoreOld, signOutOld } from './old/state';
 import { useStore } from './store';
@@ -35,10 +36,11 @@ function Explorer({ session }: { session: Session }) {
 
   useEffect(() => {
     useStore.getState().setSession(session);
-    void checkForUploads(session);
-    const stop = rereadWhenShown();
+    const stopReading = startReading(session);
+    const stopWaiting = rereadWhenShown();
     return () => {
-      stop();
+      stopReading();
+      stopWaiting();
       useStore.getState().setSession(null);
     };
   }, [session]);
@@ -51,7 +53,18 @@ function Explorer({ session }: { session: Session }) {
   if (model?.uploads.length) return <Workspace />;
   if (error) return <Message warn>We couldn't open the photos. {error}</Message>;
   if (!model || checking) {
-    return <Message>{progress && progress.total > 1 ? `Reading uploads: ${progress.done} of ${progress.total} people…` : 'Reading uploads…'}</Message>;
+    return (
+      <Message
+        action={
+          <div className="opening">
+            <Progress done={progress} label="Loading photos" />
+            <span aria-hidden="true">{progress !== null && `${Math.round(progress * 100)}%`}</span>
+          </div>
+        }
+      >
+        Loading photos…
+      </Message>
+    );
   }
   if (failed.length) return <Message warn>We couldn't read the uploads. Check your internet connection, then reload the page.</Message>;
   if (!oldStorage) return <Message>No photos have been uploaded yet.</Message>;

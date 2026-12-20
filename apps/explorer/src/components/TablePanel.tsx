@@ -239,9 +239,10 @@ export function TablePanel() {
   const ticks = useMemo(() => (axis ? axisTicks(axis, sparkW) : []), [axis, sparkW]);
   // The Activity column is camera effort; a species filter's photos sit inside it.
   const activityLegend = matchLegend(model, filters, false);
+  const showsActivity = view === 'locations' && shown.includes('activity');
   const activity = useMemo(
-    () => activityByLocation(model, result.effort, grouping.separate, activityLegend ? result.photos : []),
-    [model, result, grouping, activityLegend],
+    () => (showsActivity ? activityByLocation(model, result.effort, grouping.separate, activityLegend ? result.photos : []) : null),
+    [model, result, grouping, activityLegend, showsActivity],
   );
 
   // Grid, List and the detail view walk one order: the List's sort.
@@ -404,7 +405,7 @@ export function TablePanel() {
         cell={(c, r) => {
           if (c.id === 'activity') {
             return axis ? (
-              <ActivityCell axis={axis} ticks={ticks} row={r} months={activity.byKey.get(r.key)} max={activity.max} legend={activityLegend} onTip={setTip} />
+              <ActivityCell axis={axis} ticks={ticks} row={r} months={activity!.byKey.get(r.key)} max={activity!.max} legend={activityLegend} onTip={setTip} />
             ) : (
               '—'
             );

@@ -3,7 +3,7 @@ import { buildDatapackage } from './datapackage';
 import { newShareId, thumbKey } from './ids';
 import { shareTables, type ShareRecipe } from './rows';
 import type { Lab } from './settings';
-import type { Bucket } from './storage';
+import type { Bucket, Reads } from './storage';
 import { formatInZone } from './times';
 
 export type About = { personName: string; lab: Lab };
@@ -107,7 +107,7 @@ export function savePackage(bucket: Bucket, changes: Changes, about: About): Pro
 const WEEK = 604_800;
 
 /** The share recipes in `shares.json`, oldest first. */
-export const readShares = async (bucket: Bucket): Promise<ShareRecipe[]> =>
+export const readShares = async (bucket: Reads): Promise<ShareRecipe[]> =>
   (JSON.parse((await bucket.getText('shares.json')) ?? '{"shares":[]}') as { shares: ShareRecipe[] }).shares;
 
 /**

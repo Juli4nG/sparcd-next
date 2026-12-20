@@ -35,6 +35,21 @@ people store and CLI.
   else it starts over from the record saved then. The apps share all this
   because they're served from one origin.
 
+### What a browser keeps
+
+- With "Keep me signed in on this computer" ticked, the Explorer keeps the
+  lists it downloads, and the view it made of them, in the IndexedDB database
+  `sparcd-next-explorer-lists`. Photos aren't in it, nor is the password.
+- A later visit shows the kept view once `/-/whoami` and `/-/lab` have
+  answered, and only if it holds nobody the gate no longer names. Then it asks
+  for each list with `If-None-Match` and downloads the ones that changed.
+- What is kept answers to one login, its `rev`, and its grants. Anything else
+  finds nothing and clears it. A refusal clears it too.
+- A Logout in any app deletes the database, and so does signing in as someone
+  else or with the box unticked.
+- Nothing is saved from kept lists: the apps that write read the list again
+  first.
+
 ## Where things are
 
 One origin serves everything:

@@ -4,23 +4,19 @@ import {
   DEFAULT_INTERVAL,
   DEFAULT_PRECISION,
   NO_FILTERS,
-  buildModel,
   canReset,
   carryFilters,
   clearFilter,
   resetFilters,
-  sameRead,
   type FilterDimension,
   type FilterState,
-  type LabRead,
   type LabSettings,
-  type LoadedPerson,
   type Model,
 } from '@/data';
 import type { Display } from '@/lib/format';
 import { BASEMAPS, DEFAULT_BASEMAP } from '@/lib/basemaps';
 import { readStored, writeStored } from '@/lib/storage';
-import { withOld, type OldData } from '@/old/combine';
+import type { OldData } from '@/old/combine';
 
 export type View = 'locations' | 'species' | 'photos' | 'charts';
 export type TableView = Exclude<View, 'charts'>;
@@ -42,19 +38,17 @@ export type Back = Snapshot & { scroll: number; model: Model | null };
 
 type State = {
   session: Session | null;
-  /** Bumped by every read and sign-in change: only the latest read may land. */
-  generation: number;
   settings: LabSettings | null;
-  /** The Next packages the last read brought. */
-  loaded: LoadedPerson[];
-  /** What was read from the old SPARC'd storage, until its sign-out. */
+  /** What was read from the old SPARC'd storage, until its sign-out. The model that counts it comes a moment later. */
   old: OldData | null;
-  /** What the model counts: `loaded` and `old`, each photo in both once. */
-  counted: LoadedPerson[];
   model: Model | null;
+  /** The model's number, which the reader made it under. */
+  build: number;
   /** A read is under way. */
   checking: boolean;
-  progress: { done: number; total: number } | null;
+  /** How much of it is done, 0 to 1, or null while that isn't known. */
+  progress: number | null;
+  /** When what is shown was last known to be all there is. */
   checkedAt: number | null;
   checkError: string | null;
   /** Names of the people whose packages the last read couldn't read. */
@@ -88,9 +82,8 @@ type State = {
 
   /** Someone signed in, or out: nothing of the last person's stays. */
   setSession: (session: Session | null) => void;
-  beginRead: () => number;
   /** Show what a read brought. */
-  applyRead: (read: LabRead) => void;
+  applyRead: (read: Pick<State, 'build' | 'settings' | 'failed' | 'checkedAt' | 'checking'> & { model: Model }) => void;
   /** Count old SPARC'd data alongside, or stop (null). */
   setOld: (old: OldData | null) => void;
   setInterval: (minutes: number) => void;
@@ -153,27 +146,12 @@ const isDisplay = (v: unknown): v is Display => {
 
 let toastId = 0;
 
-/** The model again from what was read, filters carried over. */
-function rebuild() {
-  const { model: before, filters, separate, loaded, old, settings } = useStore.getState();
-  const { counted, species, old: counts } = withOld(loaded, old, settings!.species);
-  const model = buildModel(counted, species, counts);
-  useStore.setState({
-    counted,
-    model,
-    filters: before ? carryFilters(before, model, filters, { separate }).state : filters,
-    highlight: null,
-  });
-}
-
 export const useStore = create<State>((set, get) => ({
   session: null,
-  generation: 0,
   settings: null,
-  loaded: [],
   old: null,
-  counted: [],
   model: null,
+  build: 0,
   checking: false,
   progress: null,
   checkedAt: null,
@@ -199,12 +177,10 @@ export const useStore = create<State>((set, get) => ({
   setSession: (session) =>
     set({
       session,
-      generation: get().generation + 1,
       settings: null,
-      loaded: [],
       old: null,
-      counted: [],
       model: null,
+      build: 0,
       checking: false,
       progress: null,
       checkedAt: null,
@@ -221,27 +197,13 @@ export const useStore = create<State>((set, get) => ({
       report: false,
     }),
 
-  beginRead: () => {
-    const generation = get().generation + 1;
-    set({ generation, checking: true, progress: null, checkError: null });
-    return generation;
-  },
-
   // Filters carry over, so a new species or location doesn't slip into a
   // filter that showed only a few.
-  applyRead: ({ settings, people, failed }) => {
-    const loaded = people.filter((p) => p.rows.deployments.length);
-    const done = { failed, checking: false, checkedAt: Date.now() };
-    // Coming back to the tab usually finds nothing new; building the model again would freeze the page for nothing.
-    if (get().model && sameRead(get().settings, get().loaded, { settings, people: loaded })) return set(done);
-    set({ settings, loaded, ...done });
-    rebuild();
+  applyRead: (read) => {
+    const { model: before, filters, separate } = get();
+    set({ ...read, checkError: null, highlight: null, filters: before ? carryFilters(before, read.model, filters, { separate }).state : filters });
   },
-  setOld: (old) => {
-    if (!old && !get().old) return;
-    set({ old });
-    if (get().settings) rebuild();
-  },
+  setOld: (old) => set({ old }),
   setInterval: (interval) => {
     writeStored(INTERVAL_KEY, interval);
     set({ interval });
