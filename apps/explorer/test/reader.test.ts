@@ -22,7 +22,7 @@ type Storage = {
   files: Record<string, Record<string, string>>;
   people: string[];
   admin: boolean;
-  /** Buckets that answer with this status, or 0 for no answer. */
+  /** What answers with this status, a bucket or one `bucket key`, or 0 for no answer. */
   broken: Record<string, number>;
   /** What a read of each `bucket key` waits for. */
   held: Record<string, Promise<void>>;
@@ -48,7 +48,8 @@ const downloaded = (s: Storage) => s.asked.filter((a) => !a.startsWith('settings
 function sessionOn(s: Storage): Session {
   const bucket = (name: string): Bucket => {
     const ask = (what: string) => {
-      if (name in s.broken) throw s.broken[name] ? new S3Error(s.broken[name], 'refused') : new TypeError('Failed to fetch');
+      const status = s.broken[name] ?? s.broken[`${name} ${what}`];
+      if (status !== undefined) throw status ? new S3Error(status, 'refused') : new TypeError('Failed to fetch');
       s.asked.push(`${name} ${what}`);
     };
     const files = () => s.files[name] ?? {};
@@ -200,12 +201,14 @@ describe('reading the lab', () => {
   });
 
   it('hears nothing more from a package it has given up on', async () => {
-    const s = storage({ ana: ANA, ben: { ...BEN, 'observations.csv': undefined as unknown as string } });
+    const s = storage({ ana: ANA, ben: BEN });
+    s.broken['ben observations.csv'] = 0;
     let letGo = () => {};
     s.held['ben media.csv'] = new Promise((resolve) => (letGo = resolve));
     const v = visit(s);
     await v.open();
     expect(v.models).toMatchObject([{ people: ['ana'], failed: ['ben'] }]);
+    expect(s.asked).toContain('ben media.csv');
     const { length } = v.told;
     letGo();
     await new Promise((resolve) => setTimeout(resolve));
@@ -417,6 +420,27 @@ describe('old data during a check', () => {
     await check;
     expect(v.shown()).toMatchObject({ people: ['ana'], checking: false });
     expect(v.shown().photos).toHaveLength(2);
+  });
+});
+
+describe('a check asked for while the last one is being saved', () => {
+  it('goes on when old data goes meanwhile', async () => {
+    const s = storage({ ana: ANA });
+    const kept = computer();
+    const v = visit(s, kept);
+    let letGo = () => {};
+    const saving = new Promise<void>((resolve) => (letGo = resolve));
+    const { saveShown } = kept;
+    kept.saveShown = (shown) => saving.then(() => saveShown(shown));
+    const open = v.open();
+    while (!v.models.length) await new Promise((resolve) => setTimeout(resolve));
+    const check = v.ask({ ask: 'check' });
+    const old = v.ask({ ask: 'old', old: { people: [{ code: 'old-1', name: 'Old 1', bucket: 'old', rows: upload('ZZ01', 91), old: { storage: 'https://old.test' } }], species: [], from: '2024-01-01', to: '2024-12-31', failed: 0, unknownSites: 0, untimed: 0 } as OldData });
+    await old;
+    expect(v.shown()).toMatchObject({ people: ['ana', 'old-1'], checking: true });
+    letGo();
+    await Promise.all([open, check]);
+    expect(v.last().tell).toBe('same');
   });
 });
 

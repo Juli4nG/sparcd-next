@@ -11,7 +11,8 @@ export const REREAD_MS = 60_000;
 
 type Reading = {
   ask: (message: Ask) => void;
-  stop: () => void;
+  /** The worker couldn't be loaded, so it answers nothing. */
+  dead: boolean;
   /** The pieces so far of the model on its way. */
   photos: Photo[];
   detections: Detection[];
@@ -58,47 +59,32 @@ function hear(r: Reading, message: Tell): void {
   }
 }
 
-function begin(session: Session): void {
+/** Reads everyone's packages for `session`, and again whenever asked. Returns how to stop, after which nothing more lands. */
+export function startReading(session: Session): () => void {
   const worker = new Worker(new URL('../read/worker.ts', import.meta.url), { type: 'module' });
-  const r: Reading = {
-    ask: (message) => worker.postMessage(message),
-    stop: () => {
-      reading = null;
-      worker.terminate();
-      for (const end of r.files.values()) end(null);
-    },
-    photos: [],
-    detections: [],
-    files: new Map(),
-  };
+  const r: Reading = { ask: (message) => worker.postMessage(message), dead: false, photos: [], detections: [], files: new Map() };
   reading = r;
   useStore.setState({ checking: true });
   worker.onmessage = ({ data }: MessageEvent<Tell>) => reading === r && hear(r, data);
   worker.onerror = () => {
-    if (reading !== r) return;
-    // It couldn't be loaded, so it answers nothing: the next thing asked starts another.
-    r.stop();
-    reading = { ...r, ask: () => begin(session), stop: () => (reading = null) };
-    hear(r, { tell: 'failed', refused: false });
+    r.dead = true;
+    if (reading === r) hear(r, { tell: 'failed', refused: false });
   };
   worker.postMessage({ ask: 'open', parts: session.parts, keep: keepFor(session) });
-  const { old } = useStore.getState();
-  if (old) r.ask({ ask: 'old', old });
-}
-
-/** Reads everyone's packages for `session`, and again whenever asked. Returns how to stop, after which nothing more lands. */
-export function startReading(session: Session): () => void {
-  begin(session);
-  const stopOld = useStore.subscribe((s, before) => s.old !== before.old && reading?.ask({ ask: 'old', old: s.old }));
+  const stopOld = useStore.subscribe((s, before) => s.old !== before.old && r.ask({ ask: 'old', old: s.old }));
   return () => {
+    reading = null;
     stopOld();
-    reading?.stop();
+    worker.terminate();
+    for (const end of r.files.values()) end(null);
   };
 }
 
 /** Read what changed since. */
 export function checkForUploads(): void {
   if (!reading || useStore.getState().checking) return;
+  // The page loaded again gets the newest worker, and asks again what this login may read.
+  if (reading.dead) return location.reload();
   useStore.setState({ checking: true, progress: null, checkError: null });
   reading.ask({ ask: 'check' });
 }

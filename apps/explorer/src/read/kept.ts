@@ -142,13 +142,12 @@ export function keptOn(owner: string, app: string): Kept {
         req.onsuccess = () => req.result?.version === version && owner.put({ version, at } satisfies Checked, 'checked');
       }),
 
-    forget: async () => {
-      saved.clear();
-      await write((tx) => {
+    forget: () =>
+      write((tx) => {
         tx.objectStore('files').clear();
         tx.objectStore('shown').clear();
         tx.objectStore('owner').delete('checked');
-      });
-    },
+        tx.addEventListener('complete', () => saved.clear());
+      }),
   };
 }

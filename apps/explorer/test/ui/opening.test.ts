@@ -100,19 +100,16 @@ describe('reading the lab', () => {
     expect(state().model).toBeNull();
   });
 
-  it('starts another worker when asked again after one that could not be loaded', () => {
-    const old = { people: [] } as never;
-    state().setOld(old);
-    const dead = worker();
-    dead.onerror!();
-    expect([dead.ended, state().checking, state().checkError]).toEqual([true, false, 'Check your internet connection and try again.']);
+  it('loads the page again when asked after its worker could not be loaded', () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
+    worker().onerror!();
+    expect(state()).toMatchObject({ checking: false, checkError: 'Check your internet connection and try again.' });
+    state().setOld({ people: [] } as never);
+    expect(reload).not.toHaveBeenCalled();
     checkForUploads();
-    expect(worker()).not.toBe(dead);
-    expect(worker().asked.map((m) => m.ask)).toEqual(['open', 'old']);
-    worker().tell(...model(1));
-    expect(state().model).not.toBeNull();
-    dead.tell(...model(9));
-    expect(state().build).toBe(1);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(state().checking).toBe(false);
   });
 
   it('asks once at a time, and leaves the view alone when nothing changed', () => {

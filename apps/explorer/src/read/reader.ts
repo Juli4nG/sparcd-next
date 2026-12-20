@@ -153,6 +153,8 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
         kept = keep(session);
         return (checked = check(true));
       case 'check':
+        // From now, so old data that goes while the last check is still being saved doesn't end this one on the page.
+        reading = true;
         return (checked = checked.then(() => check(false)));
       case 'old':
         // Not after the check under way: old data goes the moment its login does.
