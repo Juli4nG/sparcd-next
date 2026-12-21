@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { type Media, type Species } from '@sparcd/bucket';
+import { taggable, type Media, type Species } from '@sparcd/bucket';
 import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
@@ -73,7 +73,8 @@ type Props = {
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const keys = useKeys(props.species, props.savedKeys);
+  // An expired species names the tags it has, and is on no key.
+  const keys = useKeys(useMemo(() => taggable(props.species), [props.species]), props.savedKeys);
   return <Screen {...props} keys={keys} />;
 }
 
@@ -122,7 +123,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
   // The lab's blank entry is listed under its own name too, so looking for that name finds it.
-  const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
+  const pickable = useMemo(() => taggable(species).sort((a, b) => a.name.localeCompare(b.name)), [species]);
   const keyed = keys.all;
   // Counted as the Keys dialog opens, over every upload stored with this one; null while it's closed.
   const [keysUses, setKeysUses] = useState<Map<string, number> | null>(null);

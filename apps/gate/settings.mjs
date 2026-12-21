@@ -115,6 +115,7 @@ function checkSpecies(bytes) {
     if (s.observationType !== undefined && !OBSERVATION_TYPES.includes(s.observationType)) {
       refuse(`${which}: observationType is one of ${OBSERVATION_TYPES.join(', ')}`);
     }
+    if (s.expired !== undefined && typeof s.expired !== 'boolean') refuse(`${which}: expired is true or false`);
   });
 }
 

@@ -7,7 +7,7 @@ export const plural = (n: number, word: string, many = `${word}s`) => `${n.toLoc
 
 export const smallButton = `inline-flex items-center justify-center h-10 px-3 sm:px-4 bg-panel text-ink border border-rule text-detail font-[600] hover:bg-paperHover disabled:opacity-40 disabled:hover:bg-panel ${focusRing}`;
 export const mainButton = `shrink-0 h-10 px-4 inline-flex items-center bg-ink text-paper border border-ink text-body font-[600] hover:opacity-90 disabled:opacity-40 ${focusRing}`;
-export const inputClass = `w-full h-11 px-3 border border-rule bg-panel text-body text-ink placeholder:text-inkMute disabled:opacity-60 ${focusRing}`;
+export const inputClass = `w-full h-11 px-3 border border-rule bg-panel text-body text-ink placeholder:text-inkMute disabled:opacity-60 read-only:bg-paper read-only:text-inkSoft ${focusRing}`;
 export const kicker = 'text-kicker uppercase font-[600] tracking-[0.16em] text-inkSoft';
 
 export function Page({ title, summary, action, children }: { title: string; summary?: ReactNode; action?: ReactNode; children: ReactNode }) {

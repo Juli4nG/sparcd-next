@@ -237,3 +237,48 @@ describe('a species’ key', () => {
     expect(JSON.parse(put[1])[0].keyBinding).toBe('h');
   });
 });
+
+describe('an expired species', () => {
+  const LIST = JSON.stringify([
+    { name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: 'L' },
+    { name: 'Puma', scientificName: 'Puma concolor', keyBinding: null },
+  ]);
+  const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+  const expiredList = () => within(screen.getByRole('region', { name: 'Expired species' }));
+
+  it('leaves the list people tag from, keeps its name, and can come back or be removed', async () => {
+    const { session, put } = fileGate(LIST);
+    render(<SpeciesList session={session} />);
+    await click('Expire Bobcat');
+    expect(screen.getByRole('dialog').textContent).toContain('Its key, L, becomes free.');
+    await click('Expire');
+    await waitFor(() => expect(put).toHaveLength(1));
+    expect(JSON.parse(put[0])[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: null, expired: true });
+    expect(await screen.findByText('1 on the list people tag from. 1 expired.')).toBeTruthy();
+    expect(expiredList().getByText('Bobcat')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Remove Puma' })).toBeNull();
+
+    await click('Bring back Bobcat');
+    await click('Bring back');
+    await waitFor(() => expect(put).toHaveLength(2));
+    expect(JSON.parse(put[1])[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: null });
+
+    await click('Expire Puma');
+    await click('Expire');
+    await click('Remove Puma');
+    expect(screen.getByRole('dialog').textContent).toContain('show it only as Puma concolor');
+    await click('Remove');
+    await waitFor(() => expect(put).toHaveLength(4));
+    expect(JSON.parse(put[3]).map((s: { name: string }) => s.name)).toEqual(['Bobcat']);
+  });
+
+  it('keeps its scientific name once it is on the list', async () => {
+    const { session } = fileGate(LIST);
+    render(<SpeciesList session={session} />);
+    await click('Edit Bobcat');
+    expect((screen.getByLabelText('Scientific name') as HTMLInputElement).readOnly).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await click('Add a species');
+    expect((screen.getByLabelText('Scientific name') as HTMLInputElement).readOnly).toBe(false);
+  });
+});

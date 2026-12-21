@@ -21,18 +21,35 @@ export const keyName = (key: string) => (key === SHIFT ? SHIFT : key.toUpperCase
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+/** Tags name a species by its scientific name, so changing it would leave them under the old one. */
+export const SCIENTIFIC_STAYS = 'Tags are stored under the scientific name, so it can’t change. To use another, expire this species and add a new one.';
+
+/**
+ * Expired: not tagged any more, but still naming the tags it has. Its key goes, so another species can have it.
+ * Brought back, it is tagged again, with no key until one is given.
+ */
+export function setExpired(entries: Entry[], index: number, expired: boolean): Entry[] {
+  return entries.map((entry, i) => {
+    if (i !== index) return entry;
+    const { expired: _, ...rest } = entry;
+    return expired ? { ...rest, keyBinding: null, expired: true } : rest;
+  });
+}
+
 /** What stops this species being saved, or null. `index` is the entry being edited; it isn't compared with itself. */
 export function speciesProblem(entries: Entry[], next: Species, index?: number): string | null {
   const before = index === undefined ? undefined : speciesOf(entries[index]);
   const others = entries.filter((_, i) => i !== index).map(speciesOf);
   if (!next.name) return 'Give the species a name.';
   if (!next.scientificName) return 'Give the species a scientific name. Tags are stored under it.';
+  if (before && next.scientificName !== before.scientificName) return SCIENTIFIC_STAYS;
   if (next.name !== before?.name && others.some((s) => same(s.name, next.name))) return `${next.name} is already on the list.`;
   const twin = next.scientificName !== before?.scientificName && others.find((s) => same(s.scientificName, next.scientificName));
   if (twin) return `${next.scientificName} is already on the list, as ${twin.name}.`;
   if (next.keyBinding && next.keyBinding !== before?.keyBinding) {
     if (next.keyBinding !== SHIFT && !/^\p{L}$/u.test(next.keyBinding)) return 'The key is one letter or Shift.';
-    const owner = others.find((s) => s.keyBinding && same(s.keyBinding, next.keyBinding!));
+    // An expired species is on no key in the Tagger, whatever its entry says.
+    const owner = others.find((s) => !s.expired && s.keyBinding && same(s.keyBinding, next.keyBinding!));
     if (owner) return `The key ${keyName(next.keyBinding)} already belongs to ${owner.name}.`;
   }
   if (next.speciesIconURL && next.speciesIconURL !== before?.speciesIconURL && !/^https:\/\/\S+$/.test(next.speciesIconURL))

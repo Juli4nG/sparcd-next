@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { signIn, type Deployment, type Media, type Species } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import type { Card } from '../src/data/card';
-import type { PhotoTag } from '../src/data/tags';
+import { speciesTag, type PhotoTag } from '../src/data/tags';
 import type { Tagging } from '../src/data/useTagging';
 import { loadKeys, type LoadedKeys, type SavedKeys } from '../src/tag/keys';
 import { SimpleTag } from '../src/tag/Simple';
@@ -30,8 +30,8 @@ const card: Card = {
   observations: [],
 };
 
-function Screen({ loaded, status = 'idle', list = species }: { loaded: LoadedKeys; status?: Tagging['status']; list?: Species[] }) {
-  const [tags, setTags] = useState(new Map<string, PhotoTag[]>());
+function Screen({ loaded, status = 'idle', list = species, start }: { loaded: LoadedKeys; status?: Tagging['status']; list?: Species[]; start?: Map<string, PhotoTag[]> }) {
+  const [tags, setTags] = useState(start ?? new Map<string, PhotoTag[]>());
   const tagging = {
     tags,
     edit: (ids: string[], change: (tags: PhotoTag[], id: string) => PhotoTag[]) => {
@@ -116,6 +116,20 @@ it("the lab's Shift marks the photo Ghost, until the person puts Shift on anothe
   await shown();
   shift();
   expect(receipt()).toBe('Bobcat on photo 1');
+});
+
+it('an expired species is on no list and no key, and a tag it has keeps its name', async () => {
+  const list = species.map((s) => (s.name === 'Bobcat' ? { ...s, expired: true as const } : s));
+  // Both tagged, so the screen opens on photo 1.
+  const start = new Map(['m1', 'm2'].map((id) => [id, [speciesTag(species[0])]]));
+  render(<Screen list={list} start={start} loaded={await keys({ numbers: ['Lynx rufus'], letters: { x: 'Lynx rufus' } })} />);
+  expect(listed().map(([name]) => name)).toEqual(['Black bear', 'Ghost', 'Gray fox', 'Mule deer']);
+  expect(screen.getByRole('button', { name: 'Remove Bobcat from this photo' })).toBeTruthy();
+  await shown();
+  for (const key of ['l', '1', 'x']) press(key);
+  expect(receipt()).toBe('');
+  press('b');
+  expect(receipt()).toBe('Black bear on photo 1');
 });
 
 it('a number key tags only once the person sets it, a key pressed again adds one to the count, and 0 stays blank', async () => {

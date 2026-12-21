@@ -766,6 +766,8 @@ describe('settings files', () => {
       ['species.json', species({ keyBinding: undefined }), /keyBinding/],
       ['species.json', species({ observationType: 'ghost' }), /observationType/],
       ['species.json', species({ observationType: null }), /observationType/],
+      ['species.json', species({ expired: 'yes' }), /expired is true or false/],
+      ['species.json', species({ expired: null }), /expired is true or false/],
       ['species.json', two({ name: ' Bobcat ' }), /entry 2: name "Bobcat"/],
       ['species.json', two({ scientificName: 'Lynx rufus' }), /entry 2: scientificName "Lynx rufus"/],
       ['sites.csv', EXACT.replace('juniper-draw', 'Juniper Draw'), /line 2: locationID "Juniper Draw"/],
@@ -778,7 +780,8 @@ describe('settings files', () => {
     }
     assert.deepEqual(puts, []);
     await put('species.json', species({ keyBinding: 'Shift' }));
-    assert.deepEqual(puts.splice(0), ['species.json']);
+    await put('species.json', species({ keyBinding: null, expired: true }));
+    assert.deepEqual(puts.splice(0), ['species.json', 'species.json']);
     for (const shareLinks of ['everyone', 'admins']) await put('lab.json', JSON.stringify({ shareLinks }));
     assert.equal(puts.filter((key) => key === 'lab.json').length, 2);
   });

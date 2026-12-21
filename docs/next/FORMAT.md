@@ -167,9 +167,16 @@ A volunteer can also add a site of their own in the Uploader:
 - `observationType` is optional and defaults to `animal`. `Homo sapiens` is
   `human`, the "Unknown" entry is `unknown`, and "Ghost" (a false trigger) is
   `blank`.
-- `scientificName` is the species key. Values are trimmed.
+- `scientificName` is the species key. Values are trimmed. Tags name a species
+  by it, so Admin doesn't change it once the species is on the list.
 - `keyBinding` is one character, `Shift` or null. The Tagger takes a letter, in
   either case, or `Shift`, spelled so, and ignores any other character.
+- `expired` is optional, `true` or `false`. An expired species is no longer
+  tagged: the Tagger leaves it out of its lists and off every key, the lab's
+  and the person's own. Its entry still names the tags it has, in the Tagger,
+  the Explorer and the old storage's tags the Explorer reads. Admin clears its
+  `keyBinding` when it expires one, and offers to remove only an expired
+  species.
 
 ## IDs
 

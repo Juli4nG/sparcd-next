@@ -55,6 +55,7 @@ export {
 export {
   parseSites,
   parseSpecies,
+  taggable,
   parseLab,
   type Site,
   type Species,
