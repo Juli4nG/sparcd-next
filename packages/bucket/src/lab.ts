@@ -4,7 +4,7 @@ import { limited } from './limited';
 import { exclusive, readShares } from './package';
 import { replaceObservations, tagRows, type ShareRecipe } from './rows';
 import type { ObservationType, Species } from './settings';
-import { S3Error, type Bucket, type LabMember, type Session } from './storage';
+import { S3Error, type Bucket, type LabMember, type Reads, type Session } from './storage';
 import { instant } from './times';
 
 /** The people whose packages this person may read besides their own, and whether they may tag those uploads. */
@@ -76,7 +76,7 @@ const byCode = (a: string, b: string) => (a < b ? -1 : 1);
 
 const CODE = '([a-z][a-z0-9]{1,19})';
 
-async function shareFiles(bucket: Bucket, share: ShareRecipe): Promise<TagsFile[]> {
+async function shareFiles(bucket: Reads, share: ShareRecipe): Promise<TagsFile[]> {
   const name = new RegExp(`^shared/${share.id}/tags/${CODE}\\.csv$`);
   // The share numbers its uploads `<share id>-<n>`; the owner's own ID is recipe.deploymentIDs[n-1].
   const uploadOf = (id: string) => {
@@ -90,7 +90,7 @@ async function shareFiles(bucket: Bucket, share: ShareRecipe): Promise<TagsFile[
 
 const LAB_FILE = new RegExp(`^tags/([^/]+)/${CODE}\\.csv$`);
 
-async function labFiles(bucket: Bucket, deploymentID?: string): Promise<TagsFile[]> {
+async function labFiles(bucket: Reads, deploymentID?: string): Promise<TagsFile[]> {
   return (await bucket.listKeys(deploymentID ? `tags/${deploymentID}/` : 'tags/')).flatMap((key) => {
     const [, upload, code] = LAB_FILE.exec(key) ?? [];
     return upload ? [{ key, code, lab: true, uploads: [upload], uploadOf: (id: string) => (id === upload ? upload : undefined) }] : [];
@@ -98,7 +98,7 @@ async function labFiles(bucket: Bucket, deploymentID?: string): Promise<TagsFile
 }
 
 /** The drop boxes of the owner's shares, oldest share first. Only the owner and an admin may read them. */
-async function dropBoxes(bucket: Bucket, deploymentID?: string): Promise<TagsFile[]> {
+async function dropBoxes(bucket: Reads, deploymentID?: string): Promise<TagsFile[]> {
   try {
     const shares = (await readShares(bucket)).filter((s) => !deploymentID || s.deploymentIDs.includes(deploymentID));
     return (await Promise.all(shares.map((s) => shareFiles(bucket, s)))).flat();
@@ -125,7 +125,7 @@ async function dropBoxes(bucket: Bucket, deploymentID?: string): Promise<TagsFil
  * may read shares; anyone else passes `shares` false.
  */
 export async function helperObservations(
-  bucket: Bucket,
+  bucket: Reads,
   media: Media[],
   species: Species[],
   observations: Observation[],
@@ -133,6 +133,9 @@ export async function helperObservations(
   shares = true,
 ): Promise<HelperTags[]> {
   if (!media.length) return [];
+  const [shared, lab] = await Promise.all([shares ? dropBoxes(bucket, deploymentID) : [], labFiles(bucket, deploymentID)]);
+  // Most people have no helpers, and a big package's photos take a while to go through.
+  if (!shared.length && !lab.length) return [];
   const animals = new Map<string, string>();
   for (const o of observations) if (o.observationType === 'animal' && o.scientificName?.trim()) animals.set(fold(o.scientificName), o.scientificName.trim());
   // The lab's spelling wins over an older one in the owner's rows.
@@ -140,7 +143,6 @@ export async function helperObservations(
   const photos = new Map(media.map((m) => [m.mediaID, m]));
   const photosIn = new Map<string, number>();
   for (const m of media) photosIn.set(m.deploymentID, (photosIn.get(m.deploymentID) ?? 0) + 1);
-  const [shared, lab] = await Promise.all([shares ? dropBoxes(bucket, deploymentID) : [], labFiles(bucket, deploymentID)]);
   const read = await limited([...shared, ...lab], DOWNLOADS, async (file) => {
     let text: string;
     try {

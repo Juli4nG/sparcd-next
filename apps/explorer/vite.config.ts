@@ -31,5 +31,6 @@ export default defineConfig({
     proxy: { '/-/': GATE, '/sparcd-next-': GATE },
   },
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  worker: { format: 'es' },
   test: { environment: 'node' },
 });

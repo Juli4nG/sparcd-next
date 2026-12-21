@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { NO_FILTERS, applyFilters, summarize } from '@/data';
+import { NO_FILTERS, applyFilters, summarize, type Summary } from '@/data';
 import { fmtN, monthName } from '@/lib/format';
 import { useView } from '@/lib/useView';
 
@@ -9,14 +9,14 @@ const span = (a: string | null, b: string | null) => (a && b ? (monthName(a) ===
 export function Figures() {
   const { model, result, grouping, active } = useView();
   const sum = useMemo(() => summarize(model, result, grouping), [model, result, grouping]);
-  const total = useMemo(() => summarize(model, applyFilters(model, NO_FILTERS), grouping), [model, grouping]);
-  const of = (v: string) => (active ? `of ${v}` : '');
+  const total = useMemo(() => (active ? summarize(model, applyFilters(model, NO_FILTERS), grouping) : null), [model, grouping, active]);
+  const of = (v: (t: Summary) => string) => (total ? `of ${v(total)}` : '');
   const pct = sum.photos ? Math.round((sum.tagged / sum.photos) * 100) : 0;
   const figs: [string, string, string, string][] = [
-    ['ph', 'Photos', fmtN(sum.photos), [`${pct}% tagged`, of(fmtN(result.total))].filter(Boolean).join(' · ')],
-    ['sp', 'Species', fmtN(sum.species), of(fmtN(total.species))],
-    ['lo', 'Locations', fmtN(sum.locations), of(fmtN(total.locations))],
-    ['da', 'Dates', span(sum.firstDate, sum.lastDate), of(span(total.firstDate, total.lastDate))],
+    ['ph', 'Photos', fmtN(sum.photos), [`${pct}% tagged`, of(() => fmtN(result.total))].filter(Boolean).join(' · ')],
+    ['sp', 'Species', fmtN(sum.species), of((t) => fmtN(t.species))],
+    ['lo', 'Locations', fmtN(sum.locations), of((t) => fmtN(t.locations))],
+    ['da', 'Dates', span(sum.firstDate, sum.lastDate), of((t) => span(t.firstDate, t.lastDate))],
   ];
   return (
     <section id="figures" aria-label="What the filters leave">
