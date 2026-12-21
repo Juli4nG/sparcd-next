@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { serializeTable, type Bucket, type HelperTags, type LabMember, type PackageRows, type Session } from '@sparcd/bucket';
-import { NO_FILTERS, buildModel, countedRows, inViewWithout, locationRows, onlySpecies, openLab, peopleTable, speciesRows, speciesTable, summarize } from '../src/data';
+import type { HelperTags, PackageRows } from '@sparcd/bucket';
+import { NO_FILTERS, buildModel, countedRows, inViewWithout, locationRows, onlySpecies, peopleTable, speciesRows, speciesTable, summarize } from '../src/data';
 import { sectionValue } from '../src/lib/filterLabels';
 import { speciesCount } from '../src/lib/tables';
 import { binsOf, deployment, filter, media, observation, person, species } from './support/fixtures';
@@ -34,85 +34,6 @@ describe('the rows that count', () => {
     const others = countedRows(rows, [helper('ben', tag(4, 'human', 'Homo sapiens'))], false);
     expect(ids(others)).toEqual([1]);
     expect(others.observations.map((o) => o.mediaID)).toEqual([hex(1)]);
-  });
-});
-
-/** A bucket with these text files; a name in `refused` answers with an error. */
-function fakeBucket(name: string, files: Record<string, string>, refused = false): Bucket {
-  const getText = async (key: string) => {
-    if (refused) throw new Error('403');
-    return files[key] ?? null;
-  };
-  const bucket = {
-    name,
-    getText,
-    getCached: async <T>(key: string, parse: (text: string) => T) => {
-      const text = await getText(key);
-      return text === null ? null : parse(text);
-    },
-    listKeys: async () => [],
-    other: () => bucket,
-  };
-  return bucket as unknown as Bucket;
-}
-const packageOf = (rows: PackageRows) => ({
-  'deployments.csv': serializeTable('deployments', rows.deployments),
-  'media.csv': serializeTable('media', rows.media),
-  'observations.csv': serializeTable('observations', rows.observations),
-});
-
-const upload = (site: string, n: number): PackageRows => ({ deployments: [deployment(site, site, 31.8, -110.6)], media: [photo(n, site)], observations: [] });
-const ANA = packageOf(upload('AA01', 1));
-const BEN = packageOf(upload('BB01', 2));
-
-function lab(members: { code: string; files: Record<string, string>; refused?: boolean }[], code = 'ana'): Session {
-  const settings = fakeBucket('sparcd-next-settings', {
-    'lab.json': JSON.stringify({ title: 'Example Wildlife Lab', timeZone: 'America/Phoenix', shareLicenses: [] }),
-    'species.json': JSON.stringify([{ name: 'Bobcat', scientificName: 'Lynx rufus' }]),
-  });
-  const buckets = new Map(members.map((m) => [`sparcd-next-${m.code}`, fakeBucket(`sparcd-next-${m.code}`, m.files, m.refused)]));
-  const own = { ...fakeBucket(`sparcd-next-${code}`, ANA), other: (name: string) => buckets.get(name)! } as unknown as Bucket;
-  return {
-    name: code,
-    code,
-    bucket: own,
-    settings,
-    admin: false,
-    canUpload: true,
-    tagger: false,
-    granted: false,
-    canShare: true,
-    signer: null as never,
-    gate: async () => Response.json({ tagging: true, people: members.map((m) => ({ code: m.code, name: m.code, bucket: `sparcd-next-${m.code}` }) satisfies Omit<LabMember, 'bucket'> & { bucket: string }) }),
-  };
-}
-
-describe('opening the lab', () => {
-  const names = (people: { code: string }[]) => people.map((p) => p.code);
-
-  it('reads the person’s own package and everyone’s they may read', async () => {
-    const seen: string[] = [];
-    const read = await openLab(lab([{ code: 'ben', files: BEN }]), (done, total) => seen.push(`${done}/${total}`));
-    expect(names(read.people)).toEqual(['ana', 'ben']);
-    expect([read.failed, read.settings.lab.title, read.settings.species[0].name]).toEqual([[], 'Example Wildlife Lab', 'Bobcat']);
-    expect(seen).toEqual(['1/2', '2/2']);
-  });
-
-  it('reads everyone /-/lab lists for a login that views an area and tags nothing', async () => {
-    const partner = { ...lab([{ code: 'ben', files: BEN }]), canUpload: false };
-    partner.gate = async () => Response.json({ tagging: false, people: [{ code: 'ben', name: 'ben', bucket: 'sparcd-next-ben' }] });
-    expect(names((await openLab(partner)).people)).toEqual(['ana', 'ben']);
-  });
-
-  it('keeps going when one package cannot be read, and names whose', async () => {
-    const read = await openLab(lab([{ code: 'ben', files: {}, refused: true }, { code: 'cleo', files: BEN }]));
-    expect([names(read.people), read.failed]).toEqual([['ana', 'cleo'], ['ben']]);
-  });
-
-  it('leaves out someone read before whose package is refused now', async () => {
-    expect(names((await openLab(lab([{ code: 'ben', files: BEN }]))).people)).toEqual(['ana', 'ben']);
-    const read = await openLab(lab([{ code: 'ben', files: BEN, refused: true }]));
-    expect([names(read.people), read.failed]).toEqual([['ana'], ['ben']]);
   });
 });
 

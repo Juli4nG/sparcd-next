@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { S3Error, forgetSignIn, restoreSession, saveSignIn, savedSignIn, signIn, signOut, type Config } from '../src';
+import { KEPT_LISTS, S3Error, forgetSignIn, restoreSession, saveSignIn, savedSignIn, sessionFrom, signIn, signOut, type Config } from '../src';
 import { fakeS3 } from './fakeS3';
 
 const gate: Config = { gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' };
@@ -145,6 +145,42 @@ describe('storage', () => {
     expect(await bucket.listKeys('Media/')).toEqual(['Media/a/1.jpg', 'Media/a/thumb.jpg', 'Media/b/R&D.jpg']);
   });
 
+  it('lists every file but the photos, with sizes', async () => {
+    const { bucket } = await signIn(gate, 'ana', 'pw');
+    await bucket.putText('media.csv', 'twelve bytes');
+    await bucket.putText('deployments.csv', 'five!');
+    await bucket.putText('tags/up/ben.csv', 'x');
+    await bucket.putObject(`Media/${'0'.repeat(64)}/a.jpg`, new Uint8Array(3), { contentType: 'image/jpeg' });
+    expect(await bucket.listFiles()).toEqual([
+      { key: 'deployments.csv', size: 5 },
+      { key: 'media.csv', size: 12 },
+      { key: 'tags/up/ben.csv', size: 1 },
+    ]);
+  });
+
+  it('reads a file only when it changed, and says how much has come in', async () => {
+    const { bucket } = await signIn(gate, 'ana', 'pw');
+    expect(await bucket.getIfChanged('media.csv', null)).toBeNull();
+    await bucket.putText('media.csv', 'Cañón');
+    let bytes = 0;
+    const first = await bucket.getIfChanged('media.csv', null, (n) => (bytes += n));
+    expect([first, bytes]).toEqual([{ text: 'Cañón', etag: expect.stringMatching(/^"[0-9a-f]{32}"$/) }, 7]);
+    const { etag } = first as { etag: string };
+    expect(await bucket.getIfChanged('media.csv', etag)).toBe('same');
+    await bucket.putText('media.csv', 'changed');
+    expect(await bucket.getIfChanged('media.csv', etag)).toMatchObject({ text: 'changed' });
+  });
+
+  it('makes a session again from its parts, as a worker does, without signing in', async () => {
+    const session = await signIn(gate, ' Ana ', 'pw');
+    await session.bucket.putText('media.csv', 'x');
+    const asked = s3.requests.length;
+    const again = sessionFrom(structuredClone(session.parts));
+    expect([again.code, again.bucket.name, again.settings.name, again.canShare]).toEqual(['ana', 'sparcd-next-ana', 'sparcd-next-settings', true]);
+    expect(await again.bucket.getText('media.csv')).toBe('x');
+    expect(s3.requests).toHaveLength(asked + 1);
+  });
+
   it('sends a large photo in one PUT, and only Media/ is write-once', async () => {
     const { bucket } = await signIn(gate, 'ana', 'pw');
     const big = new Uint8Array(17 * 1024 * 1024).map((_, i) => i % 251);
@@ -204,6 +240,35 @@ describe('staying signed in', () => {
     signOut();
     expect(signin()).toBeUndefined();
     expect(await restoreSession(gate)).toBeNull();
+  });
+
+  it("the Explorer's kept lists go with the kept sign-in: for another login, one not to be kept, a refusal or a Logout", async () => {
+    const deleted = vi.fn();
+    vi.stubGlobal('indexedDB', { deleteDatabase: deleted });
+    const gone = () => deleted.mock.calls.splice(0).length > 0;
+    saveSignIn('ana', 'pw', true);
+    gone();
+    saveSignIn('Ana', 'changed', true);
+    expect(gone()).toBe(false);
+    saveSignIn('ben', 'pw', true);
+    expect(deleted).toHaveBeenCalledWith(KEPT_LISTS);
+    gone();
+    saveSignIn('ben', 'pw', false);
+    expect(gone()).toBe(true);
+    saveSignIn('ben', 'pw', true);
+    gone();
+    await restoreSession(gate);
+    expect(gone()).toBe(false);
+    s3.failures.push(403);
+    await restoreSession(gate);
+    expect(gone()).toBe(true);
+    saveSignIn('ben', 'pw', true);
+    gone();
+    signOut();
+    expect(gone()).toBe(true);
+    // A tab closed in the middle of its Logout: the next page to look for a sign-in finishes it.
+    await restoreSession(gate);
+    expect(gone()).toBe(true);
   });
 
   it('writes nothing back when restoring, and a Logout while it runs wins', async () => {

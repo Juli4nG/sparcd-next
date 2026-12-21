@@ -1,6 +1,6 @@
 // The explorer's data layer: plain functions over plain objects, no React.
 
-export { countedRows, openLab, sameRead, type LabRead, type LabSettings, type LoadedPerson } from './people';
+export { countedRows, type LabSettings, type LoadedPerson } from './people';
 export { isSpecies, speciesNamer, type SpeciesName } from './species';
 export {
   NO_LOCATION_KEY,

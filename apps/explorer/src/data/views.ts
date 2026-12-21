@@ -66,7 +66,18 @@ function photosInTime(model: Model): Uint32Array {
   return order;
 }
 
-let lastIndependent: { result: FilterResult; separate: boolean; interval: number; counts: Map<string, Map<number, number>> } | null = null;
+/** The last answer for each filter result, which the figures, the tables and the report all ask for. */
+function oncePer<T>(make: (model: Model, result: FilterResult, grouping: Grouping) => T) {
+  const last = new WeakMap<FilterResult, { separate: boolean; interval: number; made: T }>();
+  return (model: Model, result: FilterResult, grouping: Grouping): T => {
+    const { separate, interval = DEFAULT_INTERVAL } = grouping;
+    const had = last.get(result);
+    if (had?.separate === separate && had.interval === interval) return had.made;
+    const made = make(model, result, grouping);
+    last.set(result, { separate, interval, made });
+    return made;
+  };
+}
 
 /**
  * Independent detections per location and species. A location's photos of a
@@ -74,9 +85,7 @@ let lastIndependent: { result: FilterResult; separate: boolean; interval: number
  * one before by no more than `interval` minutes; a longer gap starts the next.
  * With 0, every photo counts. A photo whose time can't be read counts alone.
  */
-export function independentDetections(model: Model, result: FilterResult, { separate, interval = DEFAULT_INTERVAL }: Grouping): Map<string, Map<number, number>> {
-  const cached = lastIndependent;
-  if (cached?.result === result && cached.separate === separate && cached.interval === interval) return cached.counts;
+export const independentDetections = oncePer((model, result, { separate, interval = DEFAULT_INTERVAL }): Map<string, Map<number, number>> => {
   const shown = new Uint8Array(model.detections.length);
   const inView = new Uint8Array(model.photos.length);
   for (const d of result.detections) {
@@ -112,9 +121,8 @@ export function independentDetections(model: Model, result: FilterResult, { sepa
       photos.set(species, i);
     }
   }
-  lastIndependent = { result, separate, interval, counts };
   return counts;
-}
+});
 
 export type Summary = {
   /** Locations with matching photos. The Locations table also lists the cameras that ran and saw none. */
@@ -135,7 +143,7 @@ export type Summary = {
   byPerson: { person: number; photos: number; tagged: number; detections: number }[];
 };
 
-export function summarize(model: Model, result: FilterResult, grouping: Grouping): Summary {
+export const summarize = oncePer((model, result, grouping): Summary => {
   const locations = new Set<string>();
   const byPerson = model.people.map((_, person) => ({ person, photos: 0, tagged: 0, detections: 0 }));
   let tagged = 0;
@@ -184,7 +192,7 @@ export function summarize(model: Model, result: FilterResult, grouping: Grouping
       ),
     byPerson,
   };
-}
+});
 
 export type LocationRow = {
   key: string;

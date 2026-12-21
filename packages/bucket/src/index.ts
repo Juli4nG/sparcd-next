@@ -66,6 +66,7 @@ export { buildDatapackage, type DatapackageInput } from './datapackage';
 export {
   loadConfig,
   signIn,
+  sessionFrom,
   restoreSession,
   saveSignIn,
   savedSignIn,
@@ -79,6 +80,8 @@ export {
   S3Error,
   type Config,
   type Session,
+  type SessionParts,
+  type Reads,
   type SavedSignIn,
   type LabMember,
   type SendOptions,
@@ -86,4 +89,5 @@ export {
 } from './storage';
 export { readLab, helperObservations, withHelperTags, humanPhotos, saveLabTags, type HelperTags } from './lab';
 export { limited } from './limited';
+export { KEPT_LISTS, forgetLists } from './kept';
 export { readTable, readPackage, readPackageCached, savePackage, writeShare, createShare, readShares, type Changes, type About } from './package';

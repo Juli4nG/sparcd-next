@@ -6,6 +6,7 @@ import { useStore } from '@/store';
 import { ReportSheet } from './later';
 import { ResetSlot } from './ResetSlot';
 import { TitleMenu } from './TitleMenu';
+import { Update, UpdateProgress } from './Update';
 
 /** In the top bar, or on a phone in `PhoneActions`: one at a time, so the id is the one shown. */
 function ReportButton() {
@@ -69,8 +70,8 @@ function FiltersButton() {
 
 /**
  * The bar over the workspace: on the left Filters, the Reset slot and the
- * title with its menu; on the right Report & export. On a phone the report
- * moves to `PhoneActions`, a row above the figures.
+ * title with its menu; on the right Update and Report & export. On a phone
+ * those two move to `PhoneActions`, a row above the figures.
  */
 export function Header() {
   const phone = useMedia(PHONE);
@@ -80,8 +81,10 @@ export function Header() {
       <ResetSlot slot="top" />
       <TitleMenu />
       <div className="grow" />
+      {!phone && <Update />}
       {!phone && <ReportButton />}
       <Report />
+      <UpdateProgress />
     </div>
   );
 }
@@ -91,6 +94,7 @@ export function PhoneActions() {
   if (!phone) return null;
   return (
     <div className="phoneacts">
+      <Update />
       <ReportButton />
     </div>
   );

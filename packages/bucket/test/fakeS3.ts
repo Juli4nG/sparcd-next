@@ -25,11 +25,12 @@ export function fakeS3() {
     const q = url.searchParams;
     if (input.method === 'GET' && rest.length === 0) {
       const prefix = `${bucket}/${q.get('prefix') ?? ''}`;
-      const all = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const after = `${bucket}/${q.get('start-after') ?? ''}`;
+      const all = [...objects.keys()].filter((k) => k.startsWith(prefix) && k > after).sort();
       const start = Number(q.get('continuation-token') ?? 0);
       const page = all.slice(start, start + 2);
       const next = start + 2 < all.length ? `<NextContinuationToken>${start + 2}</NextContinuationToken>` : '';
-      const keys = page.map((k) => `<Contents><Key>${k.slice(bucket.length + 1).replace(/&/g, '&amp;')}</Key></Contents>`);
+      const keys = page.map((k) => `<Contents><Key>${k.slice(bucket.length + 1).replace(/&/g, '&amp;')}</Key><Size>${objects.get(k)!.body.length}</Size></Contents>`);
       return xml(`<ListBucketResult>${keys.join('')}${next}</ListBucketResult>`);
     }
     if (input.method === 'GET') {

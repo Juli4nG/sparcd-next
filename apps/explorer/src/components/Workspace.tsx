@@ -22,7 +22,7 @@ function Unread() {
   return (
     <div role="alert" className="unread">
       <span>{failed.length ? `We couldn't read ${who} uploads, so they're left out here.` : `We couldn't check for new uploads. ${error}`}</span>
-      <button type="button" className="btn sm" disabled={checking} onClick={() => void checkForUploads()}>
+      <button type="button" className="btn sm" disabled={checking} onClick={checkForUploads}>
         Try again
       </button>
     </div>

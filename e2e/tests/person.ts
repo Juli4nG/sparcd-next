@@ -24,6 +24,7 @@ export const PEOPLE = {
   brightener: ['bri', 'Bri'],
   keyer: ['kay', 'Kay'],
   stayer: ['sty', 'Sty'],
+  returner: ['ren', 'Ren'],
   newcomer: ['new', 'Nia'],
   inView: ['ivy', 'Ivy'],
   areaOwner: ['oda', 'Oda'],

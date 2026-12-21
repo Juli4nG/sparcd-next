@@ -1,4 +1,5 @@
 import { AwsClient } from 'aws4fetch';
+import { forgetLists } from './kept';
 
 export type Config = {
   gate: boolean;
@@ -158,6 +159,24 @@ export class Bucket {
   }
 
   /**
+   * An object's text with its ETag, 'same' when it's still the one with `etag`, or null when it doesn't exist.
+   * `onBytes` hears the size of each piece as it comes in.
+   */
+  async getIfChanged(key: string, etag: string | null, onBytes: (n: number) => void = () => {}): Promise<{ text: string; etag: string } | 'same' | null> {
+    const res = await ok(await this.connection.send(this.path(key), { headers: etag === null ? undefined : { 'if-none-match': etag } }), 304, 404);
+    if (res.status === 304) return 'same';
+    if (res.status === 404) return missing(res);
+    const decoder = new TextDecoder();
+    const reader = res.body!.getReader();
+    let text = '';
+    for (let piece = await reader.read(); !piece.done; piece = await reader.read()) {
+      onBytes(piece.value.length);
+      text += decoder.decode(piece.value, { stream: true });
+    }
+    return { text: text + decoder.decode(), etag: etagOf(res)! };
+  }
+
+  /**
    * `parse` of an object's text, or null when it doesn't exist. Storage is asked every time, but
    * an object that hasn't changed isn't downloaded or parsed again and gives the same value.
    */
@@ -231,15 +250,27 @@ export class Bucket {
   }
 
   async listKeys(prefix: string): Promise<string[]> {
-    const keys: string[] = [];
+    return (await this.list({ prefix })).flatMap((xml) => xmlValues(xml, 'Key'));
+  }
+
+  /** Every object but the photos, with its size: their folder, `Media/`, sorts before every other name. */
+  async listFiles(): Promise<{ key: string; size: number }[]> {
+    return (await this.list({ 'start-after': 'Media0' })).flatMap((xml) => {
+      const sizes = xmlValues(xml, 'Size');
+      return xmlValues(xml, 'Key').map((key, i) => ({ key, size: Number(sizes[i]) }));
+    });
+  }
+
+  private async list(query: Record<string, string>): Promise<string[]> {
+    const pages: string[] = [];
     let token = '';
     do {
-      const query: Record<string, string> = { 'list-type': '2', prefix, ...(token ? { 'continuation-token': token } : {}) };
-      const xml = await (await ok(await this.connection.send(this.path(), { query }))).text();
-      keys.push(...xmlValues(xml, 'Key'));
+      const page = { 'list-type': '2', ...query, ...(token ? { 'continuation-token': token } : {}) };
+      const xml = await (await ok(await this.connection.send(this.path(), { query: page }))).text();
+      pages.push(xml);
       [token = ''] = xmlValues(xml, 'NextContinuationToken');
     } while (token);
-    return keys;
+    return pages;
   }
 
   /**
@@ -253,6 +284,9 @@ export class Bucket {
     return (await this.connection.aws.sign(url, { method: 'GET', aws: { signQuery: true, datetime } })).url;
   }
 }
+
+/** What reading a package takes of a bucket. */
+export type Reads = Pick<Bucket, 'name' | 'getText' | 'getCached' | 'listKeys'>;
 
 /** `/config.json` at the origin; absent means a gate at this origin. */
 export async function loadConfig(origin: string = location.origin): Promise<Config> {
@@ -283,7 +317,24 @@ export type Session = {
   gate: (path: string, options?: SendOptions) => Promise<Response>;
   /** Signs requests as this sign-in, for the gate's extra upload ports. */
   signer: AwsClient;
+  /** Makes this session again in a worker, with `sessionFrom`. It holds the password. */
+  parts: SessionParts;
 };
+
+type Who = {
+  name: string;
+  code: string;
+  bucket: string;
+  settingsBucket: string;
+  admin?: boolean;
+  canUpload?: boolean;
+  canShare?: boolean;
+  areaAccess?: 'view' | 'tag';
+  areas?: string[];
+  sites?: unknown[];
+  gzipLists?: boolean;
+};
+export type SessionParts = { config: Config; login: string; password: string; who: Who };
 
 /**
  * The one saved sign-in, written in one step: in localStorage when kept on this computer, else in this tab's
@@ -335,10 +386,13 @@ const same = (a: SavedSignIn | null, b: SavedSignIn) => a?.login === b.login && 
 /** Saves a sign-in that just worked: on this computer until Logout when `keep`, else for this tab only. One account per browser, so it replaces any other. */
 export function saveSignIn(login: string, password: string, keep: boolean): void {
   const record: SavedSignIn = { login: login.trim().toLowerCase(), password: password.trim(), keep, rev: logoutRev() };
+  const before = read('localStorage');
   try {
     store(keep ? 'localStorage' : 'sessionStorage')?.setItem(SIGNIN_KEY, JSON.stringify(record));
     store(keep ? 'sessionStorage' : 'localStorage')?.removeItem(SIGNIN_KEY);
   } catch {}
+  // The kept lists are the kept sign-in's own.
+  if (!keep || before?.login !== record.login) forgetLists();
 }
 
 /** Forgets this tab's own copy, for a tab that another account or a Logout elsewhere has signed out. */
@@ -358,6 +412,7 @@ export function forgetSignIn(record: SavedSignIn): boolean {
       forgot = true;
     } catch {}
   }
+  if (forgot) forgetLists();
   return forgot;
 }
 
@@ -373,26 +428,21 @@ export async function signIn(config: Config, login: string, password: string): P
   login = login.trim().toLowerCase();
   password = password.trim();
   const connection = new Connection(config.endpoint, config.region, login, password);
-  let who: {
-    name: string;
-    code: string;
-    bucket: string;
-    settingsBucket: string;
-    admin?: boolean;
-    canUpload?: boolean;
-    canShare?: boolean;
-    areaAccess?: 'view' | 'tag';
-    areas?: string[];
-    sites?: string[];
-    gzipLists?: boolean;
-  };
+  let who: Who;
   if (config.gate) {
     who = await (await ok(await connection.send('/-/whoami'))).json();
-    connection.gzipLists = who.gzipLists === true;
   } else {
     who = { name: login, code: login, bucket: `${config.bucketPrefix}${login}`, settingsBucket: config.settingsBucket! };
     await ok(await connection.send(`/${encode(who.bucket)}`, { query: { 'list-type': '2', 'max-keys': '1' } }));
   }
+  return sessionFrom({ config, login, password, who });
+}
+
+/** The session a sign-in made, from its `parts`, without asking the gate again. */
+export function sessionFrom(parts: SessionParts): Session {
+  const { config, login, password, who } = parts;
+  const connection = new Connection(config.endpoint, config.region, login, password);
+  connection.gzipLists = who.gzipLists === true;
   return {
     name: who.name,
     code: who.code,
@@ -405,6 +455,7 @@ export async function signIn(config: Config, login: string, password: string): P
     canShare: who.canShare !== false,
     gate: async (path, options) => (config.gate ? connection.send(path, options) : new Response(null, { status: 404 })),
     signer: connection.aws,
+    parts,
   };
 }
 
@@ -426,6 +477,8 @@ export async function restoreSession(config: Config): Promise<{ session: Session
     if (same(now, record)) return session && { session, password: record.password, kept: record.keep };
     record = now;
   }
+  // A tab closed in the middle of its Logout may have left them.
+  forgetLists();
   return null;
 }
 
@@ -437,4 +490,5 @@ export function signOut(): void {
     local?.removeItem(SIGNIN_KEY);
   } catch {}
   forgetTabSignIn();
+  forgetLists();
 }
