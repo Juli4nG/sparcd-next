@@ -36,11 +36,17 @@ it('a login that uploads opens the tagging routes', () => {
   }
 });
 
-it('a Tagger given sites opens the tagging routes, but not a shared link, whose tags would save to its own package', () => {
+it('a Tagger given sites opens the tagging routes, but not a shared link or its own earlier upload, whose tags would save to its own package', () => {
   for (const route of ROUTES.filter((r) => r.view !== 'home')) {
     const html = page(false, route, { tagger: true, granted: true });
     expect(html, route.view).not.toContain('view-only');
-    expect(html, route.view).toContain(route.view === 'share' ? 'This login tags the lab&#x27;s uploads, not ones shared by link.' : 'Loading the photos');
+    expect(html, route.view).toContain(
+      route.view === 'share'
+        ? 'This login tags the lab&#x27;s uploads, not ones shared by link.'
+        : route.view === 'card'
+          ? 'This login tags the lab&#x27;s uploads, not your own.'
+          : 'Loading the photos',
+    );
   }
 });
 

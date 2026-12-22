@@ -81,7 +81,8 @@ export function App() {
 
 /**
  * What `route` shows a signed-in person. A login that only views data (GATE.md, `canUpload`) tags nothing, its own earlier
- * uploads included. A Tagger tags only the lab's uploads given it: no shared links, since their tags save to its own package.
+ * uploads included. A Tagger tags only the lab's uploads given it: no shared links or earlier uploads of its own, since their
+ * tags save to its own package.
  */
 export function Page({ session, route, place, back, leave, onFilters }: {
   session: Session;
@@ -93,10 +94,10 @@ export function Page({ session, route, place, back, leave, onFilters }: {
 }) {
   if (!session.canUpload && !session.tagger) return <ViewOnly />;
   if (session.tagger && !session.granted) return <Message>This login has no sites to tag yet. Ask the person who gave you the login to pick some.</Message>;
-  if (session.tagger && route.view === 'share')
+  if (session.tagger && (route.view === 'share' || route.view === 'card'))
     return (
       <Message>
-        This login tags the lab's uploads, not ones shared by link.{' '}
+        This login tags the lab's uploads, not {route.view === 'share' ? 'ones shared by link' : 'your own'}.{' '}
         <a className="text-accent underline" href={back}>
           Go to the uploads
         </a>
