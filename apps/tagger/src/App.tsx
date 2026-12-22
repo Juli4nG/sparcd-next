@@ -261,9 +261,28 @@ function CardScreen({ session, about, species, keys, card, back, queue, helpers 
         queue={queue}
         helpers={helpers}
         actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
-        note={card.share ? <ShareNote share={card.share} /> : card.lab && `Uploaded by ${card.lab.name}. Your tags are saved with ${card.lab.name}'s upload.`}
+        note={card.share ? <ShareNote share={card.share} /> : card.lab && <LabNote card={card} owner={card.lab.name} withdrawn={tagging.withdrawn} />}
       />
       {tagging.conflicts.length > 0 && <PickTags card={card} species={species} conflicts={tagging.conflicts} onPick={tagging.settle} />}
+    </>
+  );
+}
+
+const listed = new Intl.ListFormat('en');
+
+/** Whose upload it is, and the photos taken back from this person while they tagged them (GATE.md, Lab tagging). */
+export function LabNote({ card, owner, withdrawn }: { card: Card; owner: string; withdrawn: string[] }) {
+  const gone = new Set(withdrawn);
+  const at = card.photos.flatMap((p, i) => (gone.has(p.mediaID) ? [(i + 1).toLocaleString()] : []));
+  return (
+    <>
+      Uploaded by {owner}. Your tags are saved with {owner}'s upload.
+      {at.length > 0 && (
+        <span role="alert" className="block text-warn">
+          {at.length === 1 ? `Photo ${at[0]} isn't yours to tag any more. Your tags on it weren't saved.` : `Photos ${listed.format(at)} aren't yours to tag any more. Your tags on them weren't saved.`}{' '}
+          Go on with the others.
+        </span>
+      )}
     </>
   );
 }

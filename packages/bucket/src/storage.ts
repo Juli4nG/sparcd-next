@@ -152,6 +152,13 @@ export class Bucket {
     return res.status === 404 ? missing(res) : res.text();
   }
 
+  /** True when the gate refuses this person the object, rather than it being there or not. */
+  async refuses(key: string): Promise<boolean> {
+    const res = await this.connection.send(this.path(key), { method: 'HEAD' });
+    if (res.status !== 403) await ok(res, 404);
+    return res.status === 403;
+  }
+
   /** An object with its ETag, for `putTextIf`. Null when it doesn't exist. */
   async getTagged(key: string): Promise<{ text: string; etag: string } | null> {
     const res = await ok(await this.connection.send(this.path(key)), 404);

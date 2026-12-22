@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readPackage, savePackage, signIn, type Deployment, type Lab, type Media, type Session } from '@sparcd/bucket';
+import { labTagsKey, parseTable, readPackage, saveLabTags, savePackage, signIn, tagRows, type Deployment, type Lab, type Media, type Session } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
 import { loadCard, saveTags, type Card } from '../src/data/card';
 import { draftKey, readDraft } from '../src/data/draft';
@@ -122,6 +122,83 @@ describe('an unsaved draft from an earlier visit', () => {
     tag(page, a, bobcat, coyote);
     await waitFor(async () => expect(await stored(a)).toEqual(['Lynx rufus']));
     await waitFor(() => expect(readDraft(KEY)[a.mediaID]?.base).toEqual([bobcat]));
+  });
+});
+
+describe("a lab member's upload", () => {
+  const [c, d] = [photo('c'), photo('d')];
+  const file = `sparcd-next-ana/${labTagsKey(id, 'ben')}`;
+  let withdrawn: string;
+  let shut: 'upload' | 'photos' | null;
+  let ben: Session;
+  let card: Card;
+  beforeEach(() => {
+    const through = globalThis.fetch;
+    withdrawn = a.mediaID;
+    shut = null;
+    // What the gate answers (GATE.md, Lab tagging): a file that changes tags on a withdrawn photo is refused whole, and so are that photo's own files.
+    vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const refused =
+        shut === 'upload' ||
+        (req.method === 'PUT' && (shut || (await req.clone().text()).includes(withdrawn))) ||
+        (req.method === 'HEAD' && req.url.includes('/Media/') && (shut || req.url.includes(withdrawn)));
+      if (req.url.includes('/sparcd-next-ana/') && refused) return new Response('', { status: 403 });
+      return req.method === 'HEAD' ? new Response() : through(req);
+    });
+    ben = { ...ana, code: 'ben', name: 'Ben', bucket: ana.bucket.other('sparcd-next-ben') };
+    card = {
+      deployment, photos: [a, b, c, d], tags: new Map(), own: false, imageUrl: async () => '', site: { cards: new Set(), observations: [] },
+      lab: { code: 'ana', name: 'Ana', bucket: ana.bucket },
+    } as unknown as Card;
+  });
+  const tagged = () => parseTable('observations', s3.text(file)).map((o) => o.mediaID);
+
+  it('saves the other tags when one photo is withdrawn while it is open, and says which', async () => {
+    const page = await open(ben, card);
+    for (const m of [a, b, c, d]) tag(page, m, bobcat);
+    await save(page);
+    expect([page.current.status, tagged(), page.current.withdrawn]).toEqual(['saved', [b.mediaID, c.mediaID, d.mediaID], [a.mediaID]]);
+    expect(readDraft(draftKey('ben', id, 'ana'))).toEqual({});
+  });
+
+  it("saves an admin's other tags too, though an admin still sees the withdrawn photo's files", async () => {
+    // Someone else tagged photo a Human since the page opened.
+    vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => s3.fetch(new Request(input, init)));
+    await saveLabTags(ana.bucket, id, 'gus', [a.mediaID], tagRows(a, [{ observationType: 'human', scientificName: 'Homo sapiens', count: 1 }], 'gus'));
+    vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
+      const req = new Request(input, init);
+      if (req.method === 'HEAD') return new Response();
+      if (req.method === 'PUT' && (await req.clone().text()).includes(withdrawn)) return new Response('', { status: 403 });
+      return s3.fetch(req);
+    });
+    const page = await open({ ...ben, admin: true }, { ...card, photos: [a, b] });
+    tag(page, a, bobcat);
+    tag(page, b, bobcat);
+    await save(page);
+    expect([page.current.status, tagged(), page.current.withdrawn]).toEqual(['saved', [b.mediaID], [a.mediaID]]);
+  });
+
+  it('finds a withdrawn photo saved on its own', async () => {
+    const page = await open(ben, card);
+    tag(page, a, bobcat);
+    await save(page);
+    expect([page.current.status, page.current.withdrawn]).toEqual(['saved', [a.mediaID]]);
+  });
+
+  // The upload, as when tagging is off; its photos, as when the gate can't read someone's tags on it.
+  it.each(['upload', 'photos'] as const)('keeps every tag waiting while the whole %s is out of reach', async (what) => {
+    const page = await open(ben, card);
+    shut = what;
+    tag(page, a, bobcat);
+    tag(page, b, bobcat);
+    await save(page);
+    expect([page.current.status, page.current.withdrawn, Object.keys(readDraft(draftKey('ben', id, 'ana')))]).toEqual(['error', [], [a.mediaID, b.mediaID]]);
+    shut = null;
+    withdrawn = 'nothing';
+    await act(() => page.current.saveNow());
+    await waitFor(() => expect(page.current.status).toBe('saved'));
+    expect(tagged()).toEqual([a.mediaID, b.mediaID]);
   });
 });
 

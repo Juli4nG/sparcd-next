@@ -39,6 +39,7 @@ export function useTagging(session: Session, about: About, card: Card) {
   const [tags, setTags] = useState(start.tags);
   const [status, setStatus] = useState<SaveStatus>('idle');
   const [conflicts, setConflicts] = useState(start.conflicts);
+  const [withdrawn, setWithdrawn] = useState<string[]>([]);
   const [undoCount, setUndoCount] = useState(0);
   const tagsRef = useRef(tags);
   const draft = useRef(start.draft);
@@ -51,13 +52,15 @@ export function useTagging(session: Session, about: About, card: Card) {
     () =>
       new Saver(async (ids) => {
         const sent = Object.fromEntries(ids.map((id) => [id, draft.current[id]])) as Draft;
-        await saveTags(session, about, card, ids, (id) => tagsRef.current.get(id) ?? NONE, (id) => editedAt.current.get(id) ?? nowTimestamp());
+        const refused = await saveTags(session, about, card, ids, (id) => tagsRef.current.get(id) ?? NONE, (id) => editedAt.current.get(id) ?? nowTimestamp());
         // A photo edited again while this save ran keeps its newer draft.
+        // Their tags stay on screen, so the work goes on past them, but wait for no other save.
+        setWithdrawn((was) => [...was.filter((id) => !ids.includes(id)), ...refused]);
         const rebased: Draft = {};
         for (const id of ids) {
-          saved.current.set(id, sent[id].tags);
+          if (!refused.includes(id)) saved.current.set(id, sent[id].tags);
           if (draft.current[id] === sent[id]) delete draft.current[id];
-          else rebased[id] = draft.current[id] = { ...draft.current[id], base: sent[id].tags };
+          else rebased[id] = draft.current[id] = { ...draft.current[id], base: saved.current.get(id) ?? NONE };
         }
         clearDraft(key, sent);
         if (Object.keys(rebased).length)
@@ -145,7 +148,7 @@ export function useTagging(session: Session, about: About, card: Card) {
     };
   }, [saver]);
 
-  return { tags, conflicts, settle, edit, undo, canUndo: undoCount > 0, status, saveNow: () => void saver.flush() };
+  return { tags, withdrawn, conflicts, settle, edit, undo, canUndo: undoCount > 0, status, saveNow: () => void saver.flush() };
 }
 
 export type Tagging = ReturnType<typeof useTagging>;
