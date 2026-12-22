@@ -229,6 +229,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     const after = tagging.edit(ids, fn);
     if (after === before) return null;
     latest.current = after;
+    // The Count box is for one answer; left up, it would go unseen onto the next species.
+    setCount(1);
     undoFocus.current = [...undoFocus.current.slice(1 - UNDO_LIMIT), focus];
     setReceipt(note, 'done', on);
     return after;
