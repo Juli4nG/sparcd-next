@@ -51,6 +51,8 @@ describe('species', () => {
     expect(speciesOf(expired[0]).expired).toBe(true);
     expect(expired[1]).toBe(entries[1]);
     expect(setExpired(expired, 0, false)[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus ', keyBinding: null, note: 'kept' });
+    // A key given while expired was never checked against the others' keys, so it doesn't come back with it.
+    expect(setExpired([{ ...expired[0], keyBinding: 'G' }], 0, false)[0].keyBinding).toBeNull();
     // An expired entry still holding a key, as one written by hand may, doesn't keep it from another species.
     const handWritten = readSpecies(JSON.stringify([{ ...entries[0], expired: true }]));
     expect(speciesProblem(handWritten, { ...puma, keyBinding: 'L' })).toBeNull();

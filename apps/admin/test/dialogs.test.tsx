@@ -272,6 +272,16 @@ describe('an expired species', () => {
     expect(JSON.parse(put[3]).map((s: { name: string }) => s.name)).toEqual(['Bobcat']);
   });
 
+  it('is never the blank entry', async () => {
+    const { session } = fileGate(JSON.stringify([
+      { name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: 'L' },
+      { name: 'Nothing in the photo', scientificName: '', keyBinding: null, observationType: 'blank' },
+    ]));
+    render(<SpeciesList session={session} />);
+    expect(await screen.findByRole('button', { name: 'Expire Bobcat' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Expire Nothing in the photo' })).toBeNull();
+  });
+
   it('keeps its scientific name once it is on the list', async () => {
     const { session } = fileGate(LIST);
     render(<SpeciesList session={session} />);

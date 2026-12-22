@@ -45,12 +45,13 @@ export async function readRemovals(upstream, bucket) {
 }
 
 /** `change(owner, deploymentID, removed, by)` records an admin's change and returns the owner's removed uploads. */
-export function makeRemovals({ upstream, people, labTagging, now = Date.now }) {
+export function makeRemovals({ upstream, people, labTagging, inNamespace, now = Date.now }) {
   return {
     async change(owner, deploymentID, removed, by) {
       if (!people.get(owner)) throw refusal(404, `there is no person ${owner}`);
       if (typeof removed !== 'boolean') throw refusal(400, 'removed is true or false');
       const bucket = ownBucket(owner);
+      if (!inNamespace(bucket)) throw refusal(403, `${bucket} is outside BUCKET_ALLOW`);
       const row = await labTagging.storedUpload(bucket, deploymentID);
       if (row === null) throw refusal(409, `${owner}'s list of uploads can't be read`);
       if (row === undefined) throw refusal(404, `${owner} has no upload ${deploymentID}`);
@@ -65,8 +66,11 @@ export function makeRemovals({ upstream, people, labTagging, now = Date.now }) {
         // Asked twice, or by two admins at once: the second finds it done.
         if (before.has(deploymentID) === removed) return [...before];
         const after = [...events, { deploymentID, removed, by, at: new Date(now()).toISOString() }];
+        const body = `${JSON.stringify({ events: after }, null, 2)}\n`;
+        // Past the cap the gate couldn't read the file back, and every upload of this person would close to others.
+        if (Buffer.byteLength(body) > REMOVALS_MAX_BYTES) throw refusal(409, `${owner}'s ${REMOVALS} is full`);
         const guard = etag ? { ifMatch: etag } : { ifNoneMatch: '*' };
-        if (await upstream.put(bucket, REMOVALS, `${JSON.stringify({ events: after }, null, 2)}\n`, guard)) {
+        if (await upstream.put(bucket, REMOVALS, body, guard)) {
           labTagging.forget(bucket, 'deployments.csv');
           return [...removedOf(after)];
         }

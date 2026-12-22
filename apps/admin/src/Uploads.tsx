@@ -18,7 +18,8 @@ const dateOf = (u: Upload) => dayOf(u.deployment.deploymentID.slice(-10));
 const removedOn = (at: string) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const filesOf = ({ photos, videos }: Upload) => (videos ? `${plural(photos - videos, 'photo')}, ${plural(videos, 'video')}` : plural(photos, 'photo'));
 
-export function Uploads({ session }: { session: Session }) {
+/** `onChange` hears that an upload was removed or brought back. */
+export function Uploads({ session, onChange }: { session: Session; onChange: () => void }) {
   const [lab, setLab] = useState<LabPeople | null>(null);
   const [rows, setRows] = useState<Map<string, Row>>(new Map());
   const [failed, setFailed] = useState<string | null>(null);
@@ -77,6 +78,7 @@ export function Uploads({ session }: { session: Session }) {
 
   const change = (u: Upload, out: boolean) => async () => {
     await setRemoved(session, u.code, u.deployment.deploymentID, out);
+    onChange();
     if (lab) await readRow(lab, u.code);
   };
 

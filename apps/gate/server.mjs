@@ -144,7 +144,7 @@ export async function createGate(input) {
     }),
     settings: makeSettings({ upstream, settingsBucket }),
     labTagging,
-    removals: makeRemovals({ upstream, people, labTagging }),
+    removals: makeRemovals({ upstream, people, labTagging, inNamespace }),
     log,
   });
 

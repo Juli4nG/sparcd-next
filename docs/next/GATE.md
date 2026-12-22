@@ -372,16 +372,24 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   brings it back, with `POST /-/admin/uploads/<code>/<deploymentID>`. Nothing
   in the package changes and nothing is deleted: the gate adds an event to the
   owner's `removals.json` (FORMAT.md, Removed uploads), which no login writes.
-  - The person must be known (404), the upload one of their own rows in
-    `deployments.csv` as stored, not a copy from a share (404), and the body
-    `{ "removed": true }` or `{ "removed": false }` (400). An upload whose
-    `deploymentTags` still has `uploading:<n>` can't be removed (409), since
-    its photos would keep arriving into an upload nobody sees.
+  - The person must be known (404) and their bucket inside `BUCKET_ALLOW`
+    (403), the upload one of their own rows in `deployments.csv` as stored,
+    not a copy from a share (404), and the body `{ "removed": true }` or
+    `{ "removed": false }` (400). An upload whose `deploymentTags` still has
+    `uploading:<n>` can't be removed (409), since its photos would keep
+    arriving into an upload nobody sees.
   - The gate reads `removals.json` and writes it back with one event more,
     under `If-Match`, or `If-None-Match: *` when there is none yet, trying
     three times before a 409. An upload already in the state asked for adds
     nothing, so a repeat or a second admin finds it done. `by` is the
-    caller's code, never the body's.
+    caller's code, never the body's. An event that would take the file past
+    1 MiB is a 409, and the file stays as it was.
+  - Removing hides; it doesn't withdraw what someone already has. A helper
+    with the upload open under lab tagging can go on tagging it until they
+    reload, share links made before keep working until they expire, and an
+    Uploader run that starts its save in the seconds between the gate's
+    check and its write still lands in the hidden upload. Nothing is lost in
+    any of these: bringing the upload back shows it all.
   - Under lab tagging and area access, `deployments.csv` has no removed
     upload's row, and so area access offers none of its photos, tags files or
     rows. Lab tagging still serves `media.csv` and `observations.csv` as

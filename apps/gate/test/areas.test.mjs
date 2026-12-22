@@ -126,7 +126,7 @@ function setup(objects = {}) {
     registry: makeRegistry({ upstream, settingsBucket: 'sparcd-next-settings', inNamespace: () => true, wrap: async () => 'v1.x.y' }),
     settings: null,
     labTagging: lab,
-    removals: makeRemovals({ upstream, people, labTagging: lab, now: () => clock.t }),
+    removals: makeRemovals({ upstream, people, labTagging: lab, inNamespace: (bucket) => bucket !== 'sparcd-next-vic', now: () => clock.t }),
     log: () => {},
   });
   const call = (who, name, { target, body, person = PEOPLE[who] } = {}) =>
@@ -1025,6 +1025,21 @@ describe('removed uploads', () => {
     }
     assert.equal(store.has('sparcd-next-ana/removals.json'), false);
     assert.equal((await remove(call, TWO, true)).status, 200);
+  });
+
+  test('refused: a bucket outside BUCKET_ALLOW, and a file that one more event would take past what the gate reads', async () => {
+    const outside = await setup({ 'sparcd-next-vic/deployments.csv': DEPLOYMENTS }).call('eve', 'removeUpload', { target: `vic/${ONE}`, body: { removed: true } });
+    assert.equal(outside.status, 403);
+    const file = (n) => `${JSON.stringify({ events: Array.from({ length: n }, () => ({ deploymentID: 'gone_2026-01-01', removed: false, by: 'eve', at: new Date(0).toISOString() })) }, null, 2)}\n`;
+    const each = file(2).length - file(1).length;
+    // The most events that still fit; the one the gate adds is longer than each of them.
+    const full = file(Math.floor((1024 * 1024 - file(1).length) / each) + 1);
+    assert.ok(full.length <= 1024 * 1024 && full.length + each > 1024 * 1024);
+    const { call, rows, store } = setup({ 'sparcd-next-ana/removals.json': full });
+    assert.deepEqual(ids(await rows('ben', 'deployments.csv')), [TWO, OWN_SITE]);
+    const refused = await remove(call, TWO, true);
+    assert.deepEqual([refused.status, refused.json.error], [409, 'ana\'s removals.json is full']);
+    assert.equal(store.get('sparcd-next-ana/removals.json').text, full);
   });
 
   test('a removals.json that can’t be read shuts that owner’s uploads to others, and refuses changes', async () => {

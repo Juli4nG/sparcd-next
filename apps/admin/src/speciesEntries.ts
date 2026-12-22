@@ -32,7 +32,8 @@ export function setExpired(entries: Entry[], index: number, expired: boolean): E
   return entries.map((entry, i) => {
     if (i !== index) return entry;
     const { expired: _, ...rest } = entry;
-    return expired ? { ...rest, keyBinding: null, expired: true } : rest;
+    // A key given while it was expired was never checked against the others.
+    return { ...rest, keyBinding: null, ...(expired && { expired: true }) };
   });
 }
 

@@ -176,8 +176,9 @@ A volunteer can also add a site of their own in the Uploader:
   tagged: the Tagger leaves it out of its lists and off every key, the lab's
   and the person's own. Its entry still names the tags it has, in the Tagger,
   the Explorer and the old storage's tags the Explorer reads. Admin clears its
-  `keyBinding` when it expires one, and offers to remove only an expired
-  species.
+  `keyBinding` when it expires one and when it brings one back, and offers to
+  remove only an expired species. The lab's `blank` entry isn't expired: it
+  only names "Nothing in the photo", which the Tagger always offers.
 
 ## IDs
 

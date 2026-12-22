@@ -15,6 +15,7 @@ import {
   writeSpecies,
   type Entry,
 } from './speciesEntries';
+import { GateError } from './gate';
 import { ConfirmDialog, EditDialog, Field, Page, Search, TextField, Waiting, inputClass, kicker, mainButton, smallButton } from './ui';
 import { useSettingsFile, type Settings } from './useSettingsFile';
 
@@ -69,9 +70,12 @@ export function SpeciesList({ session }: { session: Session }) {
             </button>
           </>
         ) : (
-          <button aria-label={`Expire ${s.name}`} onClick={() => setOpen({ what: 'expire', species: s })} className={smallButton}>
-            Expire
-          </button>
+          // The lab's blank entry only names "Nothing in the photo", which the Tagger always offers.
+          s.observationType !== 'blank' && (
+            <button aria-label={`Expire ${s.name}`} onClick={() => setOpen({ what: 'expire', species: s })} className={smallButton}>
+              Expire
+            </button>
+          )
         )}
       </div>
     </li>
@@ -130,7 +134,11 @@ export function SpeciesList({ session }: { session: Session }) {
           title={`Remove ${open.species.name}?`}
           yes="Remove"
           onReload={settings.reload}
-          onYes={saveEntry(open.species, (e, i) => e.filter((_, j) => j !== i))}
+          onYes={saveEntry(open.species, (e, i) => {
+            // Someone may have brought it back since this opened; only an expired species is removed here.
+            if (!speciesOf(e[i]).expired) throw new GateError(409, `Someone brought ${open.species.name} back meanwhile, so it stays on the list.`);
+            return e.filter((_, j) => j !== i);
+          })}
           onClose={close}
         >
           <p>

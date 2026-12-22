@@ -35,6 +35,7 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
   const [site, setSite] = useState<Site>();
   const [date, setDate] = useState(daysAgo(0));
   const [notes, setNotes] = useState('');
+  const [finishing, setFinishing] = useState(false);
   const [card, setCard] = useState<CardFile[]>([]);
   const [started, setStarted] = useState(false);
   /** Each folder's upload waits on its own answers. */
@@ -150,7 +151,13 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
               </label>
               <div>
                 <button
-                  onClick={() => {
+                  disabled={finishing}
+                  onClick={async () => {
+                    // An admin may have removed it since this page read the list. Unread, the upload goes on: nothing is lost either way.
+                    setFinishing(true);
+                    const removed = await readRemovals(session.bucket).then(removedUploads, () => null);
+                    setFinishing(false);
+                    if (removed?.has(deploymentID)) return setSettings({ ...settings, removed });
                     details.resolve({ site: site!, deploymentID, comments: notes.trim() });
                     setStep('send');
                   }}
