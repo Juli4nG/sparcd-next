@@ -693,7 +693,9 @@ shares' included. It keeps only a row's `observationType`, `scientificName`,
 `count` and `classificationTimestamp`, checked as for a share's drop box, and
 rebuilds the rest from the owner's media row and the code in the file's name,
 which is the `classifiedBy`. `eventID` is empty. A file it can't use is
-skipped. The owner's Tagger offers them to adopt, which writes ordinary owner
+skipped. An animal the lab has since renamed or taken off its list keeps the
+name it was tagged with in a `tags/<deploymentID>/` file; in a share's it counts
+only if the owner has tagged it too. The owner's Tagger offers them to adopt, which writes ordinary owner
 rows. The Explorer and the Admin app count them without adopting.
 
 ## Area access

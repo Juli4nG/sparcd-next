@@ -43,6 +43,17 @@ describe('helperObservations', () => {
     expect(found.map((h) => h.observations.map((o) => [o.mediaID[0], o.classificationTimestamp]))).toEqual([[['a', '']]]);
   });
 
+  // Admin says "Photos already tagged as Bobcat keep that tag" and "keep the old name".
+  it.each([
+    ['removed', LAB.slice(1)],
+    ['given another scientific name', [{ ...LAB[0], scientificName: 'Lynx rufus baileyi' }, LAB[1]]],
+    ['given another type', [{ ...LAB[0], observationType: 'unknown' as const }, LAB[1]]],
+  ])("keeps lab tags of a species since %s in Admin, which the owner never tagged", async (_, list) => {
+    await put('ben', rows(a, 'ben', at(5), animal(' Lynx rufus '), animal('canis LATRANS')));
+    const [ben] = await helperObservations(ana.bucket, [a, b], list, []);
+    expect(seen(ben.observations)).toEqual([['a', 'Lynx rufus', 'ben'], ['a', 'Canis latrans', 'ben']]);
+  });
+
   it('skips files it cannot use', async () => {
     await ana.bucket.putText(labTagsKey(id, 'dan'), 'observationID,mediaID\n"unclosed');
     await put('eve', Array.from({ length: 41 }, () => rows(a, 'eve', at(1), animal('Lynx rufus'))[0]));
