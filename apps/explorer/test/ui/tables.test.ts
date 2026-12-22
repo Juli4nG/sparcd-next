@@ -90,7 +90,7 @@ describe('the sort, fast at any size', () => {
       }),
     );
     expect(photoTimeRanks(model)).toBe(photoTimeRanks(model));
-    const photoRowsOf = photoRows(model, model.photos.map((_, i) => i));
+    const photoRowsOf = photoRows(model, [...Array(model.photos.length).keys()]);
     const timeCol = tableOrder({ model, display: DISPLAY, totalDetections: 0 }, { ...DEFAULT_SORTING, photos: [{ id: 'time', desc: true }] }, false).photos;
     expect(timeCol(photoRowsOf).map((r) => r.fileName)).toEqual(['a.jpg', 'd.jpg', 'c.jpg', 'b.jpg', 'e.jpg']);
   });

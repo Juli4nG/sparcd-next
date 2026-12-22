@@ -12,7 +12,7 @@ export function activityByLocation(model: Model, effort: number[], separate: boo
   const split = (photos: number[]) => {
     const byKey = new Map<string, number[]>();
     for (const i of photos) {
-      const key = locationKeyOf(model.sites[model.photos[i].site], separate);
+      const key = locationKeyOf(model.sites[model.photos.site[i]], separate);
       let list = byKey.get(key);
       if (!list) byKey.set(key, (list = []));
       list.push(i);

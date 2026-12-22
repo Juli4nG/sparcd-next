@@ -40,13 +40,10 @@ vi.stubGlobal('Worker', FakeWorker);
 const ana = person('Ana', 'ana')
   .upload('u1', { deployments: [deployment('AA01', 'Ridge', 31.8, -110.6)], media: [media('u1', 'a.jpg', 'AA01'), media('u1', 'b.jpg', 'AA01')] })
   .build();
-const { photos, detections, ...rest } = buildModel([ana], []);
+const read = buildModel([ana], []);
 const settings = { lab: { title: 'Example Wildlife Lab', timeZone: 'America/Phoenix', shareLicenses: [] }, species: [] };
 const model = (build: number, checking = false, checkedAt = Date.now()): Tell[] => [
-  { tell: 'photos', photos: photos.slice(0, 1) },
-  { tell: 'photos', photos: photos.slice(1) },
-  { tell: 'detections', detections },
-  { tell: 'model', build, settings, rest, failed: [], checkedAt, checking },
+  { tell: 'model', build, settings, model: read, failed: [], checkedAt, checking },
 ];
 
 const sessionOf = (admin: boolean) => ({ code: 'ana', name: 'Ana', parts: { login: 'ana', password: 'pw', who: { admin } } }) as unknown as Session;
@@ -64,7 +61,7 @@ beforeEach(() => {
 });
 
 describe('reading the lab', () => {
-  it('puts the pieces together, and goes on checking behind what was kept', () => {
+  it('shows what was kept, and goes on checking behind it', () => {
     expect(state()).toMatchObject({ checking: true, model: null });
     worker().tell({ tell: 'progress', done: null }, ...model(1, true, 5));
     expect(state()).toMatchObject({ checking: true, checkedAt: 5, build: 1 });

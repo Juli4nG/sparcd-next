@@ -12,10 +12,10 @@ export function usePersonCounts() {
   return useMemo(() => {
     const counts = model.people.map(() => ({ photos: 0, locations: new Set<string>() }));
     for (const i of without.photos) {
-      const p = model.photos[i];
-      const site = model.sites[p.site];
-      counts[p.person].photos++;
-      counts[p.person].locations.add(grouping.separate ? site.key : site.groupKey);
+      const site = model.sites[model.photos.site[i]];
+      const of = counts[model.photos.person[i]];
+      of.photos++;
+      of.locations.add(grouping.separate ? site.key : site.groupKey);
     }
     return counts;
   }, [model, without, grouping]);

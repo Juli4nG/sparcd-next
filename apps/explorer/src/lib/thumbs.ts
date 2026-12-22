@@ -2,26 +2,26 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { thumbKey, viewKey, type Session } from '@sparcd/bucket';
-import { THUMBS_KEPT, ThumbCache, ThumbQueue, keepSigned, loadPicture, type Model, type Thumb, type ThumbIo, type ThumbRequest } from '@/data';
+import { THUMBS_KEPT, ThumbCache, ThumbQueue, keepSigned, loadPicture, textAt, type Model, type Thumb, type ThumbIo, type ThumbRequest } from '@/data';
 import { isOldPhotoKey, oldFile, oldPhotoKey, oldThumb, oldThumbKey, useOld } from '@/old/state';
 import { useStore } from '@/store';
 import { retrying } from './retry';
 
 /** A stored file as one key: `bucket/object key`, or an old photo's `oldPhotoKey`. */
 function stored(model: Model, photo: number, key: string): string {
-  const { bucket, old } = model.people[model.photos[photo].person];
+  const { bucket, old } = model.people[model.photos.person[photo]];
   return old ? oldPhotoKey(bucket, key) : `${bucket}/${key}`;
 }
 
-export const originalOf = (model: Model, photo: number) => stored(model, photo, model.photos[photo].original);
+export const originalOf = (model: Model, photo: number) => stored(model, photo, textAt(model.photos.original, photo));
 // The old storage has no smaller pictures: a grid tile is made from the original, and the detail shows the original (`useOriginal`).
-const isOld = (model: Model, photo: number) => model.people[model.photos[photo].person].old;
+const isOld = (model: Model, photo: number) => model.people[model.photos.person[photo]].old;
 export const thumbJob = (model: Model, photo: number) => {
-  const { mediaID, original } = model.photos[photo];
-  return isOld(model, photo) ? oldThumbKey(model.people[model.photos[photo].person].bucket, original) : stored(model, photo, thumbKey(mediaID));
+  const { person, mediaID, original } = model.photos;
+  return isOld(model, photo) ? oldThumbKey(model.people[person[photo]].bucket, textAt(original, photo)) : stored(model, photo, thumbKey(textAt(mediaID, photo)));
 };
 export const viewJob = (model: Model, photo: number) =>
-  isOld(model, photo) ? null : stored(model, photo, viewKey(model.photos[photo].mediaID));
+  isOld(model, photo) ? null : stored(model, photo, viewKey(textAt(model.photos.mediaID, photo)));
 
 function browserIo(session: Session): ThumbIo {
   return {

@@ -1,7 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { parseTable } from '@sparcd/bucket';
 import { describe, expect, it } from 'vitest';
-import { camtrapPackage, peopleTable, csvFiles, detectionsTable, exportFileName, formulaSafe, locationsTable, onlySpecies, photosTable, precisionWords, toUtm, resultForTag, speciesTable, spreadsheetTables, summaryTable, tableCsv, xlsxBlob, zipBlob, type Display, type ExportOptions, type FilterResult, type LoadedPerson, type Model, type ReportFacts } from '../src/data';
+import { camtrapPackage, peopleTable, csvFiles, detectionsTable, exportFileName, formulaSafe, locationsTable, onlyLocations, onlySpecies, photosTable, precisionWords, toUtm, resultForTag, speciesTable, spreadsheetTables, summaryTable, tableCsv, xlsxBlob, zipBlob, type Display, type ExportOptions, type FilterResult, type LoadedPerson, type Model, type ReportFacts } from '../src/data';
 import { ownName } from '../src/lib/format';
 import { tableOrder } from '../src/lib/tables';
 import { built, person, deployment, filter, media, observation } from './support/fixtures';
@@ -281,6 +281,22 @@ describe('the Camtrap DP package', () => {
     expect(parseTable('media', files['media.csv']).map((m) => m.fileName)).toEqual(['a.jpg', 'd.jpg']);
     expect(parseTable('observations', files['observations.csv']).map((o) => o.scientificName)).toEqual(['Lynx rufus', 'Lynx rufus']);
     expect(parseTable('deployments', files['deployments.csv']).map((d) => d.locationID)).toEqual(['AA01', '0000', 'AA10']);
+  });
+
+  it('goes by the last place of a photo the old storage lists at two', () => {
+    const twice = [
+      person('Canyon', 'old')
+        .upload('u1', {
+          deployments: [deployment('AA01', 'Spring', 12.5, -100.2), deployment('AA02', 'Wash', 12.6, -100.3)],
+          media: [media('u1', 'a.jpg', 'AA01', '2023-01-01T10:00:00'), media('u1', 'a.jpg', 'AA02', '2023-01-01T10:00:00'), media('u1', 'b.jpg', 'AA01', '2023-01-01T11:00:00')],
+        })
+        .build(),
+    ];
+    const m = built(twice);
+    const files = packageOf(m, twice, latlon2, filter(m, { locations: onlyLocations(m, ['id:AA01']) }));
+    const ran = parseTable('deployments', files['deployments.csv']).map((d) => d.deploymentID);
+    expect(ran).toEqual(['u1/AA01']);
+    expect(parseTable('media', files['media.csv']).map((x) => [x.fileName, x.deploymentID])).toEqual([['b.jpg', 'u1/AA01']]);
   });
 
   it('describes itself with the Camtrap DP profile, its three resources and the coordinate precision', () => {

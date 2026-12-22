@@ -11,7 +11,7 @@ export function RangePicker() {
   const locations = useMemo(() => {
     const perRange = new Map<string, Set<string>>();
     for (const i of without.photos) {
-      const site = model.sites[model.photos[i].site];
+      const site = model.sites[model.photos.site[i]];
       const seen = perRange.get(site.range);
       if (seen) seen.add(locationKeyOf(site, grouping.separate));
       else perRange.set(site.range, new Set([locationKeyOf(site, grouping.separate)]));

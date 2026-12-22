@@ -15,8 +15,7 @@ const distance = (index: number, range: { startIndex: number; endIndex: number }
   !range ? 0 : index < range.startIndex ? range.startIndex - index : index > range.endIndex ? index - range.endIndex : 0;
 
 function Tile({ model, row, priority, onOpen }: { model: Model; row: PhotoRow; priority: number; onOpen: (row: PhotoRow, from: HTMLElement) => void }) {
-  const photo = model.photos[row.photo];
-  const site = model.sites[photo.site];
+  const site = model.sites[model.photos.site[row.photo]];
   const { thumb, failed } = useThumb(thumbJob(model, row.photo), priority);
   const names = row.species || 'Untagged';
   return (
@@ -25,13 +24,13 @@ function Tile({ model, row, priority, onOpen }: { model: Model; row: PhotoRow; p
       className="tile"
       data-photo={row.photo}
       data-thumb={thumb ? 'loaded' : failed ? 'failed' : 'loading'}
-      aria-label={`${names}, ${row.time}${photo.video ? ', video' : ''}`}
+      aria-label={`${names}, ${row.time}${row.video ? ', video' : ''}`}
       onClick={(e) => onOpen(row, e.currentTarget)}
     >
-      <span className={photo.video ? 'ph video' : 'ph'}>
+      <span className={row.video ? 'ph video' : 'ph'}>
         {thumb && <img src={thumb.url} alt="" decoding="async" draggable={false} />}
         {failed && <span className="noprev">No preview</span>}
-        {photo.video && <span className="play">Video</span>}
+        {row.video && <span className="play">Video</span>}
       </span>
       <span className="cap">
         <b className={row.species ? undefined : 'untag'}>{names}</b>

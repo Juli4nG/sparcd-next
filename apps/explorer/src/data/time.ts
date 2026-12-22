@@ -20,6 +20,18 @@ export function dayNumber(date: string): number {
   return Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) / DAY_MS;
 }
 
+const dates = new Map<number, string>();
+
+/** The `YYYY-MM-DD` of a day number. */
+export function dateOf(day: number): string {
+  let date = dates.get(day);
+  if (!date) dates.set(day, (date = new Date(day * DAY_MS).toISOString().slice(0, 10)));
+  return date;
+}
+
+/** The first and last day of some photos as dates; nulls from Infinity and -Infinity, when none has a readable one. */
+export const spanOf = (first: number, last: number): [first: string | null, last: string | null] => (first <= last ? [dateOf(first), dateOf(last)] : [null, null]);
+
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const isLeap = (year: number) => year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 
@@ -118,5 +130,5 @@ export function localTimeKey(timestamp: string): number | null {
 
 /** A stored timestamp as `YYYY-MM-DD HH:MM:SS`, 24-hour, with no locale AM/PM. */
 export function formatTimestamp24(timestamp: string | null | undefined): string {
-  return (timestamp ?? '').replace('T', ' ').slice(0, 19);
+  return (timestamp ?? '').slice(0, 19).replace('T', ' ');
 }

@@ -5,8 +5,9 @@
 
 import { shownPosition, type Display, type Position } from './coords';
 import type { FilterResult } from './filters';
-import { locationKeyOf, type Model } from './model';
+import { NO_DAY, locationKeyOf, type Model } from './model';
 import { slug } from './slug';
+import { spanOf } from './time';
 import {
   DEFAULT_INTERVAL,
   countSpecies,
@@ -276,8 +277,7 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
       ...(source ? ['Source'] : []),
     ],
     rows: rows.map((r) => {
-      const p = model.photos[r.photo];
-      const site = model.sites[p.site];
+      const site = model.sites[model.photos.site[r.photo]];
       return [
         r.time || null,
         r.fileName,
@@ -290,8 +290,8 @@ export function photosTable(model: Model, result: FilterResult, o: ExportOptions
         ...(many ? [r.person] : []),
         ...positionCells(site.position, o),
         site.range || null,
-        model.uploads[p.upload].id,
-        ...(source ? [sourceOf(model, p.person)] : []),
+        model.uploads[model.photos.upload[r.photo]].id,
+        ...(source ? [sourceOf(model, model.photos.person[r.photo])] : []),
       ];
     }),
   };
@@ -318,7 +318,7 @@ export function detectionsTable(model: Model, result: FilterResult, o: ExportOpt
       ...(source ? ['Source'] : []),
     ],
     rows: rows.map((r) => {
-      const site = model.sites[model.photos[r.photo].site];
+      const site = model.sites[model.photos.site[r.photo]];
       return [
         r.time || null,
         r.fileName,
@@ -329,7 +329,7 @@ export function detectionsTable(model: Model, result: FilterResult, o: ExportOpt
         site.noLocation ? 'No location set' : r.locationName || null,
         ...(many ? [r.person] : []),
         ...positionCells(site.position, o),
-        ...(source ? [sourceOf(model, model.photos[r.photo].person)] : []),
+        ...(source ? [sourceOf(model, model.photos.person[r.photo])] : []),
       ];
     }),
   };
@@ -347,24 +347,24 @@ export function peopleTable(model: Model, result: FilterResult, o: ExportOptions
     tagged: 0,
     detections: 0,
     species: new Set<number>(),
-    first: null as string | null,
-    last: null as string | null,
+    first: Infinity,
+    last: -Infinity,
   }));
+  const { photos, detections } = model;
   for (const i of result.photos) {
-    const p = model.photos[i];
-    const t = totals[p.person];
-    t.locations.add(locationKeyOf(model.sites[p.site], o.separate));
+    const t = totals[photos.person[i]];
+    t.locations.add(locationKeyOf(model.sites[photos.site[i]], o.separate));
     t.photos++;
-    if (p.tagged) t.tagged++;
-    if (p.date !== null) {
-      if (t.first === null || p.date < t.first) t.first = p.date;
-      if (t.last === null || p.date > t.last) t.last = p.date;
-    }
+    t.tagged += photos.tagged[i];
+    const day = photos.day[i];
+    if (day === NO_DAY) continue;
+    if (day < t.first) t.first = day;
+    if (day > t.last) t.last = day;
   }
   for (const d of result.detections) {
-    const det = model.detections[d];
-    totals[det.person].detections++;
-    totals[det.person].species.add(det.species);
+    const t = totals[photos.person[detections.photo[d]]];
+    t.detections++;
+    t.species.add(detections.species[d]);
   }
   return {
     name: `By ${who(model).toLowerCase()}`,
@@ -372,7 +372,7 @@ export function peopleTable(model: Model, result: FilterResult, o: ExportOptions
     rows: model.people.flatMap((c, i) => {
       if (hidden.includes(c.key)) return [];
       const t = totals[i];
-      return [[c.name, t.locations.size, t.photos, t.tagged, t.detections, countSpecies(model, t.species), t.first, t.last]];
+      return [[c.name, t.locations.size, t.photos, t.tagged, t.detections, countSpecies(model, t.species), ...spanOf(t.first, t.last)]];
     }),
   };
 }

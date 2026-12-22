@@ -4,15 +4,12 @@
 // downloaded. Logout deletes it all (`forgetLists`).
 
 import { KEPT_LISTS } from '@sparcd/bucket';
-import type { Detection, Model, Photo } from '@/data/model';
+import type { Model } from '@/data/model';
 import type { LabSettings } from '@/data/people';
 import type { File } from './lists';
 
-/** A model in pieces small enough to hand to the page without holding it up. */
-export type Pieces = { rest: Omit<Model, 'photos' | 'detections'>; photos: Photo[][]; detections: Detection[][] };
-
 /** The model last shown, and the `version` of the lists it was made from. `checkedAt` is the last time that was known to be all there is. */
-export type Shown = { version: string; settings: LabSettings; pieces: Pieces; checkedAt: number };
+export type Shown = { version: string; settings: LabSettings; model: Model; checkedAt: number };
 
 export type Kept = {
   /** What was kept for this sign-in. Anyone else's is deleted. */

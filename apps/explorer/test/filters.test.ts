@@ -13,6 +13,7 @@ import {
   only,
   onlyLocations,
   onlySpecies,
+  photoAt,
   photoSites,
   photosForTag,
   resetFilters,
@@ -78,14 +79,14 @@ describe('applyFilters, one dimension at a time', () => {
   it('species: a photo with a ticked species passes, with only the ticked detections', () => {
     const result = filter(model, { species: onlySpecies(model, ['Lynx rufus']) });
     expect(fileNames(model, result.photos)).toEqual(['a1.jpg', 'b1.jpg']);
-    expect(result.detections.map((d) => model.species[model.detections[d].species].name)).toEqual(['Bobcat', 'Bobcat']);
+    expect(result.detections.map((d) => model.species[model.detections.species[d]].name)).toEqual(['Bobcat', 'Bobcat']);
     expect(files({ species: onlySpecies(model, ['Lynx rufus', 'Strigiformes']) })).toEqual(['a1.jpg', 'b1.jpg', 'n1.jpg']);
   });
 
   it('species: a photo with several species stays while any of them is ticked', () => {
     const result = filter(model, { species: { hidden: ['Lynx rufus'], hideUntagged: false } });
     expect(fileNames(model, result.photos)).toEqual(['a2.jpg', 'a3.jpg', 'b1.jpg', 'b2.jpg', 'c1.jpg', 'n1.jpg']);
-    expect(result.detections.some((d) => model.species[model.detections[d].species].name === 'Bobcat')).toBe(false);
+    expect(result.detections.some((d) => model.species[model.detections.species[d]].name === 'Bobcat')).toBe(false);
     expect(files({ species: { hidden: ['Lynx rufus', 'Odocoileus hemionus'], hideUntagged: false } })).toEqual(['a2.jpg', 'b2.jpg', 'n1.jpg']);
   });
 
@@ -454,18 +455,18 @@ describe('what is in view per filter, in one pass', () => {
     const fast = inViewWithout(m, state);
     for (const dim of SITE_DIMS) {
       const slow = applyFilters(m, clearFilter(state, dim));
-      expect(marked(fast.sites[dim]), dim).toEqual(sorted(slow.photos.map((i) => m.photos[i].site)));
+      expect(marked(fast.sites[dim]), dim).toEqual(sorted(slow.photos.map((i) => m.photos.site[i])));
     }
     const species = applyFilters(m, clearFilter(state, 'species'));
-    expect(marked(fast.species)).toEqual(sorted(species.detections.map((d) => m.detections[d].species)));
-    expect(fast.untagged).toBe(species.photos.some((i) => !m.photos[i].tagged));
-    const dates = applyFilters(m, clearFilter(state, 'dates'))
-      .photos.map((i) => m.photos[i])
-      .filter((p) => p.date !== null);
-    const days = dates.map((p) => p.date!).sort();
+    expect(marked(fast.species)).toEqual(sorted(species.detections.map((d) => m.detections.species[d])));
+    expect(fast.untagged).toBe(species.photos.some((i) => !m.photos.tagged[i]));
+    const days = applyFilters(m, clearFilter(state, 'dates'))
+      .photos.map((i) => photoAt(m, i).date)
+      .filter((date) => date !== null)
+      .sort();
     expect(fast.dates.first).toBe(days[0] ?? null);
     expect(fast.dates.last).toBe(days[days.length - 1] ?? null);
-    expect(sorted(fast.dates.years)).toEqual(sorted(dates.map((p) => p.year!)));
+    expect(sorted(fast.dates.years)).toEqual(sorted(days.map((date) => Number(date.slice(0, 4)))));
   }
 
   const northSite = model.sites[siteNamed(model, 'Alpha')].key;

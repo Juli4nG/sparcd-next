@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoPlayer } from '@sparcd/auth-ui';
-import { formatTimestamp24, type Model } from '@/data';
+import { formatTimestamp24, photoAt, type Model } from '@/data';
 import { downloadName, isCrossOrigin, saveFrom } from '@/lib/download';
 import { fmtN, formatPosition } from '@/lib/format';
 import { keepLink, originalOf, thumbJob, useOriginal, useThumb, viewJob } from '@/lib/thumbs';
@@ -36,7 +36,7 @@ export function PhotoDetail({
   const prev = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const i = order[index];
-  const photo = model.photos[i];
+  const photo = photoAt(model, i);
   const site = model.sites[photo.site];
   // The thumbnail shows at once, ahead of every grid tile; the larger view replaces it once it arrives.
   const { thumb, failed } = useThumb(photo.video ? null : thumbJob(model, i), -2);
@@ -122,7 +122,7 @@ export function PhotoDetail({
     }
   };
 
-  const tags = photo.detections.map((d) => model.detections[d]);
+  const tags = photo.detections.map((d) => ({ species: model.detections.species[d], count: model.detections.count[d] }));
   const species = [...new Set(tags.map((t) => t.species))].map((s) => model.species[s]);
   const fields: [string, string][] = [
     ['Date and time', formatTimestamp24(photo.timestamp) || '—'],

@@ -5,7 +5,7 @@
 // zero and can still be picked.
 
 import type { FilterState, Model } from '@/data';
-import { datesToMonths, monthPasses, monthsToDates, type MonthAxis } from './months';
+import { datesToMonths, monthOf, monthPasses, monthsToDates, type MonthAxis } from './months';
 
 /** Round tick values (steps of 1, 2 or 5 × 10ⁿ, never below 1) from 0 to at least `max`. */
 export function niceTicks(max: number, n = 5): number[] {
@@ -29,7 +29,7 @@ export type SpeciesCount = { species: number; detections: number };
 export function speciesCounts(model: Model, detections: number[]): SpeciesCount[] {
   const counts = new Map<number, number>();
   for (const d of detections) {
-    const s = model.detections[d].species;
+    const s = model.detections.species[d];
     counts.set(s, (counts.get(s) ?? 0) + 1);
   }
   return [...counts]
@@ -41,8 +41,8 @@ export function speciesCounts(model: Model, detections: number[]): SpeciesCount[
 export function hourCounts(model: Model, detections: number[]): number[] {
   const hours = new Array<number>(24).fill(0);
   for (const d of detections) {
-    const hour = model.photos[model.detections[d].photo].hour;
-    if (hour !== null) hours[hour]++;
+    const hour = model.photos.hour[model.detections.photo[d]];
+    if (hour >= 0) hours[hour]++;
   }
   return hours;
 }
@@ -51,8 +51,8 @@ export function hourCounts(model: Model, detections: number[]): number[] {
 export function monthCounts(model: Model, detections: number[], axis: MonthAxis): number[] {
   const months = new Array<number>(axis.count).fill(0);
   for (const d of detections) {
-    const p = model.photos[model.detections[d].photo];
-    if (p.year !== null) months[p.year * 12 + p.month! - 1 - axis.first]++;
+    const month = monthOf(model, model.detections.photo[d]);
+    if (month !== null) months[month - axis.first]++;
   }
   return months;
 }

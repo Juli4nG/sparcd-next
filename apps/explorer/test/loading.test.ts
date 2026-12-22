@@ -3,7 +3,7 @@ import type { HelperTags, PackageRows } from '@sparcd/bucket';
 import { NO_FILTERS, buildModel, countedRows, inViewWithout, locationRows, onlySpecies, peopleTable, speciesRows, speciesTable, summarize } from '../src/data';
 import { sectionValue } from '../src/lib/filterLabels';
 import { speciesCount } from '../src/lib/tables';
-import { binsOf, deployment, filter, media, observation, person, species } from './support/fixtures';
+import { binsOf, deployment, filter, media, observation, person, photosOf, species } from './support/fixtures';
 
 const hex = (n: number) => String(n).padStart(64, '0');
 const photo = (n: number, upload = 'AA01', filePublic = 'true') => ({
@@ -51,8 +51,8 @@ describe('the names of what was tagged', () => {
   it('come from the lab’s list, else the scientific name; nothing in it counts no animal', () => {
     const model = buildModel([p], list);
     expect(model.species.map((s) => s.name)).toEqual(['Bobcat', 'Puma concolor', 'Unknown', 'Ghost']);
-    expect(model.detections.map((d) => d.count)).toEqual([1, 1, 1, 0]);
-    expect(model.photos.every((x) => x.tagged)).toBe(true);
+    expect([...model.detections.count]).toEqual([1, 1, 1, 0]);
+    expect(photosOf(model).every((x) => x.tagged)).toBe(true);
   });
 
   it('count as species only when an animal is named, in every figure', () => {
