@@ -16,12 +16,13 @@ const photos = (p: Page) => p.locator('.rowcount');
 const update = (p: Page) => p.getByRole('button', { name: 'Update', exact: true });
 const kept = (p: Page) => p.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
 
-/** The lists storage sent whole, by file name, from now on. One that hadn't changed isn't in it. */
+/** People's lists storage sent whole, by file name, from now on. One that hadn't changed isn't in it, nor are the lab's settings, read on every visit. */
 function downloads(p: Page): string[] {
   const names: string[] = [];
   p.on('response', (r) => {
-    const name = new URL(r.url()).pathname.split('/').pop()!;
-    if (r.request().method() === 'GET' && r.status() === 200 && name.endsWith('.csv')) names.push(name);
+    const path = new URL(r.url()).pathname;
+    const name = path.split('/').pop()!;
+    if (r.request().method() === 'GET' && r.status() === 200 && name.endsWith('.csv') && !path.startsWith('/sparcd-next-settings/')) names.push(name);
   });
   return names;
 }
