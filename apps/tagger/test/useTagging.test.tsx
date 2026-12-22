@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readPackage, savePackage, signIn, type Deployment, type Lab, type Media, type Session } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
-import { loadCard, type Card } from '../src/data/card';
+import { loadCard, saveTags, type Card } from '../src/data/card';
 import { draftKey, readDraft } from '../src/data/draft';
 import type { PhotoTag } from '../src/data/tags';
 import { useTagging } from '../src/data/useTagging';
@@ -60,6 +60,70 @@ const save = async (page: Awaited<ReturnType<typeof open>>) => {
   await waitFor(() => expect(page.current.status).toMatch(/saved|error/), { timeout: 4000 });
 };
 const stored = async (m: Media) => (await readPackage(ana.bucket)).observations.filter((o) => o.mediaID === m.mediaID).map((o) => o.scientificName);
+
+describe('an unsaved draft from an earlier visit', () => {
+  const AT = '2026-11-19T09:00:00-07:00';
+  const draft = (m: Media, entry: object) => localStorage.setItem(KEY, JSON.stringify({ [m.mediaID]: { at: AT, ...entry } }));
+  const savedElsewhere = async (m: Media, ...tags: PhotoTag[]) => saveTags(ana, about, (await loadCard(ana, id))!, [m.mediaID], () => tags, () => '2026-11-20T09:00:00-07:00');
+
+  it('leaves a tag saved since on another computer as it is, until the person picks', async () => {
+    // From before drafts kept what they were based on.
+    draft(a, { tags: [coyote] });
+    await savedElsewhere(a, bobcat);
+    const page = await open();
+    expect(page.current.tags.get(a.mediaID)).toEqual([bobcat]);
+    expect(page.current.conflicts).toEqual([{ id: a.mediaID, saved: [bobcat], here: [coyote], at: AT }]);
+    tag(page, b, coyote);
+    await save(page);
+    expect([await stored(a), Object.keys(readDraft(KEY))]).toEqual([['Lynx rufus'], [a.mediaID]]);
+
+    act(() => page.current.settle('saved'));
+    expect([page.current.conflicts, readDraft(KEY), await stored(a)]).toEqual([[], {}, ['Lynx rufus']]);
+  });
+
+  it('keeps an edit another tab made to the photo while the question was open', async () => {
+    draft(a, { tags: [coyote] });
+    await savedElsewhere(a, bobcat);
+    const page = await open();
+    draft(a, { tags: [bobcat, coyote], at: '2026-11-21T09:00:00-07:00', base: [bobcat] });
+    act(() => page.current.settle('saved'));
+    expect(readDraft(KEY)[a.mediaID].tags).toEqual([bobcat, coyote]);
+  });
+
+  it("replaces the saved tag when the person picks this computer's, and Undo brings it back", async () => {
+    draft(a, { tags: [coyote], base: [] });
+    await savedElsewhere(a, bobcat);
+    const page = await open();
+    act(() => page.current.settle('here'));
+    await save(page);
+    expect([page.current.conflicts, readDraft(KEY), await stored(a)]).toEqual([[], {}, ['Canis latrans']]);
+    act(() => page.current.undo());
+    await save(page);
+    expect(await stored(a)).toEqual(['Lynx rufus']);
+  });
+
+  it('saves without asking when the saved tags are still the ones it changed, or an old draft finds none', async () => {
+    await savedElsewhere(a, bobcat);
+    draft(a, { tags: [bobcat, coyote], base: [bobcat] });
+    const page = await open();
+    expect(page.current.conflicts).toEqual([]);
+    await save(page);
+    expect(await stored(a)).toEqual(['Lynx rufus', 'Canis latrans']);
+    draft(b, { tags: [coyote] });
+    await save(await open());
+    expect(await stored(b)).toEqual(['Canis latrans']);
+  });
+
+  it("doesn't take this page's own save for someone else's", async () => {
+    const page = await open();
+    tag(page, a, bobcat);
+    act(() => page.current.saveNow());
+    // While that save runs.
+    tag(page, a, bobcat, coyote);
+    await waitFor(async () => expect(await stored(a)).toEqual(['Lynx rufus']));
+    await waitFor(() => expect(readDraft(KEY)[a.mediaID]?.base).toEqual([bobcat]));
+  });
+});
 
 describe('two tabs on one upload', () => {
   it('keep both their unsaved edits', async () => {

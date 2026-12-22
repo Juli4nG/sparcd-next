@@ -12,6 +12,7 @@ import { usePanelSide } from './panelSide';
 import { hashOf, routeOf, routeTo, type Filters, type Route } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { loadKeys, type LoadedKeys } from './tag/keys';
+import { PickTags } from './tag/PickTags';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
 const NO_FILTERS: Filters = { list: '', by: '', site: '', range: '' };
@@ -248,19 +249,22 @@ function CardScreen({ session, about, species, keys, card, back, queue, helpers 
 }) {
   const tagging = useTagging(session, about, card);
   return (
-    <SimpleTag
-      species={species}
-      savedKeys={keys}
-      card={card}
-      title={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment)}
-      phoneTitle={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment, false)}
-      tagging={tagging}
-      back={back}
-      queue={queue}
-      helpers={helpers}
-      actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
-      note={card.share ? <ShareNote share={card.share} /> : card.lab && `Uploaded by ${card.lab.name}. Your tags are saved with ${card.lab.name}'s upload.`}
-    />
+    <>
+      <SimpleTag
+        species={species}
+        savedKeys={keys}
+        card={card}
+        title={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment)}
+        phoneTitle={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment, false)}
+        tagging={tagging}
+        back={back}
+        queue={queue}
+        helpers={helpers}
+        actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
+        note={card.share ? <ShareNote share={card.share} /> : card.lab && `Uploaded by ${card.lab.name}. Your tags are saved with ${card.lab.name}'s upload.`}
+      />
+      {tagging.conflicts.length > 0 && <PickTags card={card} species={species} conflicts={tagging.conflicts} onPick={tagging.settle} />}
+    </>
   );
 }
 
