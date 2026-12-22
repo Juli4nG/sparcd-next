@@ -108,7 +108,7 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
         return { status: 200, json: { password: await registry.add(code, name, { more }) } };
       }
       case 'edit': {
-        const fields = fieldsOf(body, ['name', 'status', ...ACCESS_FIELDS]);
+        const fields = fieldsOf(body, ['name', 'status', 'updatedAt', ...ACCESS_FIELDS]);
         await checkGiven(fields);
         if (route.target === person.code && fields.status === 'paused') throw refusal(400, 'you cannot pause yourself');
         // canUpload has no effect on an admin, and another admin is the CLI's to change.

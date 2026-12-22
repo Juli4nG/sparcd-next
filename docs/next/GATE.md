@@ -129,9 +129,9 @@ Admin only; anyone else gets 403:
 
 | endpoint | does |
 | --- | --- |
-| `GET /-/admin/people` | `[{ code, name, status, admin, canUpload, areas, sites, areaAccess, dataFrom, dataTo, createdAt }]`, by code, defaults filled in |
+| `GET /-/admin/people` | `[{ code, name, status, admin, canUpload, areas, sites, areaAccess, dataFrom, dataTo, createdAt, updatedAt }]`, by code, defaults filled in |
 | `POST /-/admin/people` `{ code, name, canUpload?, areas?, sites?, areaAccess?, dataFrom?, dataTo? }` | creates the bucket and the person as the CLI's `add` does, and returns `{ password }`, shown once. 409 if the code or its bucket exists |
-| `POST /-/admin/people/<code>` `{ name?, status?, canUpload?, areas?, sites?, areaAccess?, dataFrom?, dataTo? }` | changes those fields and returns the person. `status` is `active` or `paused`; an admin can't pause themselves (400) |
+| `POST /-/admin/people/<code>` `{ name?, status?, canUpload?, areas?, sites?, areaAccess?, dataFrom?, dataTo?, updatedAt? }` | changes those fields and returns the person. 412 when `updatedAt` is sent and the person was changed since. `status` is `active` or `paused`; an admin can't pause themselves (400) |
 | `POST /-/admin/people/<code>/password` | sets a new password and returns `{ password }`, shown once |
 | `GET /-/admin/settings/<file>` | `lab.json`, `species.json` or `sites.csv` as stored, with its `ETag`; 404 when there is none. `sites.csv` is the exact list, `access/sites.csv` |
 | `PUT /-/admin/settings/<file>` | checks and stores that file as the CLI's `settings put` does, and returns `{}` with the new `ETag`. 412 when someone else saved since; 400 with the reason when the file is refused |

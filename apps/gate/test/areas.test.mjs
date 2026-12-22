@@ -625,7 +625,7 @@ describe('the endpoints', () => {
     assert.deepEqual(listed.find((p) => p.code === 'quin'), {
       ...listed.find((p) => p.code === 'quin'), canUpload: true, areas: [], sites: [], areaAccess: 'view', dataFrom: null, dataTo: null,
     });
-    assert.deepEqual(Object.keys(listed[0]), ['code', 'name', 'status', 'admin', 'canUpload', 'areas', 'sites', 'areaAccess', 'dataFrom', 'dataTo', 'createdAt']);
+    assert.deepEqual(Object.keys(listed[0]), ['code', 'name', 'status', 'admin', 'canUpload', 'areas', 'sites', 'areaAccess', 'dataFrom', 'dataTo', 'createdAt', 'updatedAt']);
     for (const [body, why] of [
       [{ areas: ['Area 9'] }, /"Area 9" is not an area/],
       [{ areas: 'Area 1' }, /areas is a list/],
@@ -641,6 +641,25 @@ describe('the endpoints', () => {
     }
     assert.equal((await call('eve', 'add', { body: { code: 'rex', name: 'Rex', areas: ['Nowhere'] } })).status, 400);
     assert.equal(store.has('sparcd-next-settings/access/people/rex.json'), false);
+  });
+
+  test("an admin's older page doesn't give back a site another admin took away", async () => {
+    const { call } = setup();
+    await call('eve', 'add', { body: { code: 'pia', name: 'Pia', sites: ['north-wash', 'south-mesa'] } });
+    const pia = async () => (await call('eve', 'list')).json.find((p) => p.code === 'pia');
+    // Made a moment ago, so the next change has another time.
+    const wait = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+    const { areas, sites, updatedAt } = await pia();
+    const older = { areaAccess: 'tag', areas, sites, updatedAt };
+    await wait();
+    const taken = await call('eve', 'edit', { target: 'pia', body: { sites: ['south-mesa'], updatedAt } });
+    assert.deepEqual([taken.status, taken.json.sites], [200, ['south-mesa']]);
+    const late = await call('eve', 'edit', { target: 'pia', body: older });
+    assert.deepEqual([late.status, late.json.error], [412, 'pia was changed by someone else since you opened this page']);
+    assert.deepEqual([(await pia()).sites, (await pia()).areaAccess], [['south-mesa'], 'view']);
+    // From the page as it is now it goes through, and an Admin tab from before this sends no updatedAt.
+    assert.equal((await call('eve', 'edit', { target: 'pia', body: { ...older, sites: ['south-mesa'], updatedAt: taken.json.updatedAt } })).status, 200);
+    assert.equal((await call('eve', 'edit', { target: 'pia', body: { name: 'Pia P' } })).json.name, 'Pia P');
   });
 
   test('canUpload false has no effect on an admin, and the endpoints set it on none', async () => {

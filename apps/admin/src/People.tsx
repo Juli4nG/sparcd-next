@@ -86,6 +86,16 @@ export function PeopleView({ session, signOut, people, groups, labTagging, faile
     await reload();
   };
 
+  /** The dialog saves everything it shows, so it must not have been changed since. */
+  const changeAccess = async (person: Person, access: Access) => {
+    try {
+      await change(person.code, { ...access, updatedAt: person.updatedAt });
+    } catch (err) {
+      if (!(err instanceof GateError && err.status === 412)) throw err;
+      throw new GateError(412, `Someone else saved changes to ${person.name} since you opened this page. Load the latest, then make your change again if it is still needed.`);
+    }
+  };
+
   const ownPassword = shown?.code === session.code;
   return (
     <Page
@@ -131,6 +141,8 @@ export function PeopleView({ session, signOut, people, groups, labTagging, faile
           onYes={async () => {
             const { code, name } = open.person;
             setShown({ code, name, password: await newPassword(session, code) });
+            // The record has a new updatedAt, which a change of access after this has to send.
+            if (code !== session.code) void reload();
           }}
           onClose={close}
         >
@@ -138,7 +150,19 @@ export function PeopleView({ session, signOut, people, groups, labTagging, faile
           {open.person.code === session.code && <p>This is your own password. You'll be signed out, then sign in again with the new one.</p>}
         </ConfirmDialog>
       )}
-      {open?.what === 'access' && ready && <AccessDialog person={open.person} groups={groups} onSave={(access) => change(open.person.code, access)} onClose={close} />}
+      {open?.what === 'access' && ready && (
+        <AccessDialog
+          person={open.person}
+          groups={groups}
+          onSave={(access) => changeAccess(open.person, access)}
+          onReload={async () => {
+            await reload();
+            // The open dialog holds the older record, and saving it would undo the other admin's change.
+            close();
+          }}
+          onClose={close}
+        />
+      )}
       {open?.what === 'pause' && <PauseOrResume person={open.person} onChange={(status) => change(open.person.code, { status })} onClose={close} />}
       {shown && !open && <ShownOnce {...shown} own={ownPassword} onDone={ownPassword ? signOut : () => setShown(null)} />}
     </Page>
@@ -239,7 +263,7 @@ function AddPerson({ people, groups, onAdd, onClose }: { people: Person[]; group
 }
 
 /** A person's access, besides their own uploads (GATE.md, Area access). Admins have everything and never get here. */
-export function AccessDialog({ person: p, groups, onSave, onClose }: { person: Person; groups: SiteGroup[]; onSave: (access: Access) => Promise<void>; onClose: () => void }) {
+export function AccessDialog({ person: p, groups, onSave, onReload, onClose }: { person: Person; groups: SiteGroup[]; onSave: (access: Access) => Promise<void>; onReload?: () => Promise<void>; onClose: () => void }) {
   const [kind, setKind] = useState(kindOf(p));
   const [given, setGiven] = useState<Given>({ areas: p.areas, sites: p.sites });
   const [dates, setDates] = useState<Dates>({ dataFrom: p.dataFrom, dataTo: p.dataTo });
@@ -252,6 +276,7 @@ export function AccessDialog({ person: p, groups, onSave, onClose }: { person: P
       dirty={dirty}
       problem={() => accessProblem(given, dates, groups)}
       onSave={() => onSave({ ...recordOf(kind), ...given, ...dates })}
+      onReload={onReload}
       onClose={onClose}
     >
       <KindChoice kind={kind} onChange={setKind} />
