@@ -14,6 +14,8 @@ type Open = { what: 'remove' | 'bring back'; upload: Upload };
 
 const siteOf = (u: Upload) => u.deployment.locationName || u.deployment.locationID || u.deployment.deploymentID;
 const dateOf = (u: Upload) => dayOf(u.deployment.deploymentID.slice(-10));
+/** The day a removal happened where the admin is: `at` is a moment, unlike an upload's date. */
+const removedOn = (at: string) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const filesOf = ({ photos, videos }: Upload) => (videos ? `${plural(photos - videos, 'photo')}, ${plural(videos, 'video')}` : plural(photos, 'photo'));
 
 export function Uploads({ session }: { session: Session }) {
@@ -88,7 +90,7 @@ export function Uploads({ session }: { session: Session }) {
           </p>
           <p className="truncate text-detail text-inkSoft">
             {nameOf(u.code)}
-            {u.removal && ` · Removed by ${nameOf(u.removal.by)} on ${dayOf(u.removal.at)}`}
+            {u.removal && ` · Removed by ${nameOf(u.removal.by)} on ${removedOn(u.removal.at)}`}
           </p>
         </div>
         <span className="text-detail text-ink tabular-nums">
