@@ -280,6 +280,22 @@ describe('a share that ends', () => {
 });
 
 describe("the person's own photos", () => {
+  it("doesn't touch their tags on a photo they uploaded while the link was open, and says those weren't saved", async () => {
+    const ivy = helper('ivy');
+    const card = await loadShareCard(ivy, await createShare(ana.bucket, id, about), endpoint);
+    const own: Media = { ...a, deploymentID: 'ivy-site_2026-11-20', filePublic: 'false' };
+    const mine = tagRows(own, [{ observationType: 'human', scientificName: 'Homo sapiens', count: 1 }], 'ivy');
+    const about2 = { personName: 'Ivy', lab };
+    await savePackage(ivy.bucket, { deployments: () => [{ ...deployment, deploymentID: own.deploymentID, deploymentGroups: '' }], media: () => [own], observations: () => mine }, about2);
+    const before = await readPackage(ivy.bucket);
+    expect(await saveTags(ivy, about2, card, [a.mediaID], () => [NOTHING], at)).toEqual([a.mediaID]);
+    expect(await readPackage(ivy.bucket)).toEqual(before);
+    expect(await saveTags(ivy, about2, card, [a.mediaID, b.mediaID], () => [NOTHING], at)).toEqual([a.mediaID]);
+    const after = await readPackage(ivy.bucket);
+    expect(after.media.map((m) => [m.mediaID, m.deploymentID, m.filePublic])).toEqual([[a.mediaID, own.deploymentID, 'false'], [b.mediaID, card.deployment.deploymentID, 'true']]);
+    expect(after.observations.map((o) => [o.mediaID, o.observationType])).toEqual([[a.mediaID, 'human'], [b.mediaID, 'blank']]);
+  });
+
   it("leaves out photos already in the person's own uploads, and says so when none are left", async () => {
     const cat = helper('cat');
     const own: Media = { ...a, deploymentID: 'cat-site_2026-11-20', filePublic: 'true' };

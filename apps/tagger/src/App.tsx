@@ -262,7 +262,7 @@ function CardScreen({ session, about, species, keys, card, back, queue, helpers 
         queue={queue}
         helpers={helpers}
         actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
-        note={card.share ? <ShareNote share={card.share} /> : card.lab && <LabNote card={card} owner={card.lab.name} withdrawn={tagging.withdrawn} />}
+        note={card.share ? <ShareNote card={card} share={card.share} own={tagging.withdrawn} /> : card.lab && <LabNote card={card} owner={card.lab.name} withdrawn={tagging.withdrawn} />}
       />
       {tagging.conflicts.length > 0 && <PickTags card={card} species={species} conflicts={tagging.conflicts} onPick={tagging.settle} />}
     </>
@@ -270,11 +270,15 @@ function CardScreen({ session, about, species, keys, card, back, queue, helpers 
 }
 
 const listed = new Intl.ListFormat('en');
+/** The numbers of these photos in the upload, as the screen shows them. */
+const numbersOf = (card: Card, ids: string[]) => {
+  const some = new Set(ids);
+  return card.photos.flatMap((p, i) => (some.has(p.mediaID) ? [(i + 1).toLocaleString()] : []));
+};
 
 /** Whose upload it is, and the photos taken back from this person while they tagged them (GATE.md, Lab tagging). */
 export function LabNote({ card, owner, withdrawn }: { card: Card; owner: string; withdrawn: string[] }) {
-  const gone = new Set(withdrawn);
-  const at = card.photos.flatMap((p, i) => (gone.has(p.mediaID) ? [(i + 1).toLocaleString()] : []));
+  const at = numbersOf(card, withdrawn);
   return (
     <>
       Uploaded by {owner}. Your tags are saved with {owner}'s upload.
@@ -288,13 +292,27 @@ export function LabNote({ card, owner, withdrawn }: { card: Card; owner: string;
   );
 }
 
-/** Who shared the upload, and whether the helper's tags still reach them. */
-function ShareNote({ share }: { share: NonNullable<Card['share']> }) {
-  if (!useShareEnded(share)) return <>Shared by {share.by}. The link works until {endDate.format(share.ends)}.</>;
+/** Who shared the upload, whether the helper's tags still reach them, and the photos the helper has uploaded too since opening it. */
+function ShareNote({ card, share, own }: { card: Card; share: NonNullable<Card['share']>; own: string[] }) {
+  const ended = useShareEnded(share);
+  const at = numbersOf(card, own);
   return (
-    <span className="text-warn">
-      Shared by {share.by}. This share has ended: your tags are still saved for you, but they no longer reach {share.by}.
-    </span>
+    <>
+      {ended ? (
+        <span className="text-warn">
+          Shared by {share.by}. This share has ended: your tags are still saved for you, but they no longer reach {share.by}.
+        </span>
+      ) : (
+        <>
+          Shared by {share.by}. The link works until {endDate.format(share.ends)}.
+        </>
+      )}
+      {at.length > 0 && (
+        <span role="alert" className="block text-warn">
+          {at.length === 1 ? `Photo ${at[0]} is` : `Photos ${listed.format(at)} are`} in your own uploads now, so your tags here weren't saved. Tag {at.length === 1 ? 'it' : 'them'} there.
+        </span>
+      )}
+    </>
   );
 }
 

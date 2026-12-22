@@ -204,7 +204,8 @@ async function saveOffered({ deployment: { deploymentID }, photos }: Card, bucke
  * photos get the filePublic rule, and tagged photos from a share get their card
  * and photo rows copied in, insert-only. Tags on another lab member's upload go
  * to the person's tags file in that member's bucket instead. Resolves to the
- * photos whose tags weren't saved because they were withdrawn meanwhile.
+ * photos whose tags weren't saved: withdrawn meanwhile, or in a share and now
+ * in the person's own uploads.
  */
 export async function saveTags(
   session: Session,
@@ -225,17 +226,33 @@ export async function saveTags(
   });
   if (card.lab) return saveOffered(card, card.lab.bucket, session, ids, rows);
   const copies = ids.map((id) => media.get(id)!).filter((m) => !isOwnRow(m) && tagsOf(m.mediaID).length);
+  // A shared photo the person has uploaded themselves since the link opened: its tags there are theirs, and stay.
+  let theirs = new Set<string>();
+  const elsewhere = (stored: Media[]) => {
+    const saving = new Set(ids);
+    return new Set(stored.filter((m) => saving.has(m.mediaID) && m.deploymentID !== card.deployment.deploymentID).map((m) => m.mediaID));
+  };
   const rowChanges: Changes = {
-    ...(copies.length && { deployments: (d: Deployment[]) => mergeDeployments(d, [card.deployment], 'insert') }),
+    ...(copies.length && {
+      deployments: (d: Deployment[], stored: Media[]) => {
+        const own = elsewhere(stored);
+        return copies.every((m) => own.has(m.mediaID)) ? d : mergeDeployments(d, [card.deployment], 'insert');
+      },
+    }),
     media: (current) => {
-      const merged = mergeMedia(current, copies);
-      const saved = new Set(ids);
+      theirs = elsewhere(current);
+      const merged = mergeMedia(current, copies.filter((m) => !theirs.has(m.mediaID)));
+      const saved = new Set(ids.filter((id) => !theirs.has(id)));
       return applyFilePublic(merged, rows, merged.filter((m) => saved.has(m.mediaID) && isOwnRow(m)).map((m) => m.mediaID));
     },
   };
-  const written = await savePackage(session.bucket, { ...rowChanges, observations: (o) => replaceObservations(o, ids, rows) }, about);
+  const written = await savePackage(
+    session.bucket,
+    { ...rowChanges, observations: (o) => replaceObservations(o, ids.filter((id) => !theirs.has(id)), rows.filter((r) => !theirs.has(r.mediaID))) },
+    about,
+  );
   // Not awaited: the owner's copy never holds up or fails the helper's own save.
   if (card.share)
     void sendTags(session.bucket, session.code, card.share, written.observations.filter((o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID)));
-  return [];
+  return [...theirs];
 }
