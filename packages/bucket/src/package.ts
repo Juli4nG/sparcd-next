@@ -1,6 +1,7 @@
 import { parseTable, sameRows, serializeTable, sortTable, type PackageRows, type Table } from './csv';
 import { buildDatapackage } from './datapackage';
 import { newShareId, thumbKey } from './ids';
+import { helperObservations } from './lab';
 import { shareTables, type ShareRecipe } from './rows';
 import type { Lab } from './settings';
 import type { Bucket, Reads } from './storage';
@@ -122,7 +123,9 @@ export function writeShare(bucket: Bucket, share: ShareRecipe, about: About): Pr
 async function writeShareFiles(bucket: Bucket, rows: PackageRows, share: ShareRecipe, about: About): Promise<string> {
   const dir = `shared/${share.id}`;
   const sign = (key: string) => bucket.presignGet(key, { expiresSeconds: WEEK });
-  const tables = shareTables(rows, share);
+  const media = rows.media.filter((m) => share.deploymentIDs.includes(m.deploymentID));
+  const helpers = (await Promise.all(share.deploymentIDs.map((id) => helperObservations(bucket, media, [], rows.observations, id)))).flat();
+  const tables = shareTables(rows, share, helpers.flatMap((h) => h.observations));
   const thumbs: Record<string, string> = {};
   for (const m of tables.media) {
     m.filePath = await sign(m.filePath);

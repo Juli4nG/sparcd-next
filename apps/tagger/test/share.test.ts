@@ -5,8 +5,10 @@ import {
   Bucket,
   S3Error,
   createShare,
+  labTagsKey,
   parseTable,
   readPackage,
+  readShares,
   savePackage,
   serializeTable,
   signIn,
@@ -84,6 +86,19 @@ describe('a share link', () => {
     const key = new URL(url).pathname.replace('/sparcd-next-ana/', '');
     await ana.bucket.putText(key, (await ana.bucket.getText(key))!.replaceAll('/sparcd-next-ana/shared/', '/sparcd-next-olive/shared/'));
     await expect(loadShareCard(ben, url, endpoint)).rejects.toBeInstanceOf(LinkGone);
+  });
+
+  it('leaves out a photo a helper tagged Human, in the lab or through an earlier link', async () => {
+    const human = (deploymentID: string, m: Media) =>
+      serializeTable('observations', tagRows({ ...m, deploymentID }, [{ observationType: 'human', scientificName: 'Homo sapiens', count: 1 }], 'ben'));
+    const seen = async () => (await loadShareCard(helper('cat'), await createShare(ana.bucket, id, about), endpoint)).photos.map((m) => m.mediaID);
+    await ana.bucket.putText(labTagsKey(id, 'ben'), human(id, a));
+    expect(await seen()).toEqual([b.mediaID]);
+    await ana.bucket.putText(labTagsKey(id, 'ben'), serializeTable('observations', []));
+    const [first] = await readShares(ana.bucket);
+    await ana.bucket.putText(dropKey(first.id, 'ben'), human(`${first.id}-1`, b));
+    expect(await seen()).toEqual([a.mediaID]);
+    for (const key of [labTagsKey(id, 'ben'), dropKey(first.id, 'ben')]) s3.objects.delete(`sparcd-next-ana/${key}`);
   });
 
   it("refuses the owner's own link", async () => {
