@@ -1,5 +1,5 @@
 import { AwsClient } from 'aws4fetch';
-import { forgetLists } from './kept';
+import { forgetLists, forgetOldKept, forgetOldLogin } from './kept';
 
 export type Config = {
   gate: boolean;
@@ -354,7 +354,8 @@ function store(kind: 'localStorage' | 'sessionStorage'): Storage | null {
   }
 }
 
-function logoutRev(): number {
+/** Goes up at every Logout in this browser, so whatever was kept under a lower one is stale. */
+export function logoutRev(): number {
   try {
     return Number(store('localStorage')?.getItem(LOGOUT_KEY)) || 0;
   } catch {
@@ -395,11 +396,12 @@ export function saveSignIn(login: string, password: string, keep: boolean): void
   if (!keep || before?.login !== record.login) forgetLists();
 }
 
-/** Forgets this tab's own copy, for a tab that another account or a Logout elsewhere has signed out. */
+/** Forgets this tab's own copy, and its old SPARC'd login, for a tab that another account or a Logout elsewhere has signed out. */
 export function forgetTabSignIn(): void {
   try {
     store('sessionStorage')?.removeItem(SIGNIN_KEY);
   } catch {}
+  forgetOldLogin();
 }
 
 /** Removes `record` where it's stored, and nothing else: a stale tab's failure must not drop another's sign-in. True when it did. */
@@ -412,7 +414,11 @@ export function forgetSignIn(record: SavedSignIn): boolean {
       forgot = true;
     } catch {}
   }
-  if (forgot) forgetLists();
+  if (forgot) {
+    forgetLists();
+    forgetOldLogin();
+    forgetOldKept();
+  }
   return forgot;
 }
 
@@ -477,8 +483,9 @@ export async function restoreSession(config: Config): Promise<{ session: Session
     if (same(now, record)) return session && { session, password: record.password, kept: record.keep };
     record = now;
   }
-  // A tab closed in the middle of its Logout may have left them.
+  // A tab closed in the middle of its Logout, or asleep during another's, may have left them.
   forgetLists();
+  forgetOldLogin();
   return null;
 }
 
@@ -491,4 +498,5 @@ export function signOut(): void {
   } catch {}
   forgetTabSignIn();
   forgetLists();
+  forgetOldKept();
 }

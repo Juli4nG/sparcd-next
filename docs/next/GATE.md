@@ -50,6 +50,10 @@ people store and CLI.
   Anything else finds nothing and clears it. A refusal clears it too.
 - A Logout in any app deletes the database, and so does signing in as someone
   else or with the box unticked.
+- A Logout in any app also takes out the Explorer's old SPARC'd login, kept
+  for the browser tab, and empties what it read, in the IndexedDB database
+  `sparcd-explorer-old-sparcd`. The old login is kept with the logout revision
+  too, so a tab that was on another website then drops it when it comes back.
 - Nothing is saved from kept lists: the apps that write read the list again
   first.
 

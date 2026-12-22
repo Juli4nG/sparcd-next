@@ -89,5 +89,6 @@ export {
 } from './storage';
 export { readLab, helperObservations, withHelperTags, humanPhotos, saveLabTags, type HelperTags } from './lab';
 export { limited } from './limited';
-export { KEPT_LISTS, forgetLists } from './kept';
+export { KEPT_LISTS, OLD_KEPT, OLD_LOGIN_KEY, forgetLists } from './kept';
+export { logoutRev } from './storage';
 export { readTable, readPackage, readPackageCached, savePackage, writeShare, createShare, readShares, type Changes, type About } from './package';
