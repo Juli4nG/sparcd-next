@@ -62,6 +62,13 @@ describe('parseLocalTimestamp', () => {
     expect(checkBadTimestamps(model)).toEqual([{ kind: 'bad-timestamps', upload: 0, photos: [1] }]);
   });
 
+  it('knows leap years, and numbers days as the calendar does', () => {
+    for (const bad of ['1900-02-29', '2023-02-29', '2024-04-31', '0099-01-01']) expect(parseLocalTimestamp(bad), bad).toBeNull();
+    for (const date of ['0100-01-01', '1900-03-01', '1969-12-31', '1970-01-01', '2000-02-29', '2024-02-29', '2024-12-31', '9999-12-31']) {
+      expect(parseLocalTimestamp(date)!.day, date).toBe(dayNumber(date));
+    }
+  });
+
   it('numbers days so ranges compare as integers', () => {
     expect(dayNumber('1970-01-02')).toBe(1);
     expect(parseLocalTimestamp('2024-01-01T00:00:00')!.day).toBe(dayNumber('2024-01-01'));

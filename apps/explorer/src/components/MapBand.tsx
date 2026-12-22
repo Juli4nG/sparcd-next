@@ -324,7 +324,8 @@ export function MapBand() {
         'aria-label',
         `${h.locations.map((l) => l.ids.join(', ')).join(', ')}: ${fmtN(h.detections)} detections, ${fmtN(h.photos)} photos`,
       );
-      layer.poly.setTooltipContent(hexTip(model, h, multi, on));
+      // A function, so the text is made only when the tooltip opens; an open one updates now.
+      layer.poly.getTooltip()!.setContent(() => hexTip(model, h, multi, on));
       const label = layer.label.getElement();
       if (label) {
         label.classList.remove('out', ...STEP_CLASSES);
@@ -367,7 +368,7 @@ export function MapBand() {
         'class',
         ['leaflet-interactive st', s.inView ? 'in' : 'out', on && 'sel', lit?.sites.has(s.site) && 'hl'].filter(Boolean).join(' '),
       );
-      dot.setTooltipContent(siteTip(model, s, multi, grouping.separate));
+      dot.getTooltip()!.setContent(() => siteTip(model, s, multi, grouping.separate));
     }
   }, [map, mode, sites, filters.area, lit, model, multi, grouping.separate]);
 

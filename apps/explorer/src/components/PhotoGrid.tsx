@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import type { Model, PhotoRow } from '@/data';
 import { thumbJob, useThumb } from '@/lib/thumbs';
+import { usePageTop } from '@/lib/usePageTop';
 
 // Tiles at least 165px wide (150px on phones), 3:2 pictures over a fixed caption.
 const GAP = 12;
@@ -28,7 +29,7 @@ function Tile({ model, row, priority, onOpen }: { model: Model; row: PhotoRow; p
       onClick={(e) => onOpen(row, e.currentTarget)}
     >
       <span className={photo.video ? 'ph video' : 'ph'}>
-        {thumb && <img src={thumb.url} alt="" draggable={false} />}
+        {thumb && <img src={thumb.url} alt="" decoding="async" draggable={false} />}
         {failed && <span className="noprev">No preview</span>}
         {photo.video && <span className="play">Video</span>}
       </span>
@@ -62,7 +63,7 @@ export function PhotoGrid({
   // Sized and placed from the panel it opens in, so the first render is already
   // full height and nothing shifts while a switch from List restores its scroll.
   const [width, setWidth] = useState(() => panel()?.clientWidth ?? 0);
-  const [margin, setMargin] = useState(() => (panel()?.getBoundingClientRect().top ?? 0) + scrollY);
+  const margin = usePageTop(wrap, () => (panel()?.getBoundingClientRect().top ?? 0) + scrollY, rows);
 
   useLayoutEffect(() => {
     const el = wrap.current!;
@@ -72,10 +73,6 @@ export function PhotoGrid({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  useLayoutEffect(() => {
-    const top = wrap.current!.getBoundingClientRect().top + scrollY;
-    if (Math.abs(top - margin) > 1) setMargin(top);
-  });
 
   const pad = width < 600 ? 8 : 14;
   const minTile = width < 600 ? 150 : 165;

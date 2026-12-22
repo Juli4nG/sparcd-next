@@ -53,6 +53,7 @@ export {
 } from './filters';
 export {
   DEFAULT_INTERVAL,
+  activeDays,
   countSpecies,
   detectionRows,
   independentDetections,
@@ -62,12 +63,15 @@ export {
   photoRows,
   speciesRows,
   summarize,
+  totalsOf,
+  unfilteredTotals,
   type DetectionRow,
   type HexBin,
   type LocationRow,
   type PhotoRow,
   type SpeciesRow,
   type Summary,
+  type Totals,
 } from './views';
 export {
   checkBadTimestamps,
