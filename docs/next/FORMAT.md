@@ -281,6 +281,8 @@ An original is stored under its file name, except:
 
 - Runs of dots collapse to one, because Camtrap DP forbids `..` in a
   `filePath`.
+- A backslash, which a Mac or Linux allows in a name, becomes `_`, because the
+  gate takes no key with one.
 - A name of `thumb.jpg` or `view.jpg` in any case becomes `original-<name>`.
 
 `fileName` always keeps the name as it was on the card.
