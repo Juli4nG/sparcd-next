@@ -21,6 +21,12 @@ describe('tags', () => {
     expect(addTag([coyote], { ...coyote, count: 5 })).toEqual([coyote]);
   });
 
+  it('a key adds no more to a count of 999, the most one can be typed', () => {
+    const most = [{ ...coyote, count: 999 }];
+    expect(incrementTag(most, coyote)).toBe(most);
+    expect(incrementTag([{ ...coyote, count: 1200 }], coyote)).toEqual([{ ...coyote, count: 1200 }]);
+  });
+
   it('round-trips through observation rows, including tags with no scientific name', () => {
     const tags = [coyote, unknown];
     expect(tagsFromRows(tagRows(media, toBucketTags(tags), 'ana').reverse()).get(media.mediaID)).toEqual(tags);

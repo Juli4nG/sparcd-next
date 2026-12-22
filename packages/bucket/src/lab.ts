@@ -28,7 +28,7 @@ const TYPES = new Set(['animal', 'human', 'unknown', 'blank']);
 const fold = (name: string) => name.trim().toLowerCase();
 // By now an animal carries the name it counts under, or none when it isn't kept.
 const usable = (o: Observation) =>
-  TYPES.has(o.observationType) && (o.observationType === 'blank' || /^[1-9]\d{0,2}$/.test(o.count ?? '')) && !(o.observationType === 'animal' && !o.scientificName);
+  TYPES.has(o.observationType) && (o.observationType === 'blank' || /^[1-9]\d{0,3}$/.test(o.count ?? '')) && !(o.observationType === 'animal' && !o.scientificName);
 
 const MAX_TAGS = 10;
 const MAX_ROWS_PER_PHOTO = 20;

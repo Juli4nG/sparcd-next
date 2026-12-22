@@ -90,6 +90,12 @@ describe('helperObservations', () => {
     await expect(helperObservations(ana.bucket, [a, b], LAB, own)).rejects.toMatchObject({ status: 401 });
   });
 
+  it('keeps a count over 999, which the + key could reach before 2026-12-22', async () => {
+    await put('ben', rows(a, 'ben', at(1), animal('Lynx rufus', 1000)));
+    const [ben] = await helperObservations(ana.bucket, [a], LAB, []);
+    expect(ben?.observations.map((o) => o.count)).toEqual(['1000']);
+  });
+
   it("counts only the lab tags where someone else's shares are refused", async () => {
     await put('ben', rows(a, 'ben', at(1), animal('Lynx rufus')));
     const fetch = s3.fetch;

@@ -4,7 +4,7 @@ import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
 import type { SaveStatus } from '../data/saver';
-import { addTag, incrementTag, NOTHING, removeTag, setCount as setTagCount, speciesKey, speciesTag, tagState, type PhotoTag } from '../data/tags';
+import { MAX_COUNT, addTag, incrementTag, NOTHING, removeTag, setCount as setTagCount, speciesKey, speciesTag, tagState, type PhotoTag } from '../data/tags';
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
@@ -253,6 +253,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     if (!s) return;
     const had = s.observationType !== 'blank' && currentTags.find((t) => t.key === speciesKey(s));
     if (!had) return pickSpecies(s);
+    if (had.count >= MAX_COUNT) return setReceipt(`Count not changed: ${MAX_COUNT} is the most.`, 'early', current!.mediaID);
     change([current!.mediaID], (list) => incrementTag(list, had), `${nameOf(had)}: ${had.count + 1} on ${word} ${no(focus)}`);
   };
   const adopt = (code: string, theirs: PhotoTag[]) => {
