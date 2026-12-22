@@ -6,7 +6,7 @@ import {
   newestFirst,
   parseTable,
   readLab,
-  readPackageCached,
+  readPackageShown,
   S3Error,
   withHelperTags,
   type Deployment,
@@ -74,7 +74,7 @@ export async function readLabCards(session: Session, species: Species[]): Promis
   const failed: LabMember[] = [];
   const cards = await limited(people, PEOPLE, async (by) => {
     try {
-      const rows = await readPackageCached(by.bucket);
+      const rows = await readPackageShown(by.bucket, session.admin);
       const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin);
       const left = new Map(labUploads(rows, helpers, session.code).map((u) => [u.deployment.deploymentID, summaryOf(u.deployment, u.photos, u.tags)]));
       return cardSummaries(rows)
@@ -114,7 +114,7 @@ export async function loadLabCard(session: Session, owner: string, deploymentID:
   const [{ tagging, people }, paused] = await Promise.all([readLab(session), pausedPeople(session)]);
   const lab = tagging && !paused.has(owner) && people.find((p) => p.code === owner);
   if (!lab) return null;
-  const rows = await readPackageCached(lab.bucket);
+  const rows = await readPackageShown(lab.bucket, session.admin);
   const [helpers, saved] = await Promise.all([
     helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID, session.admin),
     ownLabTags(lab, deploymentID, session.code),

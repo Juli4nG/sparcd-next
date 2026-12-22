@@ -7,7 +7,7 @@ import {
   newestFirst,
   parseLab,
   parseSpecies,
-  readPackageCached,
+  readPackageShown,
   replaceObservations,
   saveLabTags,
   savePackage,
@@ -104,8 +104,8 @@ export function cardSummaries(rows: PackageRows): CardSummary[] {
   return own.map((d) => summaryOf(d, photos.get(d.deploymentID)!, tags));
 }
 
-/** Each upload's counts, for the list of photos to tag. */
-export const readCards = (bucket: Bucket): Promise<CardSummary[]> => readPackageCached(bucket).then(cardSummaries);
+/** Each of the person's own uploads' counts, for the list of photos to tag. */
+export const readCards = (bucket: Bucket): Promise<CardSummary[]> => readPackageShown(bucket, true).then(cardSummaries);
 
 export const byTime = (a: Media, b: Media) =>
   instant(a.timestamp) - instant(b.timestamp) || (a.fileName ?? '').localeCompare(b.fileName ?? '', 'en', { numeric: true });
@@ -132,7 +132,7 @@ export function bucketImages(bucket: Bucket, originals: Map<string, string>): Ca
 
 /** Null when the person has no such card. */
 export async function loadCard(session: Session, deploymentID: string): Promise<Card | null> {
-  const rows = await readPackageCached(session.bucket);
+  const rows = await readPackageShown(session.bucket, true);
   const deployment = rows.deployments.find((d) => d.deploymentID === deploymentID);
   if (!deployment) return null;
   const photos = rows.media.filter((m) => m.deploymentID === deploymentID).sort(byTime);

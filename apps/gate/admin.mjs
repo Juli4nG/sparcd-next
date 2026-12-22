@@ -18,8 +18,10 @@ const ROUTES = [
   ['POST', /^\/-\/admin\/people\/([a-z][a-z0-9]{1,19})\/password$/, { name: 'password', admin: true, maxBody: PEOPLE_BODY }],
   ['GET', /^\/-\/admin\/settings\/(lab\.json|species\.json|sites\.csv)$/, { name: 'getSettings', admin: true }],
   ['PUT', /^\/-\/admin\/settings\/(lab\.json|species\.json|sites\.csv)$/, { name: 'putSettings', admin: true, maxBody: SETTINGS_BODY }],
+  ['POST', /^\/-\/admin\/uploads\/([a-z][a-z0-9]{1,19}\/[a-z0-9]+(?:-[a-z0-9]+)*_\d{4}-\d{2}-\d{2})$/, { name: 'removeUpload', admin: true, maxBody: PEOPLE_BODY }],
 ];
 const CHANGES_PEOPLE = new Set(['add', 'edit', 'password']);
+const LOGGED = new Set([...CHANGES_PEOPLE, 'putSettings', 'removeUpload']);
 const ACCESS_FIELDS = ['canUpload', 'areas', 'sites', 'areaAccess', 'dataFrom', 'dataTo'];
 
 /** `{ name, target, admin, maxBody }` for a signed endpoint, or null. */
@@ -59,7 +61,7 @@ function settingsGuard(ifMatch, ifNoneMatch) {
  * one, with `{ status, json }` or `{ status, bytes, contentType }`, and maybe
  * `headers`. `ifMatch` and `ifNoneMatch` are the headers' values only when signed.
  */
-export function makeApi({ settingsBucket, people, registry, settings, labTagging, log }) {
+export function makeApi({ settingsBucket, people, registry, settings, labTagging, removals, log }) {
   /** Refuses an area or a site that isn't in the lab's exact site list as it is now. Their shape is the registry's to check. */
   async function checkGiven({ areas, sites }) {
     const named = (list) => (Array.isArray(list) ? list.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim()) : []);
@@ -129,6 +131,11 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
           .finally(() => labTagging.forgetLab());
         return { status: 200, json: {}, headers: { etag: tags[route.target] } };
       }
+      case 'removeUpload': {
+        const { removed } = fieldsOf(body, ['removed']);
+        const [owner, deploymentID] = route.target.split('/');
+        return { status: 200, json: { removed: await removals.change(owner, deploymentID, removed, person.code) } };
+      }
       default:
         throw new Error(`no endpoint ${route.name}`);
     }
@@ -142,7 +149,7 @@ export function makeApi({ settingsBucket, people, registry, settings, labTagging
       if (!err.status) throw err;
       answered = { status: err.status, json: { error: err.message } };
     }
-    if (CHANGES_PEOPLE.has(route.name) || route.name === 'putSettings') {
+    if (LOGGED.has(route.name)) {
       log(`admin ${person.code} ${route.name} ${route.target ?? ''}: ${answered.status}`);
     }
     // So a new login or a pause works now, not at the next poll. The change is

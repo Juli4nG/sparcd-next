@@ -1,7 +1,9 @@
 import {
   S3Error,
   mergeMedia,
+  readRemovals,
   readTable,
+  removedUploads,
   savePackage,
   uploadingCount,
   type Changes,
@@ -76,8 +78,11 @@ export type Failure = { name: string; reason: Reason };
 /** Files are named by their path inside the chosen folder. */
 export type Outcome = {
   total: number;
-  /** Photos whose row is in another upload, or was in this one before; `site` is its location name. They keep that upload. */
-  alreadySaved: { deploymentID: string; site: string; names: string[] }[];
+  /**
+   * Photos whose row is in another upload, or was in this one before; `site` is its location name, and `removed` is set when
+   * an admin removed that upload. They keep that upload.
+   */
+  alreadySaved: { deploymentID: string; site: string; names: string[]; removed?: boolean }[];
   /** Second copies of a photo on this card; the first copy is the one stored. */
   copies: string[];
   /** Files that didn't upload. A photo's copies share its reason. */
@@ -381,6 +386,8 @@ export async function sendCard(job: Job): Promise<Outcome> {
     if (saved && before === null) await dropIfEmpty(session, saved, deploymentID, job.lab);
     const t2 = performance.now();
     const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
+    // Only for what the Done screen says: the photos are saved whether or not this can be read.
+    const removed = removedUploads(await readRemovals(session.bucket).catch(() => []));
     const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));
     const alreadySaved = new Map<string, string[]>();
     const copies: string[] = [];
@@ -393,7 +400,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
     }
     return {
       total,
-      alreadySaved: [...alreadySaved].map(([id, names]) => ({ deploymentID: id, site: siteOf.get(id) ?? id, names })),
+      alreadySaved: [...alreadySaved].map(([id, names]) => ({ deploymentID: id, site: siteOf.get(id) ?? id, names, ...(removed.has(id) && { removed: true }) })),
       copies,
       failed,
       deploymentID,

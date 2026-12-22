@@ -1,6 +1,18 @@
 // From files to the model. Rows are parsed once per download and never changed.
 
-import { helperObservations, parseLab, parseSpecies, parseTable, type PackageRows, type Reads, type Species, type Table } from '@sparcd/bucket';
+import {
+  helperObservations,
+  parseLab,
+  parseSpecies,
+  parseTable,
+  readRemovals,
+  removedUploads,
+  withoutRemoved,
+  type PackageRows,
+  type Reads,
+  type Species,
+  type Table,
+} from '@sparcd/bucket';
 import { buildModel, type Model } from '@/data/model';
 import { countedRows, type LabSettings, type LoadedPerson } from '@/data/people';
 import { withOld, type OldData } from '@/old/combine';
@@ -31,8 +43,13 @@ function readsOf({ bucket, files }: Package): Reads {
 
 async function count(person: Package, species: Species[]): Promise<LoadedPerson> {
   const { code, name, bucket, seesAll } = person;
-  const rows = { deployments: rowsOf(person, 'deployments'), media: rowsOf(person, 'media'), observations: rowsOf(person, 'observations') };
-  const helpers = await helperObservations(readsOf(person), rows.media, species, rows.observations, undefined, seesAll);
+  const reads = readsOf(person);
+  // Only those who see a whole package read removals.json; the gate leaves removed uploads out of what others get.
+  const rows = withoutRemoved(
+    { deployments: rowsOf(person, 'deployments'), media: rowsOf(person, 'media'), observations: rowsOf(person, 'observations') },
+    removedUploads(await readRemovals(reads)),
+  );
+  const helpers = await helperObservations(reads, rows.media, species, rows.observations, undefined, seesAll);
   return { code, name, bucket, rows: countedRows(rows, helpers, seesAll) };
 }
 

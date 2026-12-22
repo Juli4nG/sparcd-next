@@ -43,6 +43,10 @@ function fakeBucket() {
       reads.push(key);
       return new Promise<string | null>((resolve) => (files[key] = resolve));
     }),
+    getCached: vi.fn(<T,>(key: string, parse: (text: string) => T) => {
+      reads.push(key);
+      return new Promise<T | null>((resolve) => (files[key] = (text) => resolve(text === null ? null : parse(text))));
+    }),
     putText: vi.fn(),
     putObject: vi.fn(),
     listKeys: vi.fn(),
@@ -53,34 +57,47 @@ function fakeBucket() {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('readUploads', () => {
-  it('reads deployments.csv, media.csv and observations.csv once each, all started together, and writes nothing', () => {
+  it('reads the three tables and the removed uploads once each, all started together, and writes nothing', () => {
     const { bucket, reads } = fakeBucket();
     readUploads(bucket);
-    expect(reads).toEqual(['deployments.csv', 'media.csv', 'observations.csv']);
+    expect(reads).toEqual(['deployments.csv', 'removals.json', 'media.csv', 'observations.csv']);
     expect(bucket.putText).not.toHaveBeenCalled();
     expect(bucket.putObject).not.toHaveBeenCalled();
     expect(bucket.listKeys).not.toHaveBeenCalled();
   });
 
-  it('hands over the uploads as soon as deployments.csv arrives, before the other two files', async () => {
+  it('hands over the uploads as soon as deployments.csv and removals.json arrive, before the other two files', async () => {
     const { bucket, files, reads } = fakeBucket();
     const { uploads, counts } = readUploads(bucket);
     let countsDone = false;
     void counts.then(() => (countsDone = true));
     files['deployments.csv'](serializeTable('deployments', [old, newest]));
+    files['removals.json'](null);
     expect((await uploads).map((d) => d.deploymentID)).toEqual(['c_2026-11-17', 'a_2026-11-01']);
     await tick();
     expect(countsDone).toBe(false);
     files['media.csv'](serializeTable('media', []));
     files['observations.csv'](serializeTable('observations', []));
     await counts;
-    expect(reads).toHaveLength(3);
+    expect(reads).toHaveLength(4);
+  });
+
+  it('leaves out an upload an admin removed, in the list and in the counts', async () => {
+    const { bucket, files } = fakeBucket();
+    const { uploads, counts } = readUploads(bucket);
+    files['deployments.csv'](serializeTable('deployments', [old, newest]));
+    files['removals.json'](JSON.stringify({ events: [{ deploymentID: old.deploymentID, removed: true, by: 'eve', at: '1' }] }));
+    files['media.csv'](serializeTable('media', [media('m1', old.deploymentID), media('m2', newest.deploymentID)]));
+    files['observations.csv'](serializeTable('observations', []));
+    expect((await uploads).map((d) => d.deploymentID)).toEqual(['c_2026-11-17']);
+    expect([...(await counts)]).toEqual([['c_2026-11-17', { files: 1, videos: 0, tagged: 0 }]]);
   });
 
   it('counts each upload\'s photos and videos, and a file with any observation row is tagged once', async () => {
     const { bucket, files } = fakeBucket();
     const { counts } = readUploads(bucket);
     files['deployments.csv'](serializeTable('deployments', [old, mid, newest]));
+    files['removals.json'](null);
     files['media.csv'](
       serializeTable('media', [media('m1', old.deploymentID), media('m2', old.deploymentID), media('m3', old.deploymentID), media('m4', mid.deploymentID, 'video/mp4'), media('m5', 'gone_2026-01-01')]),
     );
@@ -98,6 +115,7 @@ describe('readUploads', () => {
     const { bucket, files } = fakeBucket();
     const { uploads, counts } = readUploads(bucket);
     files['deployments.csv'](serializeTable('deployments', [old, shared]));
+    files['removals.json'](null);
     files['media.csv'](serializeTable('media', [media('m1', old.deploymentID), media('m2', shared.deploymentID)]));
     files['observations.csv'](serializeTable('observations', [obs(1, 'm2', shared.deploymentID)]));
     expect((await uploads).map((d) => d.deploymentID)).toEqual(['a_2026-11-01']);
@@ -107,7 +125,7 @@ describe('readUploads', () => {
   it('treats files that do not exist yet as no uploads', async () => {
     const { bucket, files } = fakeBucket();
     const { uploads, counts } = readUploads(bucket);
-    for (const key of ['deployments.csv', 'media.csv', 'observations.csv']) files[key](null);
+    for (const key of ['deployments.csv', 'removals.json', 'media.csv', 'observations.csv']) files[key](null);
     expect(await uploads).toEqual([]);
     expect([...(await counts)]).toEqual([]);
   });

@@ -1,7 +1,7 @@
 // Reading the lab: which lists there are, then each person's, downloading only
 // the ones that changed. One package that can't be read never keeps the others out.
 
-import { S3Error, limited, readLab, type Bucket, type LabMember, type Session } from '@sparcd/bucket';
+import { REMOVALS, S3Error, limited, readLab, type Bucket, type LabMember, type Session } from '@sparcd/bucket';
 
 /** One file as it was last downloaded. The same object as before means it hasn't changed. */
 export type File = { etag: string; text: string };
@@ -93,7 +93,7 @@ async function get(files: Map<string, File>, bucket: Bucket, key: string, had: H
 /** The person's own package, or anyone's for an admin: one listing says what is there and how big it is. */
 async function readWhole(bucket: Bucket, had: Had, meter: Meter): Promise<Map<string, File>> {
   const files = new Map<string, File>();
-  const there = (await bucket.listFiles()).filter(({ key }) => TABLES.includes(key) || key === 'shares.json' || TAGS.test(key));
+  const there = (await bucket.listFiles()).filter(({ key }) => TABLES.includes(key) || key === 'shares.json' || key === REMOVALS || TAGS.test(key));
   const wanted = there.some(({ key }) => key === TABLES[0]) ? there : [];
   meter.expect(wanted.reduce((n, { size }) => n + size, 0));
   await limited(wanted, FILES_IN_FLIGHT, async ({ key, size }) => {

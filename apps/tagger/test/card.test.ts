@@ -36,11 +36,12 @@ const observations = [
 ];
 
 /** A session whose bucket holds the package; every read is recorded, and settings must never be touched. */
-function fakeSession() {
+function fakeSession(more: Record<string, string> = {}) {
   const files: Record<string, string> = {
     'deployments.csv': serializeTable('deployments', [A, B, C, S]),
     'media.csv': serializeTable('media', media),
     'observations.csv': serializeTable('observations', observations),
+    ...more,
   };
   const bucket = {
     name: 'sparcd-next-ana',
@@ -54,22 +55,22 @@ function fakeSession() {
   return { bucket, settings, session: { name: 'Ana', code: 'ana', bucket, settings } as unknown as Session };
 }
 
-const readOnlyTheThreeTables = ({ bucket, settings }: ReturnType<typeof fakeSession>) => {
-  expect(bucket.getCached.mock.calls.map((c) => c[0]).sort()).toEqual(['deployments.csv', 'media.csv', 'observations.csv']);
+const readOnlyTheTables = ({ bucket, settings }: ReturnType<typeof fakeSession>) => {
+  expect(bucket.getCached.mock.calls.map((c) => c[0]).sort()).toEqual(['deployments.csv', 'media.csv', 'observations.csv', 'removals.json']);
   for (const fn of [bucket.putText, bucket.putObject, bucket.listKeys, bucket.presignGet, settings.getText, settings.listKeys]) expect(fn).not.toHaveBeenCalled();
 };
 
 describe('loadCard', () => {
-  it('reads the three CSVs once each and nothing else', async () => {
+  it('reads the three CSVs and the removed uploads once each, and nothing else', async () => {
     const s = fakeSession();
     await loadCard(s.session, A.deploymentID);
-    readOnlyTheThreeTables(s);
+    readOnlyTheTables(s);
   });
 
-  it('is null for a card the person does not have, after the same three reads', async () => {
+  it('is null for a card the person does not have, after the same reads', async () => {
     const s = fakeSession();
     expect(await loadCard(s.session, 'nowhere_2026-01-01')).toBeNull();
-    readOnlyTheThreeTables(s);
+    readOnlyTheTables(s);
   });
 
   it('returns the card\'s photos only, by time, ties by file name in natural order', async () => {
@@ -100,10 +101,10 @@ describe('loadCard', () => {
 });
 
 describe('readCards', () => {
-  it('reads the three CSVs once each and nothing else', async () => {
+  it('reads the three CSVs and the removed uploads once each, and nothing else', async () => {
     const s = fakeSession();
     await readCards(s.bucket as never);
-    readOnlyTheThreeTables(s);
+    readOnlyTheTables(s);
   });
 
   it('counts each own card\'s photos, with "nothing in this photo" counting as tagged', async () => {
@@ -114,6 +115,15 @@ describe('readCards', () => {
       [B.deploymentID, 1, 1, 0],
       [A.deploymentID, 3, 2, 1],
     ]);
+  });
+
+  it('leaves out an upload an admin removed, and opens none of it', async () => {
+    const removals = (removed: boolean) => JSON.stringify({ events: [{ deploymentID: B.deploymentID, removed: true, by: 'eve', at: '1' }, { deploymentID: B.deploymentID, removed, by: 'eve', at: '2' }] });
+    const { bucket, session } = fakeSession({ 'removals.json': removals(true) });
+    expect((await readCards(bucket as never)).map((c) => c.deployment.deploymentID)).toEqual([C.deploymentID, A.deploymentID]);
+    expect(await loadCard(session, B.deploymentID)).toBeNull();
+    const back = fakeSession({ 'removals.json': removals(false) });
+    expect((await loadCard(back.session, B.deploymentID))?.photos.map((p) => p.mediaID)).toEqual(['m4']);
   });
 });
 

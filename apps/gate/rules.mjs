@@ -22,6 +22,9 @@ export const LAB_TAGS_KEY = /^tags\/([a-z0-9]+(?:-[a-z0-9]+)*_\d{4}-\d{2}-\d{2})
 const TAGGER_KEYS = 'tagger-keys.json';
 const TAGGER_KEYS_MAX_BYTES = 64 * 1024;
 
+/** An owner's removed uploads, which only removals.mjs writes. */
+export const REMOVALS = 'removals.json';
+
 /** The rounded site list in the settings bucket. */
 export const SITES = 'sites.csv';
 
@@ -119,6 +122,7 @@ export function decide(person, request) {
     // An owner's tags are in observations.csv. A helper's file here can hold the Human tags that withdraw photos from
     // others, so only the helper writes it, through labtagging.mjs.
     if (op === 'PutObject' && key.startsWith('tags/')) return deny("tags/ holds helpers' tags files, which only their authors write");
+    if (op === 'PutObject' && key === REMOVALS) return deny(`${REMOVALS} is changed by an admin, through the gate`);
     return { allow: true };
   }
 

@@ -81,6 +81,13 @@ describe('doneWords', () => {
     expect(texts(some)[1]).toMatch(/so it wasn’t added/);
   });
 
+  it('says when the upload photos are already in was removed, and offers it for tagging no more', () => {
+    const owl = { deploymentID: 'owl-canyon_2026-11-19', site: 'Owl Canyon', names: photos(60), removed: true };
+    const w = doneWords(outcome({ alreadySaved: [owl], cardHasPhotos: false }), photos(60), 'Cholla Flat');
+    expect(w.tagID).toBeUndefined();
+    expect(texts(w)[0]).toBe(`60 photos are already in your upload at Owl Canyon, ${longDate('2026-11-19')}, which an admin removed. Ask an admin to bring it back.`);
+  });
+
   it('says none were uploaded when nothing was', () => {
     const w = doneWords(outcome({ failed: failed('connection', photos(3)), cardHasPhotos: false }), photos(3), 'Cholla Flat');
     expect(w).toMatchObject({ ok: false, heading: 'None of the 3 photos were uploaded', here: undefined, retry: true, tagID: undefined });

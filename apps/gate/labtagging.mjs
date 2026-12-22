@@ -15,6 +15,7 @@ import { csvLine, csvParser, csvRows, toCsv } from './csv.mjs';
 import { buildListing } from './listing.mjs';
 import { isDay } from './people.mjs';
 import { NOT_YOURS, SITES, bucketOwner, deny, mayUpload, ownBucket } from './rules.mjs';
+import { readRemovals, removedOf } from './removals.mjs';
 import { checkLab, isPosition, roundedPosition } from './settings.mjs';
 import { discardBody, entityTag, readCapped } from './upstream.mjs';
 
@@ -304,6 +305,13 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
 
     /** The gate just saw lab.json or the site list written. */
     forgetLab() { lab = null; },
+    /** The owner's own upload as stored, removed or not: undefined when there is none, null when the file is unusable. */
+    async storedUpload(bucket, deploymentID) {
+      const bytes = await readObject(upstream, bucket, DEPLOYMENTS, DEPLOYMENTS_MAX_BYTES);
+      if (bytes === undefined) return undefined;
+      const rows = bytes && deploymentRows(bytes);
+      return rows ? rows.find((row) => row.deploymentID === deploymentID && offered(row)) : null;
+    },
     /** The gate just saw this bucket's `key` written. */
     forget(bucket, key) {
       if (key === 'media.csv') media.delete(bucket);
@@ -579,14 +587,21 @@ export function rebuildDeployments(bytes, decimals) {
 /**
  * `{ rows, ambiguous, size }` of the owner's deployments.csv: the rows others
  * may read, whether any two rows share a deploymentID, and the file's bytes.
- * Null when unusable, undefined when there is none.
+ * An upload an admin removed is in no one's rows. Null when either file is
+ * unusable, undefined when there is no deployments.csv.
  */
 async function readDeployments(upstream, bucket, name) {
-  const bytes = await readObject(upstream, bucket, name, DEPLOYMENTS_MAX_BYTES);
+  const [bytes, { events }] = await Promise.all([
+    readObject(upstream, bucket, name, DEPLOYMENTS_MAX_BYTES),
+    readRemovals(upstream, bucket),
+  ]);
   const rows = bytes && deploymentRows(bytes);
   if (!rows) return rows;
+  // Unreadable, it could be hiding any upload, so none is offered.
+  if (!events) return null;
+  const removed = removedOf(events);
   const ambiguous = new Set(rows.map((row) => row.deploymentID)).size !== rows.length;
-  return { rows: rows.filter(offered), ambiguous, size: bytes.length };
+  return { rows: rows.filter((row) => offered(row) && !removed.has(row.deploymentID)), ambiguous, size: bytes.length };
 }
 
 /**

@@ -11,6 +11,7 @@ import { DROP_CONTENT_TYPE, LAB_TAGS_MAX_BYTES, makeDropbox } from '../dropbox.m
 import { areaOf, makeLabTagging } from '../labtagging.mjs';
 import { makeApi } from '../admin.mjs';
 import { makeRegistry } from '../people.mjs';
+import { makeRemovals } from '../removals.mjs';
 import { NOT_YOURS, decide } from '../rules.mjs';
 
 const hex = (n) => n.toString(16).padStart(64, '0');
@@ -125,6 +126,7 @@ function setup(objects = {}) {
     registry: makeRegistry({ upstream, settingsBucket: 'sparcd-next-settings', inNamespace: () => true, wrap: async () => 'v1.x.y' }),
     settings: null,
     labTagging: lab,
+    removals: makeRemovals({ upstream, people, labTagging: lab, now: () => clock.t }),
     log: () => {},
   });
   const call = (who, name, { target, body, person = PEOPLE[who] } = {}) =>
@@ -973,6 +975,64 @@ describe('the people endpoints check sites and dates', () => {
     const cleared = await call('eve', 'edit', { target: 'dee', body: { dataFrom: null, dataTo: '2026-11-01' } });
     assert.deepEqual([cleared.status, cleared.json.dataFrom, cleared.json.dataTo], [200, null, '2026-11-01']);
     assert.equal((await call('eve', 'add', { body: { code: 'lee', name: 'Lee', dataFrom: '2028-02-29' } })).status, 200);
+  });
+});
+
+describe('removed uploads', () => {
+  const remove = (call, upload, removed, who = 'eve') => call(who, 'removeUpload', { target: `ana/${upload}`, body: { removed } });
+  const events = (store) => JSON.parse(store.get('sparcd-next-ana/removals.json').text).events;
+
+  test('an admin removes an upload: no one else sees it, nothing stored changes, and it comes back', async () => {
+    const { call, rows, allowed, store } = setup();
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+    const gone = await remove(call, TWO, true);
+    assert.deepEqual([gone.status, gone.json], [200, { removed: [TWO] }]);
+    assert.deepEqual(ids(await rows('ben', 'deployments.csv')), [OWN_SITE]);
+    assert.deepEqual((await rows('ben', 'media.csv')).map((r) => r.mediaID), [hex(4)]);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.equal(await allowed('ben', 'GetObject', `tags/${TWO}/vic.csv`), false);
+    assert.equal(store.get('sparcd-next-ana/deployments.csv').text, DEPLOYMENTS);
+    assert.equal(store.get('sparcd-next-ana/media.csv').text, MEDIA);
+    assert.deepEqual(events(store), [{ deploymentID: TWO, removed: true, by: 'eve', at: new Date(1e12).toISOString() }]);
+    // Asked again, or by a second admin: already done, and nothing is added.
+    assert.deepEqual((await remove(call, TWO, true)).json, { removed: [TWO] });
+    assert.equal(events(store).length, 1);
+    assert.deepEqual((await remove(call, TWO, false)).json, { removed: [] });
+    assert.deepEqual(ids(await rows('ben', 'deployments.csv')), [TWO, OWN_SITE]);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), true);
+    assert.deepEqual(events(store).map((e) => e.removed), [true, false]);
+  });
+
+  test('admins read the file as stored; its owner reads it and can’t write it; no one else reads it', async () => {
+    const { call, ask, allowed } = setup();
+    await remove(call, ONE, true);
+    assert.equal(await allowed('eve', 'GetObject', 'removals.json'), true);
+    assert.equal(await allowed('ana', 'GetObject', 'removals.json'), true);
+    assert.match((await ask('ana', 'PutObject', 'removals.json')).reason, /changed by an admin/);
+    for (const who of ['ben', 'pat', 'vic']) assert.equal(await allowed(who, 'GetObject', 'removals.json'), false, who);
+  });
+
+  test('refused: no such person or upload, one still uploading, a body that isn’t true or false', async () => {
+    const uploading = 'deploymentID,latitude,longitude,deploymentGroups,deploymentTags\n'
+      + `${ONE},31.5,-110.5,area:Area 1,trail | uploading:3\n${TWO},31.2,-110.2,area:Area 2,trail\n`;
+    const { call, store } = setup({ 'sparcd-next-ana/deployments.csv': uploading });
+    assert.equal((await call('eve', 'removeUpload', { target: `zed/${ONE}`, body: { removed: true } })).status, 404);
+    assert.equal((await remove(call, 'nowhere_2026-01-01', true)).status, 404);
+    const busy = await remove(call, ONE, true);
+    assert.deepEqual([busy.status, busy.json.error], [409, 'this upload is still uploading. Try again once it has finished']);
+    for (const body of [{ removed: 'yes' }, { removed: null }, {}, { removed: true, why: 'x' }]) {
+      assert.equal((await call('eve', 'removeUpload', { target: `ana/${TWO}`, body })).status, 400, JSON.stringify(body));
+    }
+    assert.equal(store.has('sparcd-next-ana/removals.json'), false);
+    assert.equal((await remove(call, TWO, true)).status, 200);
+  });
+
+  test('a removals.json that can’t be read shuts that owner’s uploads to others, and refuses changes', async () => {
+    const { call, allowed, store } = setup({ 'sparcd-next-ana/removals.json': '{"events":[{"deploymentID":"x"}]}' });
+    assert.equal(await allowed('ben', 'GetObject', 'deployments.csv'), false);
+    assert.equal(await allowed('ben', 'GetObject', `Media/${hex(2)}/thumb.jpg`), false);
+    assert.equal((await remove(call, TWO, true)).status, 409);
+    assert.equal(store.get('sparcd-next-ana/removals.json').text, '{"events":[{"deploymentID":"x"}]}');
   });
 });
 

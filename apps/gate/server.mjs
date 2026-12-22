@@ -26,6 +26,7 @@ import { dropTooLarge, makeDropbox, TOO_LARGE } from './dropbox.mjs';
 import { makeLabTagging } from './labtagging.mjs';
 import { buildListing, decodeListingToken, listNamed, listSettings } from './listing.mjs';
 import { makePeople, makeRegistry, loadMasterKey, wrapSecret } from './people.mjs';
+import { makeRemovals } from './removals.mjs';
 import { makeSettings } from './settings.mjs';
 import { apiRoute, makeApi } from './admin.mjs';
 import { makeUpstream, normalizeIfMatch, withoutEncoding, loadDataKey, discardBody, entityTag } from './upstream.mjs';
@@ -143,6 +144,7 @@ export async function createGate(input) {
     }),
     settings: makeSettings({ upstream, settingsBucket }),
     labTagging,
+    removals: makeRemovals({ upstream, people, labTagging }),
     log,
   });
 

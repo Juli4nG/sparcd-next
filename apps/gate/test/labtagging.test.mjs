@@ -619,9 +619,15 @@ test('admin routes are exact', () => {
   assert.equal(apiRoute('GET', '/-/whoami').admin, undefined);
   assert.equal(apiRoute('GET', '/-/lab').admin, undefined);
   for (const [method, path] of [['GET', '/-/admin/people'], ['POST', '/-/admin/people'], ['POST', '/-/admin/people/ana'],
-    ['POST', '/-/admin/people/ana/password'], ['GET', '/-/admin/settings/sites.csv'], ['PUT', '/-/admin/settings/lab.json']]) {
+    ['POST', '/-/admin/people/ana/password'], ['GET', '/-/admin/settings/sites.csv'], ['PUT', '/-/admin/settings/lab.json'],
+    ['POST', '/-/admin/uploads/ana/juniper-draw_2026-11-17']]) {
     assert.equal(apiRoute(method, path)?.admin, true, path);
   }
+  for (const path of ['/-/admin/uploads/ana', '/-/admin/uploads/ana/Juniper_2026-11-17', '/-/admin/uploads/ana/juniper-draw_2026-11-17/x',
+    '/-/admin/uploads/ana/../ben/juniper-draw_2026-11-17', '/-/admin/uploads/A/juniper-draw_2026-11-17']) {
+    assert.equal(apiRoute('POST', path), null, path);
+  }
+  assert.equal(apiRoute('GET', '/-/admin/uploads/ana/juniper-draw_2026-11-17'), null);
   for (const [method, path] of [['DELETE', '/-/admin/people/ana'], ['PUT', '/-/admin/people/ana'], ['GET', '/-/admin/people/ana'], ['HEAD', '/-/whoami'],
     ['POST', '/-/whoami'], ['GET', '/-/admin/people/'], ['GET', '/-//admin/people'], ['POST', '/-/admin/people/Ana'], ['POST', '/-/admin/people/ana/x'],
     ['GET', '/-/admin/settings/access/people/ana.json'], ['GET', '/-/admin/settings/people'], ['PUT', '/-/admin/settings/access%2Fsites.csv'],

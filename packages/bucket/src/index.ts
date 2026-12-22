@@ -92,3 +92,4 @@ export { readLab, helperObservations, withHelperTags, humanPhotos, saveLabTags, 
 export { limited } from './limited';
 export { KEPT_LISTS, forgetLists } from './kept';
 export { readTable, readPackage, readPackageCached, savePackage, writeShare, createShare, readShares, type Changes, type About } from './package';
+export { REMOVALS, readRemovals, removedUploads, withoutRemoved, readPackageShown, type Removal } from './removals';

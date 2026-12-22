@@ -6,10 +6,12 @@ import { Overview } from './Overview';
 import { People } from './People';
 import { Sites } from './Sites';
 import { SpeciesList } from './SpeciesList';
+import { Uploads } from './Uploads';
 import { mayLeave } from './unsaved';
 
 const TABS = [
   ['overview', 'Overview'],
+  ['uploads', 'Uploads'],
   ['people', 'People'],
   ['species', 'Species'],
   ['sites', 'Sites'],
@@ -75,6 +77,7 @@ function Tabs({ session, signOut }: { session: Session; signOut: () => void }) {
       )}
       {tab !== 'overview' && (
         <main key={tab} className="relative flex-1 min-h-0 overflow-y-auto">
+          {tab === 'uploads' && <Uploads session={session} />}
           {tab === 'people' && <People session={session} signOut={signOut} />}
           {tab === 'species' && <SpeciesList session={session} />}
           {tab === 'sites' && <Sites session={session} />}

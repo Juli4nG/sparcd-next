@@ -29,6 +29,7 @@ Media/<sha256>/view.jpg               1600 px long side, no EXIF; a still frame 
 Media/<sha256>/camera-data.exif       the camera data taken out of it, but where it was taken (see below)
 shares.json                           share recipes (sharing only)
 tagger-keys.json                      the person's own Tagger keys (below)
+removals.json                         uploads an admin removed, written by the gate (below)
 keys.json                             their Tagger keys before 2026-12-16, read once (below)
 shared/<share id>/...                 one generated package per share
 shared/<share id>/tags/<code>.csv     one helper's tags for that share (drop box)
@@ -491,6 +492,28 @@ package resource.
 
   After that `keys.json` is never read again. A Tagger tab left open from
   before keeps rewriting it, moving number keys, and that changes nothing.
+
+### removals.json
+
+The uploads an admin removed: hidden from everyone, with nothing in the
+package changed or deleted. It isn't a package resource, so other Camtrap DP
+readers still see every upload.
+
+```json
+{ "events": [{ "deploymentID": "juniper-draw_2026-11-17", "removed": true, "by": "eve", "at": "2026-12-21T17:02:11.000Z" }] }
+```
+
+- Events are only ever added, oldest first. The latest event of an upload
+  decides: `removed: true` takes it out, `false` brings it back. `by` is the
+  admin's code and `at` the gate's time.
+- Only the gate writes it, for an admin (GATE.md, Removed uploads). No file
+  means nothing was removed.
+- The Uploader, the Tagger, the Explorer and Admin's Overview leave a removed
+  upload out: its row in `deployments.csv`, its photos and its tags. Admin's
+  Uploads lists it apart, with who removed it and when, to bring it back.
+- Writes start from the stored rows, so a save never drops a removed upload.
+- The Uploader won't save a folder into a removed upload, and a photo already
+  in one stays there, as any photo stays in its first upload.
 
 ## Writing safely
 
