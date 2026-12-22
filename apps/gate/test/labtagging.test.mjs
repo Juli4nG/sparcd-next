@@ -61,7 +61,7 @@ function setup(objects = {}, more = {}) {
     get: (code) => PEOPLE[code] ?? null,
     all: () => Object.values(PEOPLE).map((p) => ({ ...p, name: p.code.toUpperCase() })),
   };
-  const options = { upstream, people, settingsBucket: 'sparcd-next-settings', now: () => clock.t };
+  const options = { upstream, people, settingsBucket: 'sparcd-next-settings', now: () => clock.t, retryMs: 1 };
   const lab = makeLabTagging({ ...options, ...more });
   const decideDrop = makeDropbox(options);
   const ask = async (who, op, key, { bucket = 'sparcd-next-ana', query = '', ...extra } = {}) => {

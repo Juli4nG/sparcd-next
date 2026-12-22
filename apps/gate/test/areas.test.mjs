@@ -89,7 +89,7 @@ function setup(objects = {}) {
     createBucket: async () => true,
   };
   const people = { get: (code) => PEOPLE[code] ?? null, all: () => Object.values(PEOPLE), reread: async () => {} };
-  const options = { upstream, people, settingsBucket: 'sparcd-next-settings' };
+  const options = { upstream, people, settingsBucket: 'sparcd-next-settings', retryMs: 1 };
   const clock = { t: 1e12 };
   const lab = makeLabTagging({ ...options, now: () => clock.t });
   const decideDrop = makeDropbox(options);
@@ -348,7 +348,10 @@ describe('a site list that can’t be read or checked shuts area access, and onl
         };
         const off = at();
         for (const who of ['ben', 'pat']) assert.equal((await off.ask(who, 'GetObject', 'media.csv')).reason, NOT_YOURS, who);
-        assert.deepEqual((await off.call('ben', 'lab')).json, { tagging: false, people: [] });
+        // A list storage doesn't give isn't an empty one.
+        if (kind === 'a failed read') assert.equal((await off.call('ben', 'lab')).status, 503);
+        else assert.deepEqual((await off.call('ben', 'lab')).json, { tagging: false, people: [] });
+        assert.deepEqual((await off.call('vic', 'lab')).json, { tagging: false, people: [] });
         const sites = await off.ask('pat', 'GetObject', 'sites.csv', SETTINGS);
         assert.equal(await off.lab.answer(sites, 'sparcd-next-settings', '').catch(() => null), null);
         // lab.json still says who makes share links, and turns lab tagging on for everyone who uploads.
@@ -366,6 +369,47 @@ describe('a site list that can’t be read or checked shuts area access, and onl
     assert.equal((await ask('ben', 'GetObject', 'media.csv')).reason, NOT_YOURS);
     write('sparcd-next-settings/access/sites.csv', SITES);
     assert.equal((await ask('ben', 'GetObject', 'media.csv')).allow, true);
+  });
+});
+
+describe('whose uploads someone sees, when storage fails for a moment', () => {
+  const codes = async (call, who) => {
+    const { status, json } = await call(who, 'lab');
+    return status === 200 ? json.people.map((p) => p.code) : status;
+  };
+  /** Fails `n` times, then gives `text`. */
+  const flaky = (n, text, fail) => () => (n-- > 0 ? fail() : Promise.resolve(new Response(text, { headers: { etag: '"1"' } })));
+  const FAILURES = { 'a 429': async () => new Response('', { status: 429 }), 'a dropped connection': () => Promise.reject(new TypeError('fetch failed')) };
+  const READS = {
+    'an owner’s deployments.csv': ['sparcd-next-cal/deployments.csv', DEPLOYMENTS.split('\n').slice(0, 2).join('\n')],
+    'the site list': ['sparcd-next-settings/access/sites.csv', SITES],
+    'lab.json': ['sparcd-next-settings/lab.json', '{}'],
+  };
+  for (const [what, [path, text]] of Object.entries(READS)) {
+    for (const [how, fail] of Object.entries(FAILURES)) {
+      test(`${how} on ${what} leaves nobody out`, async () => {
+        assert.deepEqual(await codes(setup({ [path]: flaky(1, text, fail) }).call, 'pat'), ['ana', 'cal']);
+      });
+      test(`${how} on ${what} every time is a 503, not a shorter list`, async () => {
+        const { call, write } = setup({ [path]: flaky(Infinity, text, fail) });
+        assert.equal(await codes(call, 'pat'), 503);
+        write(path, text);
+        assert.deepEqual(await codes(call, 'pat'), ['ana', 'cal']);
+      });
+    }
+  }
+
+  test('a site list that reads again only in time for the people never answers that a Tagger may not tag', async () => {
+    for (let failed = 1; failed <= 8; failed += 1) {
+      const { call } = setup({ [READS['the site list'][0]]: flaky(failed, SITES, FAILURES['a 429']) });
+      const { status, json } = await call('ben', 'lab');
+      assert.ok(status === 503 || json.tagging, `${failed} failed reads: ${status}`);
+    }
+  });
+
+  test('an admin, who needs none of those reads, still gets everyone', async () => {
+    const down = Object.fromEntries(Object.values(READS).map(([path, text]) => [path, flaky(Infinity, text, FAILURES['a 429'])]));
+    assert.equal((await setup(down).call('eve', 'lab')).json.people.length, Object.keys(PEOPLE).length - 1);
   });
 });
 

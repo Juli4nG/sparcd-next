@@ -114,6 +114,8 @@ for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
     whatever `labTagging` says, gets the active people with at least one
     upload in what they were given (Area access), and anyone else an empty
     list.
+  - A read this depends on is tried again a few times. If storage still
+    doesn't give it, the answer is a 503, never a shorter list.
 
   `tagging` says whether this person may tag what they read: they are an
   admin, or `labTagging` is on and they can upload, or they were given areas
