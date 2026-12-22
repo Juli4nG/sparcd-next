@@ -170,6 +170,16 @@ export function makeSettings({ upstream, settingsBucket }) {
       return -1;
     }
   };
+  /** A save sent again because publishing the list failed finds its own first try stored, and goes on to publish it. */
+  async function putExact(exact, guard) {
+    try {
+      return await put(EXACT_SITES, exact, guard);
+    } catch (err) {
+      const now = err.status === 412 ? await read(EXACT_SITES) : null;
+      if (!now?.bytes.equals(exact)) throw err;
+      return now.etag;
+    }
+  }
   const publish = (exact, sites, decimals) =>
     put('sites.csv', decimals === undefined ? exact : roundedSites(sites, decimals));
 
@@ -195,7 +205,7 @@ export function makeSettings({ upstream, settingsBucket }) {
     }
 
     const tags = {};
-    if (newSites) tags['sites.csv'] = await put(EXACT_SITES, exact, guards['sites.csv']);
+    if (newSites) tags['sites.csv'] = await putExact(exact, guards['sites.csv']);
     else if (legacy) await put(EXACT_SITES, exact, { ifNoneMatch: '*' });
     // Whichever write fails, the published list is never closer than the stored
     // lab.json allows: a finer rounding is stored before the list follows it,

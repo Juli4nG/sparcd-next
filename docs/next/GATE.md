@@ -547,6 +547,9 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 - Putting `lab.json` re-publishes `sites.csv` from `access/sites.csv` under
   the new setting, so the two never disagree. A lab whose `sites.csv` predates
   `access/sites.csv` has it exact, so that copy is taken as the exact list.
+- When publishing fails after the exact list is stored, the same `sites.csv`
+  sent again with its old tag is published, not a 412. Any other list sent
+  with that tag is a 412.
 - The CLI refuses any bucket name outside `sparcd-next-`, using the same
   namespace guard.
 - It never deletes a bucket or an object.
