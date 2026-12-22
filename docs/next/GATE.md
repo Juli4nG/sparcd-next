@@ -188,8 +188,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `sparcd-next-<code>`, never the settings bucket, when all of these hold:
   - The key is exactly `shared/<share id>/tags/<their own code>.csv`, with a
     share id of 26 lowercase base32 characters.
-  - The body is at most 5 MiB, counted in bytes, and its signed content type
-    is `text/csv; charset=utf-8`. A Content-Length over 5 MiB is refused
+  - The body is at most 20 MiB, counted in bytes, and its signed content type
+    is `text/csv; charset=utf-8`. A Content-Length over 20 MiB is refused
     before the body is read.
   - There is no query, and the only signed header that would go upstream is
     the content type: Content-Encoding, Content-Disposition, Cache-Control,

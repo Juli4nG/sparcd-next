@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { LAB_TAGS_KEY, LAB_TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
+import { LAB_TAGS_KEY, TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
 import { csvLine, csvParser, csvRows, toCsv } from './csv.mjs';
 import { buildListing } from './listing.mjs';
 import { isDay, refusal } from './people.mjs';
@@ -386,7 +386,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (want.kind === 'write') {
         if (grant && person.areaAccess !== 'tag') return deny('you may see these uploads, not tag them');
         if (want.code !== person.code) return deny('lab tagging takes only your own tags');
-        const refusal = refuseTagsFile(request, ['if-match', 'if-none-match'], LAB_TAGS_MAX_BYTES) ?? refuseUnguarded(request);
+        const refusal = refuseTagsFile(request, ['if-match', 'if-none-match']) ?? refuseUnguarded(request);
         if (refusal) return deny(refusal);
       }
       if (want.kind === 'deployments' && request.presigned) return deny('deployments.csv takes no signed link');
@@ -640,7 +640,7 @@ async function getTags(upstream, bucket, key) {
     throw new Error(`GET ${bucket}/${key} → ${res.status}`);
   }
   const etag = entityTag(res.headers.get('etag'));
-  const bytes = await readCapped(res, LAB_TAGS_MAX_BYTES);
+  const bytes = await readCapped(res, TAGS_MAX_BYTES);
   return { file: bytes && parseTags(bytes), etag };
 }
 

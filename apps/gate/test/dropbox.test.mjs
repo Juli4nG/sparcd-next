@@ -6,7 +6,7 @@ import { AwsClient } from 'aws4fetch';
 
 import { loadMasterKey, wrapSecret } from '../people.mjs';
 import { createGate } from '../server.mjs';
-import { DROP_MAX_BYTES } from '../dropbox.mjs';
+import { TAGS_MAX_BYTES } from '../dropbox.mjs';
 
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 const LIVE = 'a'.repeat(26);
@@ -126,21 +126,21 @@ test('a helper may drop their own tags file into a live share, and nothing else'
     assert.equal(stored.get(drop), 'observationID\n');
   });
 
-  await t.test('a body of exactly 5 MiB passes; one byte more is refused, counted in bytes', async () => {
-    assert.equal((await put('ben', drop, 'x'.repeat(DROP_MAX_BYTES))).status, 200);
-    const over = await put('ben', drop, 'é'.repeat(DROP_MAX_BYTES / 2 + 1));
+  await t.test('a body of exactly 20 MiB passes; one byte more is refused, counted in bytes', async () => {
+    assert.equal((await put('ben', drop, 'x'.repeat(TAGS_MAX_BYTES))).status, 200);
+    const over = await put('ben', drop, 'é'.repeat(TAGS_MAX_BYTES / 2 + 1));
     assert.equal(over.status, 403);
-    assert.match(over.text, /at most 5 MiB/);
+    assert.match(over.text, /at most 20 MiB/);
   });
 
-  await t.test('a declared length over 5 MiB is refused before the body is read', async () => {
+  await t.test('a declared length over 20 MiB is refused before the body is read', async () => {
     const signed = await client('ben').sign(`${origin}${drop}`, {
       method: 'PUT', headers: { 'x-amz-content-sha256': sha(''), 'content-type': CSV }, aws: { allHeaders: true },
     });
     const { status, text } = await new Promise((resolve, reject) => {
       const req = request(`${origin}${drop}`, {
         method: 'PUT',
-        headers: { ...Object.fromEntries(signed.headers), 'content-length': String(DROP_MAX_BYTES + 1) },
+        headers: { ...Object.fromEntries(signed.headers), 'content-length': String(TAGS_MAX_BYTES + 1) },
       }, (res) => {
         let body = '';
         res.on('data', (c) => { body += c; });
@@ -154,7 +154,7 @@ test('a helper may drop their own tags file into a live share, and nothing else'
       req.flushHeaders();
     });
     assert.equal(status, 403);
-    assert.match(text, /at most 5 MiB/);
+    assert.match(text, /at most 20 MiB/);
   });
 
   await t.test('every other PUT into the owner bucket is refused', async () => {

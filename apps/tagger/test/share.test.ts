@@ -20,9 +20,11 @@ import {
   type Session,
 } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
+// @ts-expect-error the gate is plain JavaScript
+import { dropTooLarge } from '../../gate/dropbox.mjs';
 import { saveTags } from '../src/data/card';
 import { readHelpers } from '../src/data/helpers';
-import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, rememberLink, shareEnded, sharedSummaries } from '../src/data/share';
+import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, rememberLink, shareState, sharedSummaries } from '../src/data/share';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
 import { ShareButton } from '../src/tag/Share';
 
@@ -290,12 +292,12 @@ describe('a share that ends', () => {
 
   it("counts as ended once the drop box still refuses the helper's tags past the gate's 30 s cache, and the helper's own save stays", async () => {
     const { person, card, drops } = await refusedWith('eve', refusal());
-    expect(shareEnded(card.share)).toBe(false);
+    expect(shareState(card.share)).toBe('live');
     expect((await readPackage(person.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
     await vi.waitFor(() => expect(drops).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(shareEnded(card.share)).toBe(true));
+    await vi.waitFor(() => expect(shareState(card.share)).toBe('ended'));
   });
 
   it('keeps sending after a refusal, as for a share the gate has yet to see, and a later save reaches the owner', async () => {
@@ -306,18 +308,40 @@ describe('a share that ends', () => {
       expect(helpers.find((h) => h.code === 'gus')?.tags.size).toBe(2);
     });
     expect(drops).toHaveBeenCalledTimes(2);
-    expect(shareEnded(card.share)).toBe(false);
+    expect(shareState(card.share)).toBe('live');
+  });
+
+  it("isn't over when the gate finds the helper's tags too big: it says so, until a later save gets through", async () => {
+    // The gate's words now, and before it took 20 MiB from a share.
+    for (const text of ['a tags file is at most 20 MiB', 'a tags file is at most 5 MiB for a share, 20 MiB for lab tagging']) {
+      const { person, card, drops } = await refusedWith(`big${text.length}`, new S3Error(403, `S3 403: ${text}`), 1);
+      await vi.waitFor(() => expect(shareState(card.share)).toBe('full'));
+      const now = Date.now();
+      vi.spyOn(Date, 'now').mockReturnValue(now + 31_000);
+      await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
+      await vi.waitFor(() => expect(shareState(card.share)).toBe('live'));
+      expect(drops).toHaveBeenCalledTimes(2);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a helper's tags on a 20,000-photo share fit", () => {
+    const rows = Array.from({ length: 20_000 }, (_, i) =>
+      tagRows({ ...a, mediaID: i.toString(16).padStart(64, '0'), deploymentID: `${'k'.repeat(26)}-1` }, [{ observationType: 'animal', scientificName: 'Odocoileus hemionus', count: 1 }], 'ben'),
+    ).flat();
+    const length = new TextEncoder().encode(serializeTable('observations', rows)).length;
+    expect(dropTooLarge({ code: 'ben' }, { method: 'PUT', bucket: 'sparcd-next-ana', key: dropKey('k'.repeat(26), 'ben'), length })).toBe(false);
   });
 
   it('stays live through a failed connection', async () => {
     const { card } = await refusedWith('fay', new TypeError('Failed to fetch'));
-    expect(shareEnded(card.share)).toBe(false);
+    expect(shareState(card.share)).toBe('live');
   });
 
   it('ends when its time is up', () => {
     const share = { id: 'z'.repeat(26), ends: Date.parse('2026-11-26T09:00:00Z') };
-    expect(shareEnded(share, share.ends - 1)).toBe(false);
-    expect(shareEnded(share, share.ends)).toBe(true);
+    expect(shareState(share, share.ends - 1)).toBe('live');
+    expect(shareState(share, share.ends)).toBe('ended');
   });
 });
 

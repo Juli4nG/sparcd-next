@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { csvParser, csvRows } from '../csv.mjs';
-import { DROP_CONTENT_TYPE, DROP_MAX_BYTES, LAB_TAGS_MAX_BYTES, dropTooLarge, makeDropbox } from '../dropbox.mjs';
+import { DROP_CONTENT_TYPE, TAGS_MAX_BYTES, dropTooLarge, makeDropbox } from '../dropbox.mjs';
 import { MEDIA_MAX_BYTES, makeLabTagging, rebuildDeployments } from '../labtagging.mjs';
 import { apiRoute, makeApi } from '../admin.mjs';
 import { NOT_YOURS, bucketOwner, decide, presignLimit } from '../rules.mjs';
@@ -313,7 +313,7 @@ describe('lab tagging writes', () => {
       [`tags/../ben.csv`, {}, /not your bucket/],
       [`Media/${A}/thumb.jpg`, {}, /not your bucket/],
       ['observations.csv', {}, /not your bucket/],
-      [key, { bytes: LAB_TAGS_MAX_BYTES + 1 }, /20 MiB for lab tagging/],
+      [key, { bytes: TAGS_MAX_BYTES + 1 }, /at most 20 MiB/],
       [key, { contentType: null }, /text\/csv/],
       [key, { contentType: 'text/plain' }, /text\/csv/],
       [key, { query: 'x-id=PutObject' }, /no query/],
@@ -358,14 +358,14 @@ describe('lab tagging writes', () => {
   });
 
   test('a declared length over the limit is refused early for both key shapes, in other buckets only', () => {
-    const big = { method: 'PUT', length: LAB_TAGS_MAX_BYTES + 1 };
+    const big = { method: 'PUT', length: TAGS_MAX_BYTES + 1 };
     const early = (extra) => dropTooLarge(PEOPLE.ben, { ...big, bucket: 'sparcd-next-ana', key, ...extra });
     assert.equal(early({}), true);
     const share = `shared/${'a'.repeat(26)}/tags/ben.csv`;
-    assert.equal(early({ key: share, length: DROP_MAX_BYTES + 1 }), true);
-    assert.equal(early({ key: share, length: DROP_MAX_BYTES }), false);
+    assert.equal(early({ key: share, length: TAGS_MAX_BYTES + 1 }), true);
+    assert.equal(early({ key: share, length: TAGS_MAX_BYTES }), false);
     assert.equal(early({ bucket: 'sparcd-next-ben' }), false);
-    assert.equal(early({ length: LAB_TAGS_MAX_BYTES }), false);
+    assert.equal(early({ length: TAGS_MAX_BYTES }), false);
     assert.equal(early({ key: 'media.csv' }), false);
     assert.equal(early({ key: null }), false);
   });
@@ -410,7 +410,7 @@ describe('an admin', () => {
       [key, { bucket: 'sparcd-next-fay' }, /no active person/],
       [key, { ifNoneMatch: null }, /If-Match/],
       [key, { contentType: 'text/plain' }, /text\/csv/],
-      [key, { bytes: LAB_TAGS_MAX_BYTES + 1 }, /20 MiB for lab tagging/],
+      [key, { bytes: TAGS_MAX_BYTES + 1 }, /at most 20 MiB/],
     ]) {
       const got = await put('eve', path, extra);
       assert.equal(got.allow, false, path);

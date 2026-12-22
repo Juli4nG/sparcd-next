@@ -4,7 +4,7 @@ import { loadConfig, type About, type Session, type Species } from '@sparcd/buck
 import { loadCard, loadSettings, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
 import { loadLabCard, readQueue } from './data/lab';
-import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
+import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareState } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
@@ -294,18 +294,19 @@ export function LabNote({ card, owner, withdrawn }: { card: Card; owner: string;
 
 /** Who shared the upload, whether the helper's tags still reach them, and the photos the helper has uploaded too since opening it. */
 function ShareNote({ card, share, own }: { card: Card; share: NonNullable<Card['share']>; own: string[] }) {
-  const ended = useShareEnded(share);
+  const state = useShareState(share);
   const at = numbersOf(card, own);
   return (
     <>
-      {ended ? (
-        <span className="text-warn">
-          Shared by {share.by}. This share has ended: your tags are still saved for you, but they no longer reach {share.by}.
-        </span>
-      ) : (
+      {state === 'live' ? (
         <>
           Shared by {share.by}. The link works until {endDate.format(share.ends)}.
         </>
+      ) : (
+        <span className="text-warn">
+          Shared by {share.by}.{' '}
+          {state === 'ended' ? 'This share has ended: your' : 'You have more tags here than can be sent back: your latest'} tags are still saved for you, but they {state === 'ended' ? 'no longer' : "don't"} reach {share.by}.
+        </span>
       )}
       {at.length > 0 && (
         <span role="alert" className="block text-warn">

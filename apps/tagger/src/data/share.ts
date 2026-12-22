@@ -197,6 +197,8 @@ let outbox: Promise<void> = Promise.resolve();
 const GATE_CACHE = 30_000;
 /** When each share's drop box began refusing the helper's tags, and when it last did, until one gets through. */
 const refusals = new Map<string, { first: number; last: number }>();
+/** Shares whose last file of this helper's tags the gate found too big. */
+const tooBig = new Set<string>();
 const listeners = new Set<() => void>();
 
 /**
@@ -212,11 +214,15 @@ export function sendTags(bucket: Bucket, code: string, share: { bucket: string; 
         const { observations } = await readPackageCached(bucket);
         await owner.putText(dropKey(share.id, code), serializeTable('observations', observations.filter(ofShare)));
       });
-      if (refusals.delete(share.id)) listeners.forEach((l) => l());
+      const [was, big] = [refusals.delete(share.id), tooBig.delete(share.id)];
+      if (was || big) listeners.forEach((l) => l());
     } catch (err) {
       if (!(err instanceof S3Error && err.status === 403)) return;
-      const now = Date.now();
-      refusals.set(share.id, { first: refusals.get(share.id)?.first ?? now, last: now });
+      if (err.message.includes('a tags file is at most')) tooBig.add(share.id);
+      else {
+        const now = Date.now();
+        refusals.set(share.id, { first: refusals.get(share.id)?.first ?? now, last: now });
+      }
       listeners.forEach((l) => l());
     }
   });
@@ -224,15 +230,17 @@ export function sendTags(bucket: Bucket, code: string, share: { bucket: string; 
 }
 
 /**
- * True once the share's time is up, or its drop box still refuses the helper's tags past the gate's
+ * `ended` once the share's time is up, or its drop box still refuses the helper's tags past the gate's
  * cache, as when the owner ended it early. A paused owner looks the same until a later save gets through.
+ * `full` while the helper's tags are more than the gate takes.
  */
-export const shareEnded = (share: { id: string; ends: number }, now = Date.now()): boolean => {
+export const shareState = (share: { id: string; ends: number }, now = Date.now()): 'live' | 'ended' | 'full' => {
   const r = refusals.get(share.id);
-  return !(share.ends > now) || (!!r && r.last - r.first > GATE_CACHE);
+  if (!(share.ends > now) || (r && r.last - r.first > GATE_CACHE)) return 'ended';
+  return tooBig.has(share.id) ? 'full' : 'live';
 };
 
-export function useShareEnded(share: { id: string; ends: number }): boolean {
+export function useShareState(share: { id: string; ends: number }): ReturnType<typeof shareState> {
   return useSyncExternalStore(
     (changed) => {
       listeners.add(changed);
@@ -243,7 +251,7 @@ export function useShareEnded(share: { id: string; ends: number }): boolean {
         clearTimeout(timer);
       };
     },
-    () => shareEnded(share),
+    () => shareState(share),
   );
 }
 

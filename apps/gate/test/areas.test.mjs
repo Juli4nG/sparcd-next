@@ -7,7 +7,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { csvRows } from '../csv.mjs';
-import { DROP_CONTENT_TYPE, LAB_TAGS_MAX_BYTES, makeDropbox } from '../dropbox.mjs';
+import { DROP_CONTENT_TYPE, TAGS_MAX_BYTES, makeDropbox } from '../dropbox.mjs';
 import { areaOf, makeLabTagging } from '../labtagging.mjs';
 import { makeApi } from '../admin.mjs';
 import { makeRegistry } from '../people.mjs';
@@ -539,7 +539,7 @@ describe("other people's tags files", () => {
 
   test('one over 20 MiB, that does not parse, or without deploymentID or mediaID is refused, and so is any while media.csv is', async () => {
     for (const text of [`${VIC}"x`, 'observationID,mediaID\n', 'observationID,deploymentID\n', '', Buffer.from([0xff]),
-      VIC.padEnd(LAB_TAGS_MAX_BYTES + 1, '\n')]) {
+      VIC.padEnd(TAGS_MAX_BYTES + 1, '\n')]) {
       assert.equal(await setup({ [`sparcd-next-ana/${KEY}`]: text }).read('ben', KEY), null, String(text).slice(0, 40));
     }
     assert.equal(await setup({ [`sparcd-next-ana/${KEY}`]: VIC, 'sparcd-next-ana/media.csv': `${MEDIA}"x` }).read('ben', KEY), null);

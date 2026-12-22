@@ -9,11 +9,11 @@ import { discardBody, readCapped } from './upstream.mjs';
 
 const DROP_KEY = /^shared\/([a-z2-7]{26})\/tags\/([a-z][a-z0-9]{1,19})\.csv$/;
 export { LAB_TAGS_KEY };
-export const DROP_MAX_BYTES = 5 * 1024 * 1024;
 export const DROP_CONTENT_TYPE = 'text/csv; charset=utf-8';
-/** Lab tagging's file covers a whole upload: 5,000 photos with several species each. */
-export const LAB_TAGS_MAX_BYTES = 20 * 1024 * 1024;
-export const TOO_LARGE = 'a tags file is at most 5 MiB for a share, 20 MiB for lab tagging';
+/** A tags file covers a whole upload: 20,000 photos with several species each, at about 270 bytes a row. */
+export const TAGS_MAX_BYTES = 20 * 1024 * 1024;
+/** The Tagger knows this refusal by "a tags file is at most". */
+export const TOO_LARGE = 'a tags file is at most 20 MiB';
 const SHARES_MAX_BYTES = 1024 * 1024;
 const SHARES_TTL_MS = 30_000;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -21,22 +21,23 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})
 /** A PUT of a tags file into another person's bucket whose declared length is already over the limit. */
 export const dropTooLarge = (person, { method, bucket, key, length }) =>
   method === 'PUT'
-  && ((length > DROP_MAX_BYTES && DROP_KEY.test(key ?? '')) || (length > LAB_TAGS_MAX_BYTES && LAB_TAGS_KEY.test(key ?? '')))
+  && length > TAGS_MAX_BYTES
+  && (DROP_KEY.test(key ?? '') || LAB_TAGS_KEY.test(key ?? ''))
   && bucket !== ownBucket(person.code);
 
 /**
  * Why this PUT is no tags file, or null. `bytes` is the body's length in bytes;
  * `contentType` is the header's value only when it was signed; `forwards` names
  * the signed headers that would otherwise travel upstream, and `also` the ones
- * a caller takes besides the content type. `max` is the caller's size limit.
+ * a caller takes besides the content type.
  */
-export function refuseTagsFile({ query, forwards, bytes, contentType }, also = [], max = DROP_MAX_BYTES) {
+export function refuseTagsFile({ query, forwards, bytes, contentType }, also = []) {
   if (query.size) return 'a tags file takes no query';
   // Upstream a tags file carries only its type, length and payload hash, so
   // nothing the helper signs can change how the owner's object is stored.
   const extra = forwards.find((name) => name !== 'content-type' && !also.includes(name));
   if (extra) return `a tags file takes no ${extra} header`;
-  if (bytes > max) return TOO_LARGE;
+  if (bytes > TAGS_MAX_BYTES) return TOO_LARGE;
   if (contentType !== DROP_CONTENT_TYPE) return `a tags file is ${DROP_CONTENT_TYPE}`;
   return null;
 }
