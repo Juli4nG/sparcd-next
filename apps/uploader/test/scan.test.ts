@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mediaTypeOf, scanDrop, scanFileList } from '../src/send/scan';
+import { SeveralFolders, mediaTypeOf, scanDrop, scanFileList } from '../src/send/scan';
 
 const NAMES = ['IMG_1.JPG', 'img_2.jpeg', 'VID_1.MP4', 'clip.mov', 'CLIP.Mov', 'notes.txt', 'VID_2.AVI', 'movie.mp4.part'];
 const KEPT = ['IMG_1.JPG', 'img_2.jpeg', 'VID_1.MP4', 'clip.mov', 'CLIP.Mov'];
@@ -40,6 +40,12 @@ describe('scan', () => {
     expect(scanFileList(names.map((n) => new File([n], n))).map((c) => c.path)).toEqual(['IMG_5.JPG']);
     const items = [{ webkitGetAsEntry: () => folder('CARD', names) }] as unknown as DataTransferItemList;
     expect((await scanDrop(items)).map((c) => c.path)).toEqual(['CARD/IMG_5.JPG']);
+  });
+
+  it("takes one dropped folder at a time, unless they're the numbered ones a camera makes on one card", async () => {
+    const drop = (...names: string[]) => scanDrop(names.map((n) => ({ webkitGetAsEntry: () => folder(n, ['IMG_5.JPG']) })) as unknown as DataTransferItemList);
+    await expect(drop('site-a_09.28.26_2.images', 'site-b_10.05.26_1.images')).rejects.toBeInstanceOf(SeveralFolders);
+    expect((await drop('100MEDIA', '101MEDIA')).map((c) => c.path)).toEqual(['100MEDIA/IMG_5.JPG', '101MEDIA/IMG_5.JPG']);
   });
 
   it('names each kind of file by its content type', () => {

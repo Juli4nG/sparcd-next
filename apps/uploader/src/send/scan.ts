@@ -39,8 +39,16 @@ async function walk(entry: FileSystemEntry, out: CardFile[]): Promise<void> {
   }
 }
 
+/** Folders dropped together that needn't be from one camera: an upload has one site and one date, and photos can't be moved after. */
+export class SeveralFolders extends Error {}
+
+/** What cameras name the folders on a card, such as 100MEDIA. */
+const CAMERA_FOLDER = /^\d{3}\w{5}$/;
+
 export async function scanDrop(items: DataTransferItemList): Promise<CardFile[]> {
   const roots = Array.from(items, (item) => item.webkitGetAsEntry()).filter((e): e is FileSystemEntry => !!e);
+  const folders = roots.filter((r) => r.isDirectory);
+  if (folders.length > 1 && !folders.every((r) => CAMERA_FOLDER.test(r.name))) throw new SeveralFolders();
   const out: CardFile[] = [];
   for (const root of roots) await walk(root, out);
   return out;
