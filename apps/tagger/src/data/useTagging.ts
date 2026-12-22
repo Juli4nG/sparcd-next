@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { nowTimestamp, type About, type Session } from '@sparcd/bucket';
 import { saveTags, type Card } from './card';
-import { draftKey, readDraft, restoreDraft, writeDraft, type Draft } from './draft';
+import { changeDraft, clearDraft, draftKey, readDraft, restoreDraft, type Draft } from './draft';
 import { Saver, type SaveStatus } from './saver';
 import { sameTags, type PhotoTag } from './tags';
 
@@ -46,11 +46,11 @@ export function useTagging(session: Session, about: About, card: Card) {
   const saver = useMemo(
     () =>
       new Saver(async (ids) => {
-        const sent = ids.map((id) => draft.current[id]);
+        const sent = Object.fromEntries(ids.map((id) => [id, draft.current[id]])) as Draft;
         await saveTags(session, about, card, ids, (id) => tagsRef.current.get(id) ?? NONE, (id) => editedAt.current.get(id) ?? nowTimestamp());
         // A photo edited again while this save ran keeps its newer draft.
-        ids.forEach((id, i) => draft.current[id] === sent[i] && delete draft.current[id]);
-        writeDraft(key, draft.current);
+        for (const id of ids) if (draft.current[id] === sent[id]) delete draft.current[id];
+        clearDraft(key, sent);
       }, setStatus),
     [session, about, card, key],
   );
@@ -58,11 +58,10 @@ export function useTagging(session: Session, about: About, card: Card) {
   const commit = useCallback(
     (next: Map<string, PhotoTag[]>, changed: string[]) => {
       const at = nowTimestamp();
-      for (const id of changed) {
-        editedAt.current.set(id, at);
-        draft.current[id] = { tags: next.get(id) ?? NONE, at };
-      }
-      writeDraft(key, draft.current);
+      const edits = Object.fromEntries(changed.map((id) => [id, { tags: next.get(id) ?? NONE, at }])) as Draft;
+      for (const id of changed) editedAt.current.set(id, at);
+      Object.assign(draft.current, edits);
+      changeDraft(key, (kept) => void Object.assign(kept, edits));
       tagsRef.current = next;
       setTags(next);
       saver.mark(changed);

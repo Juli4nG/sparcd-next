@@ -24,6 +24,19 @@ export function writeDraft(key: string, draft: Draft): void {
   }
 }
 
+/** Changes the draft as it is now, which another tab on the same upload may have written since. */
+export function changeDraft(key: string, change: (draft: Draft) => void): void {
+  const draft = readDraft(key);
+  change(draft);
+  writeDraft(key, draft);
+}
+
+/** Takes out `saved`, but for a photo edited again since, here or in another tab. */
+export const clearDraft = (key: string, saved: Draft): void =>
+  changeDraft(key, (draft) => {
+    for (const [id, was] of Object.entries(saved)) if (draft[id]?.at === was.at && sameTags(draft[id].tags, was.tags)) delete draft[id];
+  });
+
 /** The stored tags with the draft laid over them, and the photos whose draft still needs saving. */
 export function restoreDraft(stored: Map<string, PhotoTag[]>, draft: Draft): { tags: Map<string, PhotoTag[]>; unsaved: string[] } {
   const tags = new Map(stored);
