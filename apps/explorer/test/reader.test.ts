@@ -289,6 +289,22 @@ describe('a second visit', () => {
     expect(v.told.findIndex((m) => m.tell === 'model')).toBeLessThan(v.told.findIndex((m) => m.tell === 'progress' && m.done !== null));
   });
 
+  it('leaves out an upload an admin removed since, though none of the lists changed', async () => {
+    const s = storage({ ana: ANA, ben: BEN });
+    const kept = computer();
+    await visit(s, kept).open();
+    const removal = (removed: boolean) => ({ deploymentID: 'BB01', removed, by: 'eve', at: '2026-12-21T17:00:00.000Z' });
+    s.files.ben['removals.json'] = JSON.stringify({ events: [removal(true)] });
+    const v = visit(s, kept);
+    await v.open();
+    expect(v.models.map((m) => [m.checking, m.people])).toEqual([[true, ['ana', 'ben']], [false, ['ana']]]);
+    s.files.ben['removals.json'] = JSON.stringify({ events: [removal(true), removal(false)] });
+    s.asked = [];
+    await v.ask({ ask: 'check' });
+    expect(downloaded(s)).toEqual(['ben removals.json']);
+    expect(v.shown().people).toEqual(['ana', 'ben']);
+  });
+
   it('builds nothing when nothing changed, and is as fresh as its check', async () => {
     const s = storage({ ana: ANA, ben: BEN });
     const kept = computer();

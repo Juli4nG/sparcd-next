@@ -10,7 +10,7 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * `tester` runs the main flow; `owner` shares an upload with `helper`; `labOwner` and `labHelper` tag together in the lab,
  * and `labAdmin` tags there with lab tagging off; `oldReader` adds old SPARC'd data in the Explorer. `areaOwner` uploads at
  * two sites in different areas, where `tagger` is given one site and `partner` the other's area. `cutShort` has uploads cut
- * short, which `coordinator`, an admin, sees.
+ * short, which `coordinator`, an admin, sees. `clerk`, an admin, removes an upload of `remover`'s and brings it back.
  */
 export const PEOPLE = {
   tester: ['e2e', 'E2E Tester'],
@@ -30,6 +30,8 @@ export const PEOPLE = {
   areaOwner: ['oda', 'Oda'],
   cutShort: ['ina', 'Ina'],
   coordinator: ['crd', 'Cora'],
+  remover: ['rmv', 'Rio'],
+  clerk: ['clk', 'Rae'],
   tagger: ['tam', 'Tam', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
   partner: ['pat', 'Pat', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
 } as const satisfies Record<string, readonly [string, string, Grant?]>;
