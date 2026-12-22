@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import {
   S3Error,
+  exclusive,
   instant,
   isMediaId,
   isPersonCode,
   parseTable,
+  readPackageCached,
   readShares,
   readTable,
   serializeTable,
@@ -198,13 +200,18 @@ const refusals = new Map<string, { first: number; last: number }>();
 const listeners = new Set<() => void>();
 
 /**
- * Sends the helper's rows for a share's photos to the owner, one file at a
- * time in save order. A failure is dropped: every save sends the whole file again.
+ * Sends the helper's rows for a share's photos to the owner, one file at a time
+ * across this browser's tabs. The rows are read as each send starts, so the last
+ * file sent has every tab's tags; `ofShare` picks them out of the helper's own. A failure is dropped: every save sends the whole file again.
  */
-export function sendTags(bucket: Bucket, code: string, share: { bucket: string; id: string }, rows: Observation[]): Promise<void> {
+export function sendTags(bucket: Bucket, code: string, share: { bucket: string; id: string }, ofShare: (o: Observation) => boolean): Promise<void> {
   outbox = outbox.then(async () => {
+    const owner = bucket.other(share.bucket);
     try {
-      await bucket.other(share.bucket).putText(dropKey(share.id, code), serializeTable('observations', rows));
+      await exclusive(owner, async () => {
+        const { observations } = await readPackageCached(bucket);
+        await owner.putText(dropKey(share.id, code), serializeTable('observations', observations.filter(ofShare)));
+      });
       if (refusals.delete(share.id)) listeners.forEach((l) => l());
     } catch (err) {
       if (!(err instanceof S3Error && err.status === 403)) return;

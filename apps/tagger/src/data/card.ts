@@ -246,13 +246,13 @@ export async function saveTags(
       return applyFilePublic(merged, rows, merged.filter((m) => saved.has(m.mediaID) && isOwnRow(m)).map((m) => m.mediaID));
     },
   };
-  const written = await savePackage(
+  await savePackage(
     session.bucket,
     { ...rowChanges, observations: (o) => replaceObservations(o, ids.filter((id) => !theirs.has(id)), rows.filter((r) => !theirs.has(r.mediaID))) },
     about,
   );
   // Not awaited: the owner's copy never holds up or fails the helper's own save.
   if (card.share)
-    void sendTags(session.bucket, session.code, card.share, written.observations.filter((o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID)));
+    void sendTags(session.bucket, session.code, card.share, (o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID));
   return [...theirs];
 }

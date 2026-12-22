@@ -63,6 +63,7 @@ export {
   type ObservationType,
 } from './settings';
 export { buildDatapackage, type DatapackageInput } from './datapackage';
+export { exclusive } from './package';
 export {
   loadConfig,
   signIn,
