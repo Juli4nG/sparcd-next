@@ -19,6 +19,9 @@ export class S3Error extends Error {
   }
 }
 
+/** The gate's 403 for a request signed over 15 minutes from its own time (GATE.md). It says nothing about the password. */
+export const isClockError = (err: unknown) => err instanceof S3Error && err.status === 403 && err.message.includes('x-amz-date outside the window');
+
 type Bytes = Uint8Array<ArrayBuffer>;
 
 const MAX_ATTEMPTS = 5;
@@ -483,7 +486,7 @@ export async function restoreSession(config: Config): Promise<{ session: Session
     try {
       session = await signIn(config, record.login, record.password);
     } catch (err) {
-      if (!(err instanceof S3Error && err.status === 403)) throw err;
+      if (!(err instanceof S3Error && err.status === 403) || isClockError(err)) throw err;
       forgetSignIn(record);
     }
     const now = saved();

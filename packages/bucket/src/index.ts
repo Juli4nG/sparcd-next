@@ -68,6 +68,7 @@ export {
   loadConfig,
   signIn,
   sessionFrom,
+  isClockError,
   restoreSession,
   saveSignIn,
   savedSignIn,

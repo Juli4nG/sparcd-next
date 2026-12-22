@@ -439,6 +439,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     The suffix must be invalid as a person code or reserved (`settings`,
     `gate`, `admin` or `backups`).
   - A response naming any other bucket is a 502.
+- A header-signed request dated more than 15 minutes from the gate's own time
+  is a 403 whose text says `x-amz-date outside the window`. The apps read that
+  as a wrong clock, not a wrong password, and keep the saved sign-in.
 - **Payload hashing:**
   - UNSIGNED-PAYLOAD is refused on header-signed requests. Clients send the
     real body hash. For a photo or video PUT that is the hash of the stored

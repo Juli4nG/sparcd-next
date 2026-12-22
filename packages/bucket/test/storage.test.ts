@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KEPT_LISTS, S3Error, forgetSignIn, restoreSession, saveSignIn, savedSignIn, sessionFrom, signIn, signOut, type Config } from '../src';
+import { KEPT_LISTS, S3Error, forgetSignIn, isClockError, restoreSession, saveSignIn, savedSignIn, sessionFrom, signIn, signOut, type Config } from '../src';
 import { fakeS3 } from './fakeS3';
 
 const gate: Config = { gate: true, endpoint: 'https://server.example.org', region: 'us-east-1' };
@@ -324,6 +324,15 @@ describe('staying signed in', () => {
     s3.failures.push(403);
     expect(await restoreSession(gate)).toBeNull();
     expect(savedSignIn()).toBeNull();
+  });
+
+  it('a computer clock the gate refuses says nothing about the password, so the sign-in stays', async () => {
+    saveSignIn('ana', 'pw', true);
+    vi.stubGlobal('fetch', async () => Response.json({ error: 'x-amz-date outside the window' }, { status: 403 }));
+    const err = await restoreSession(gate).then(() => null, (e: unknown) => e);
+    expect(isClockError(err)).toBe(true);
+    expect(savedSignIn()).toMatchObject({ login: 'ana', password: 'pw' });
+    expect(isClockError(new S3Error(403, 'S3 403: {"error":"unknown login"}'))).toBe(false);
   });
 
   it('another account signing in while a restore runs: the restore starts over with that one', async () => {
