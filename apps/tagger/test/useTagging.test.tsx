@@ -186,6 +186,13 @@ describe("a lab member's upload", () => {
     expect([page.current.status, page.current.withdrawn]).toEqual(['saved', [a.mediaID]]);
   });
 
+  it('finds one that was the last photo left to tag, by the others in the upload', async () => {
+    const page = await open(ben, { ...card, photos: [a] });
+    tag(page, a, bobcat);
+    await save(page);
+    expect([page.current.status, page.current.withdrawn]).toEqual(['saved', [a.mediaID]]);
+  });
+
   // The upload, as when tagging is off; its photos, as when the gate can't read someone's tags on it.
   it.each(['upload', 'photos'] as const)('keeps every tag waiting while the whole %s is out of reach', async (what) => {
     const page = await open(ben, card);

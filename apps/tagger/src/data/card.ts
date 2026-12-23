@@ -176,11 +176,19 @@ async function humanNow(bucket: Bucket, deploymentID: string, code: string, some
  * Tags on another lab member's upload. The gate refuses the whole file for one photo it no longer offers, such as one
  * someone else tagged Human since this page read the list, so that photo is found and left out, and the rest are saved.
  */
-async function saveOffered({ deployment: { deploymentID }, photos }: Card, bucket: Bucket, { code, admin }: Session, ids: string[], rows: Observation[]): Promise<string[]> {
+async function saveOffered({ deployment: { deploymentID } }: Card, bucket: Bucket, { code, admin }: Session, ids: string[], rows: Observation[]): Promise<string[]> {
   const withdrawn = new Set<string>();
   // The gate offers a photo's files and takes tags on it by the same rule (GATE.md, Lab tagging).
   const refusedOf = async (some: string[]) =>
     admin ? humanNow(bucket, deploymentID, code, some) : (await limited(some, CHECKS, async (id) => ((await bucket.refuses(thumbKey(id))) ? [id] : []))).flat();
+  // With the whole upload refused, as when tagging is off or the gate can't read someone's tags on it, every tag waits for it to
+  // come back. The card may have no other photo to tell that by: it leaves out those already tagged.
+  const othersOffered = async () => {
+    const { media } = await readPackageCached(bucket);
+    const others = media.filter((m) => m.deploymentID === deploymentID && !ids.includes(m.mediaID)).map((m) => m.mediaID);
+    const some = admin ? others : others.slice(0, CHECKS);
+    return (await refusedOf(some)).length < some.length;
+  };
   for (;;) {
     const left = ids.filter((id) => !withdrawn.has(id));
     if (!left.length) return ids;
@@ -190,9 +198,7 @@ async function saveOffered({ deployment: { deploymentID }, photos }: Card, bucke
     } catch (err) {
       if (!(err instanceof S3Error && err.status === 403) || (await bucket.refuses(labTagsKey(deploymentID, code)))) throw err;
       const refused = await refusedOf(left);
-      // With the whole upload refused, as when tagging is off or the gate can't read someone's tags on it, every tag waits for it to come back.
-      const others = photos.map((m) => m.mediaID).filter((id) => !ids.includes(id)).slice(0, CHECKS);
-      if (!refused.length || (refused.length === left.length && (await refusedOf(others)).length === others.length)) throw err;
+      if (!refused.length || (refused.length === left.length && !(await othersOffered()))) throw err;
       for (const id of refused) withdrawn.add(id);
     }
   }
