@@ -116,7 +116,11 @@ export function Thumb({ card, mediaID, alt, size = 'thumb', filter }: { card: Ca
         onError();
       },
     );
-    return done.current;
+    return () => {
+      done.current();
+      // Back at this image before its next turn, it waits for that one.
+      setTurn(undefined);
+    };
   }, [url, thisLoad, settled]);
   if (failed) {
     return (

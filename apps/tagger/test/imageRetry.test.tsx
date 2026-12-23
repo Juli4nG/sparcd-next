@@ -34,6 +34,22 @@ it('a tile that grows to the bigger image waits its turn again', async () => {
   expect(screen.getByAltText('Photo 1').getAttribute('src')).toBe('blob:view');
 });
 
+it('a tile that grows and shrinks back while others load still waits its turn', async () => {
+  const sized = { own: false, imageUrl: async (_: string, size: string) => `blob:${size}` } as unknown as Card;
+  const tile = (size: 'thumb' | 'view') => <Thumb card={sized} mediaID="a" alt="Photo 1" size={size} />;
+  const { rerender } = render(tile('thumb'));
+  await wait(200);
+  const places = Array.from({ length: 200 }, () => thumbSlots(() => {}, () => {}));
+  rerender(tile('view'));
+  await wait(200);
+  rerender(tile('thumb'));
+  await wait(200);
+  expect(screen.queryByAltText('Photo 1')).toBeNull();
+  places.forEach((leave) => leave());
+  await wait(200);
+  expect(screen.getByAltText('Photo 1').getAttribute('src')).toBe('blob:thumb');
+});
+
 it.each([
   ['big photo', () => <BigPhoto card={card} photo={photo} alt="Photo 1" filter={undefined} player={createRef()} onShown={() => {}} />],
   ['thumbnail', () => <Thumb card={card} mediaID="a" alt="Photo 1" />],
