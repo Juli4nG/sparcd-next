@@ -12,6 +12,7 @@ import {
   newestFirst,
   parseLab,
   parseSpecies,
+  readPackageCached,
   readPackageShown,
   replaceObservations,
   saveLabTags,
