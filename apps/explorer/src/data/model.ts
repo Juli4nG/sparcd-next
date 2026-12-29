@@ -176,10 +176,14 @@ function textsOf(texts: string[]): Texts {
 
 const withComment = (comments: string, text = '') => (!text || comments.split(' · ').includes(text) ? comments : comments ? `${comments} · ${text}` : text);
 
-/** The value of `area:` in a `key:value | key:value` list. */
-const areaOf = (groups = '') => /(?:^|\|)\s*area:\s*([^|]*)/.exec(groups)?.[1].trim() ?? '';
+/** The value of `area:`, in any case, in a `key:value | key:value` list. */
+export const areaOf = (groups = '') => /(?:^|\|)\s*area:\s*([^|]*)/i.exec(groups)?.[1].trim() ?? '';
 
-export function buildModel(people: LoadedPerson[], species: Species[], old: OldCounts = NO_OLD): Model {
+/**
+ * `areas` has the area of each site on the lab's list, by locationID: every upload there counts in it, whenever it was
+ * made. One at any other site counts in the area it was made with (GATE.md, Area access).
+ */
+export function buildModel(people: LoadedPerson[], species: Species[], old: OldCounts = NO_OLD, areas = new Map<string, string>()): Model {
   const nameSpecies = speciesNamer(species);
   const sites: Site[] = [];
   const siteIndex = new Map<string, number>();
@@ -239,14 +243,15 @@ export function buildModel(people: LoadedPerson[], species: Species[], old: OldC
     const digits = digitsWithin(d.coordinateUncertainty);
     const position = at && (digits === null ? at : { ...at, digits });
     const name = (d.locationName ?? '').trim();
+    const range = areas.get(id) ?? areaOf(d.deploymentGroups);
     return addSite({
-      key: `${owner}|${id}|${name}|${position ? `${position.lat},${position.lon}` : ''}`,
+      key: `${owner}|${id}|${name}|${position ? `${position.lat},${position.lon}` : ''}|${range}`,
       person: pi,
       locationId: id,
       noLocation: false,
       name,
       position,
-      range: areaOf(d.deploymentGroups),
+      range,
       groupKey: locationGroupKey(id),
     });
   };

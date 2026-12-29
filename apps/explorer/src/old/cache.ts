@@ -3,9 +3,8 @@
 // thumbnails. IndexedDB can be missing or refuse (private windows, blocked
 // site data): then nothing is kept and everything is read from the server.
 
-import type { PackageRows, Species } from '@sparcd/bucket';
+import { OLD_KEPT, type PackageRows, type Species } from '@sparcd/bucket';
 
-const DB = 'sparcd-explorer-old-sparcd';
 const OBJECTS = 'objects';
 const UPLOADS = 'uploads';
 const THUMBS = 'thumbs';
@@ -45,7 +44,7 @@ let opened: Promise<IDBDatabase | null> | null = null;
 function db(): Promise<IDBDatabase | null> {
   opened ??= new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB, 4);
+      const req = indexedDB.open(OLD_KEPT, 4);
       req.onupgradeneeded = () => {
         const d = req.result;
         for (const name of [OBJECTS, UPLOADS]) if (!d.objectStoreNames.contains(name)) d.createObjectStore(name);

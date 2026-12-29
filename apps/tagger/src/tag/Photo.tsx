@@ -4,7 +4,8 @@ import type { Card, ImageSize } from '../data/card';
 import { thumbSlots, warmSlots } from './slots';
 import { BRIGHTEN } from './view';
 
-type ImageState = { url?: string; failed: boolean; retry: () => void };
+/** `load` counts the tries: an image keyed by it loads again even when its address is the same, as a shared one's is. */
+type ImageState = { url?: string; load: number; failed: boolean; retry: () => void };
 
 /**
  * A photo's signed image URL; undefined until it's signed. `failed` when
@@ -12,15 +13,15 @@ type ImageState = { url?: string; failed: boolean; retry: () => void };
  * since a long session can outlive a signature; after that `retry` does.
  */
 export function useImageUrl(card: Card, mediaID: string, size: ImageSize): ImageState & { onError: () => void } {
-  const [state, setState] = useState<{ key: string; url?: string; failed: boolean }>({ key: '', failed: false });
+  const [state, setState] = useState<{ key: string; url?: string; load: number; failed: boolean }>({ key: '', load: 0, failed: false });
   const [attempt, setAttempt] = useState({ key: '', n: 0 });
   const key = `${mediaID}/${size}`;
   const n = attempt.key === key ? attempt.n : 0;
   useEffect(() => {
     let live = true;
     card.imageUrl(mediaID, size, n > 0).then(
-      (url) => live && setState({ key, url, failed: false }),
-      () => live && setState({ key, failed: true }),
+      (url) => live && setState({ key, url, load: n, failed: false }),
+      () => live && setState({ key, load: n, failed: true }),
     );
     return () => {
       live = false;
@@ -28,8 +29,8 @@ export function useImageUrl(card: Card, mediaID: string, size: ImageSize): Image
   }, [card, mediaID, size, key, n]);
   const retry = () => setAttempt({ key, n: n + 1 });
   // Each retry waits longer, for a random part of it, so images the server turned away together (HTTP 429) come back spread out.
-  const onError = () => (n < 2 ? setTimeout(retry, 1000 * 2 ** n * (1 + Math.random())) : setState({ key, url: state.url, failed: true }));
-  return { ...(state.key === key ? state : { failed: false }), retry, onError };
+  const onError = () => (n < 2 ? setTimeout(retry, 1000 * 2 ** n * (1 + Math.random())) : setState({ key, url: state.url, load: n, failed: true }));
+  return { ...(state.key === key ? state : { load: 0, failed: false }), retry, onError };
 }
 
 /**
@@ -95,7 +96,7 @@ function TryAgain({ onClick }: { onClick: () => void }) {
 
 /** The grid's 4:3 thumbnail; the photo fades in over a quiet placeholder. A big tile shows view.jpg, since thumb.jpg is 320 px wide. */
 export function Thumb({ card, mediaID, alt, size = 'thumb', filter }: { card: Card; mediaID: string; alt: string; size?: 'thumb' | 'view'; filter?: string }) {
-  const { url, failed, retry, onError } = useImageUrl(card, mediaID, size);
+  const { url, load, failed, retry, onError } = useImageUrl(card, mediaID, size);
   const [loaded, setLoaded] = useState<string>();
   // Only tiles that stay on screen for a moment ask for their photo, so flicking through 5,000 photos doesn't flood the server.
   const [settled, setSettled] = useState(false);
@@ -104,18 +105,23 @@ export function Thumb({ card, mediaID, alt, size = 'thumb', filter }: { card: Ca
     return () => clearTimeout(t);
   }, []);
   const [turn, setTurn] = useState<string>();
+  const thisLoad = `${load} ${url}`;
   const done = useRef(() => {});
   useEffect(() => {
     if (!url || !settled) return;
     done.current = thumbSlots(
-      () => setTurn(url),
+      () => setTurn(thisLoad),
       () => {
         setTurn(undefined);
         onError();
       },
     );
-    return done.current;
-  }, [url, settled]);
+    return () => {
+      done.current();
+      // Back at this image before its next turn, it waits for that one.
+      setTurn(undefined);
+    };
+  }, [url, thisLoad, settled]);
   if (failed) {
     return (
       <div className="aspect-[4/3] bg-paperHover border border-rule flex flex-col items-center justify-center gap-1 text-small text-warn">
@@ -131,8 +137,9 @@ export function Thumb({ card, mediaID, alt, size = 'thumb', filter }: { card: Ca
           <PawPads />
         </svg>
       )}
-      {url && turn === url && (
+      {url && turn === thisLoad && (
         <img
+          key={load}
           src={url}
           alt={alt}
           decoding="async"

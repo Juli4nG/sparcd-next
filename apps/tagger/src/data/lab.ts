@@ -142,11 +142,11 @@ export async function loadLabCard(session: Session, owner: string, deploymentID:
 /**
  * The queue: the uploads with untagged photos that Home's list and filters let through, in Home's order. My uploads reads
  * nothing of the lab's. Everyone's can still tag the person's own when the lab's can't be read, so it fails only with nothing
- * left and some of the lab unread.
+ * left and some of the lab unread. A Tagger's holds only the lab's: the gate takes no tags on their own, from when they uploaded.
  */
 export async function readQueue(session: Session, filters: Filters): Promise<CardSummary[] | 'failed'> {
   const lab = filters.list === 'mine' ? null : loadSettings(session).then(({ species }) => readLabCards(session, species)).catch(() => null);
-  const [own, others] = await Promise.all([readCards(session.bucket), lab]);
+  const [own, others] = await Promise.all([session.tagger ? [] : readCards(session.bucket), lab]);
   const left = queueOf(inOrder(own, others?.cards), filters, session.code);
   return left.length || !lab || (others && !others.failed.length) ? left : 'failed';
 }

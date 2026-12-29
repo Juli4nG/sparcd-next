@@ -117,12 +117,12 @@ export type ShareRecipe = {
 };
 
 /**
- * The CSV rows of a share package: public photos without a human tag, or their
- * `exifData`. Each `filePath` is the image's key, for the caller to sign.
+ * The CSV rows of a share package: public photos nobody, the owner or a helper in
+ * `helpers`, tagged Human, without their `exifData`. Each `filePath` is the image's key, for the caller to sign.
  */
-export function shareTables(rows: PackageRows, share: ShareRecipe): PackageRows {
+export function shareTables(rows: PackageRows, share: ShareRecipe, helpers: Observation[] = []): PackageRows {
   const ids = new Map(share.deploymentIDs.map((id, i) => [id, `${share.id}-${i + 1}`]));
-  const human = new Set(rows.observations.filter((o) => o.observationType === 'human').map((o) => o.mediaID));
+  const human = new Set([...rows.observations, ...helpers].filter((o) => o.observationType === 'human').map((o) => o.mediaID));
   const round = (v: string) => Number(v).toFixed(share.positionDecimals);
   const group = `share:${share.id}`;
   return {

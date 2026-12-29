@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { Connection } from '../Connection';
 import { loadPersistedConnection, saveSharedConnection } from '../session';
-import { S3Error, saveSignIn, signIn, type Config, type Session } from '@sparcd/bucket';
+import { S3Error, isClockError, saveSignIn, signIn, type Config, type Session } from '@sparcd/bucket';
 
 /** The Field Notebook sign-in, checked against the gate's /-/whoami. `note` says what opens after it. */
 export function GateSignIn({
@@ -29,7 +29,7 @@ export function GateSignIn({
         } catch (err) {
           return {
             ok: false,
-            category: err instanceof S3Error && err.status === 403 ? 'credentials-rejected' : 'unreachable',
+            category: isClockError(err) ? 'clock-skew' : err instanceof S3Error && err.status === 403 ? 'credentials-rejected' : 'unreachable',
           };
         }
       }}

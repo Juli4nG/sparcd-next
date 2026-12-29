@@ -20,14 +20,15 @@ export async function readLab(session: Session): Promise<{ tagging: boolean; peo
 /** One helper's usable rows on an owner's photos, with the owner's deploymentIDs and `classifiedBy` the helper's code. */
 export type HelperTags = { code: string; observations: Observation[] };
 
-// A helper writes these files, so only tags the owner could have made are kept: an animal must be
-// on the lab's list, or one the owner has tagged already, which keeps work on a species the lab
-// renamed or dropped since. Names match ignoring case and outer spaces, and take the owner's spelling.
+// A helper writes these files, so only tags the owner could have made are kept: a share's animal must be
+// on the lab's list, or one the owner has tagged already. Lab tags keep one that is on neither under the name
+// it was given: people tag from the lab's list, so the lab has renamed or dropped it since. Names match
+// ignoring case and outer spaces, and take the owner's spelling.
 const TYPES = new Set(['animal', 'human', 'unknown', 'blank']);
 const fold = (name: string) => name.trim().toLowerCase();
-// By now an animal carries the owner's name for it, or none when the owner doesn't know it.
+// By now an animal carries the name it counts under, or none when it isn't kept.
 const usable = (o: Observation) =>
-  TYPES.has(o.observationType) && (o.observationType === 'blank' || /^[1-9]\d{0,2}$/.test(o.count ?? '')) && !(o.observationType === 'animal' && !o.scientificName);
+  TYPES.has(o.observationType) && (o.observationType === 'blank' || /^[1-9]\d{0,3}$/.test(o.count ?? '')) && !(o.observationType === 'animal' && !o.scientificName);
 
 const MAX_TAGS = 10;
 const MAX_ROWS_PER_PHOTO = 20;
@@ -158,7 +159,7 @@ export async function helperObservations(
     try {
       const rows = parseTable('observations', text).map((o) => ({
         ...o,
-        scientificName: o.observationType === 'animal' ? (animals.get(fold(o.scientificName ?? '')) ?? '') : o.observationType === 'human' ? (o.scientificName ?? '').trim() : '',
+        scientificName: o.observationType === 'animal' ? (animals.get(fold(o.scientificName ?? '')) ?? (file.lab ? (o.scientificName ?? '').trim() : '')) : o.observationType === 'human' ? (o.scientificName ?? '').trim() : '',
       }));
       return {
         file,

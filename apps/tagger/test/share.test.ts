@@ -5,8 +5,10 @@ import {
   Bucket,
   S3Error,
   createShare,
+  labTagsKey,
   parseTable,
   readPackage,
+  readShares,
   savePackage,
   serializeTable,
   signIn,
@@ -18,9 +20,11 @@ import {
   type Session,
 } from '@sparcd/bucket';
 import { fakeS3 } from '../../../packages/bucket/test/fakeS3';
+// @ts-expect-error the gate is plain JavaScript
+import { dropTooLarge } from '../../gate/dropbox.mjs';
 import { saveTags } from '../src/data/card';
 import { readHelpers } from '../src/data/helpers';
-import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, rememberLink, shareEnded, sharedSummaries } from '../src/data/share';
+import { LinkGone, NothingToTag, dropKey, linkEnded, linkEnds, liveLinks, loadShareCard, rememberLink, shareState, sharedSummaries } from '../src/data/share';
 import { NOTHING, type PhotoTag } from '../src/data/tags';
 import { ShareButton } from '../src/tag/Share';
 
@@ -84,6 +88,19 @@ describe('a share link', () => {
     const key = new URL(url).pathname.replace('/sparcd-next-ana/', '');
     await ana.bucket.putText(key, (await ana.bucket.getText(key))!.replaceAll('/sparcd-next-ana/shared/', '/sparcd-next-olive/shared/'));
     await expect(loadShareCard(ben, url, endpoint)).rejects.toBeInstanceOf(LinkGone);
+  });
+
+  it('leaves out a photo a helper tagged Human, in the lab or through an earlier link', async () => {
+    const human = (deploymentID: string, m: Media) =>
+      serializeTable('observations', tagRows({ ...m, deploymentID }, [{ observationType: 'human', scientificName: 'Homo sapiens', count: 1 }], 'ben'));
+    const seen = async () => (await loadShareCard(helper('cat'), await createShare(ana.bucket, id, about), endpoint)).photos.map((m) => m.mediaID);
+    await ana.bucket.putText(labTagsKey(id, 'ben'), human(id, a));
+    expect(await seen()).toEqual([b.mediaID]);
+    await ana.bucket.putText(labTagsKey(id, 'ben'), serializeTable('observations', []));
+    const [first] = await readShares(ana.bucket);
+    await ana.bucket.putText(dropKey(first.id, 'ben'), human(`${first.id}-1`, b));
+    expect(await seen()).toEqual([a.mediaID]);
+    for (const key of [labTagsKey(id, 'ben'), dropKey(first.id, 'ben')]) s3.objects.delete(`sparcd-next-ana/${key}`);
   });
 
   it("refuses the owner's own link", async () => {
@@ -180,6 +197,48 @@ describe('tags back to the owner', () => {
     ]);
   });
 
+  it('two tabs on one share leave the owner with both tags, whichever send started first', async () => {
+    // One lock at a time across tabs, as the browser's Web Locks.
+    const queues = new Map<string, Promise<unknown>>();
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: (name: string, job: () => Promise<unknown>) => {
+          const turn = (queues.get(name) ?? Promise.resolve()).then(job, job);
+          queues.set(name, turn);
+          return turn;
+        },
+      },
+    });
+    const jo = helper('jo');
+    const url = await createShare(ana.bucket, id, about);
+    // Each tab is its own copy of the app.
+    const tab = async () => {
+      vi.resetModules();
+      const [share, card] = [await import('../src/data/share'), await import('../src/data/card')];
+      return { save: card.saveTags, card: await share.loadShareCard(jo, url, endpoint) };
+    };
+    const [one, two] = [await tab(), await tab()];
+    const drop = `sparcd-next-ana/${dropKey(one.card.share.id, 'jo')}`;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let sends = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
+      const req = new Request(input, init);
+      if (req.method === 'PUT' && req.url.includes('/tags/jo.csv') && !sends++) await held;
+      return s3.fetch(req);
+    });
+    await one.save(jo, about, one.card, [a.mediaID], () => [NOTHING], at);
+    await two.save(jo, about, two.card, [b.mediaID], () => [NOTHING], at);
+    await new Promise((r) => setTimeout(r, 100));
+    release();
+    await vi.waitFor(() => expect(sends).toBe(2));
+    await vi.waitFor(() => expect(parseTable('observations', s3.text(drop)).map((o) => o.mediaID)).toEqual([a.mediaID, b.mediaID]));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(parseTable('observations', s3.text(drop))).toHaveLength(2);
+    vi.stubGlobal('navigator', undefined);
+    vi.stubGlobal('fetch', (input: RequestInfo, init?: RequestInit) => s3.fetch(new Request(input, init)));
+  });
+
   it("a drop box that refuses never fails the helper's own save", async () => {
     const dan = helper('dan');
     const card = await loadShareCard(dan, await createShare(ana.bucket, id, about), endpoint);
@@ -233,12 +292,12 @@ describe('a share that ends', () => {
 
   it("counts as ended once the drop box still refuses the helper's tags past the gate's 30 s cache, and the helper's own save stays", async () => {
     const { person, card, drops } = await refusedWith('eve', refusal());
-    expect(shareEnded(card.share)).toBe(false);
+    expect(shareState(card.share)).toBe('live');
     expect((await readPackage(person.bucket)).observations.find((o) => o.mediaID === a.mediaID)?.observationType).toBe('blank');
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
     await vi.waitFor(() => expect(drops).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(shareEnded(card.share)).toBe(true));
+    await vi.waitFor(() => expect(shareState(card.share)).toBe('ended'));
   });
 
   it('keeps sending after a refusal, as for a share the gate has yet to see, and a later save reaches the owner', async () => {
@@ -249,22 +308,61 @@ describe('a share that ends', () => {
       expect(helpers.find((h) => h.code === 'gus')?.tags.size).toBe(2);
     });
     expect(drops).toHaveBeenCalledTimes(2);
-    expect(shareEnded(card.share)).toBe(false);
+    expect(shareState(card.share)).toBe('live');
+  });
+
+  it("isn't over when the gate finds the helper's tags too big: it says so, until a later save gets through", async () => {
+    // The gate's words now, and before it took 20 MiB from a share.
+    for (const text of ['a tags file is at most 20 MiB', 'a tags file is at most 5 MiB for a share, 20 MiB for lab tagging']) {
+      const { person, card, drops } = await refusedWith(`big${text.length}`, new S3Error(403, `S3 403: ${text}`), 1);
+      await vi.waitFor(() => expect(shareState(card.share)).toBe('full'));
+      const now = Date.now();
+      vi.spyOn(Date, 'now').mockReturnValue(now + 31_000);
+      await saveTags(person, { personName: person.name, lab }, card, [b.mediaID], () => [NOTHING], at);
+      await vi.waitFor(() => expect(shareState(card.share)).toBe('live'));
+      expect(drops).toHaveBeenCalledTimes(2);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a helper's tags on a 20,000-photo share fit", () => {
+    const rows = Array.from({ length: 20_000 }, (_, i) =>
+      tagRows({ ...a, mediaID: i.toString(16).padStart(64, '0'), deploymentID: `${'k'.repeat(26)}-1` }, [{ observationType: 'animal', scientificName: 'Odocoileus hemionus', count: 1 }], 'ben'),
+    ).flat();
+    const length = new TextEncoder().encode(serializeTable('observations', rows)).length;
+    expect(dropTooLarge({ code: 'ben' }, { method: 'PUT', bucket: 'sparcd-next-ana', key: dropKey('k'.repeat(26), 'ben'), length })).toBe(false);
   });
 
   it('stays live through a failed connection', async () => {
     const { card } = await refusedWith('fay', new TypeError('Failed to fetch'));
-    expect(shareEnded(card.share)).toBe(false);
+    expect(shareState(card.share)).toBe('live');
   });
 
   it('ends when its time is up', () => {
     const share = { id: 'z'.repeat(26), ends: Date.parse('2026-11-26T09:00:00Z') };
-    expect(shareEnded(share, share.ends - 1)).toBe(false);
-    expect(shareEnded(share, share.ends)).toBe(true);
+    expect(shareState(share, share.ends - 1)).toBe('live');
+    expect(shareState(share, share.ends)).toBe('ended');
   });
 });
 
 describe("the person's own photos", () => {
+  it("doesn't touch their tags on a photo they uploaded while the link was open, and says those weren't saved", async () => {
+    const ivy = helper('ivy');
+    const card = await loadShareCard(ivy, await createShare(ana.bucket, id, about), endpoint);
+    const own: Media = { ...a, deploymentID: 'ivy-site_2026-11-20', filePublic: 'false' };
+    const mine = tagRows(own, [{ observationType: 'human', scientificName: 'Homo sapiens', count: 1 }], 'ivy');
+    const about2 = { personName: 'Ivy', lab };
+    await savePackage(ivy.bucket, { deployments: () => [{ ...deployment, deploymentID: own.deploymentID, deploymentGroups: '' }], media: () => [own], observations: () => mine }, about2);
+    const before = await readPackage(ivy.bucket);
+    expect(await saveTags(ivy, about2, card, [a.mediaID], () => [NOTHING], at)).toEqual([a.mediaID]);
+    expect(await readPackage(ivy.bucket)).toEqual(before);
+    expect(await saveTags(ivy, about2, card, [a.mediaID, b.mediaID], () => [NOTHING], at)).toEqual([a.mediaID]);
+    const after = await readPackage(ivy.bucket);
+    const byId = <T extends { mediaID: string }>(list: T[]) => list.sort((x, y) => (x.mediaID < y.mediaID ? -1 : 1));
+    expect(byId(after.media).map((m) => [m.mediaID, m.deploymentID, m.filePublic])).toEqual([[a.mediaID, own.deploymentID, 'false'], [b.mediaID, card.deployment.deploymentID, 'true']]);
+    expect(byId(after.observations).map((o) => [o.mediaID, o.observationType])).toEqual([[a.mediaID, 'human'], [b.mediaID, 'blank']]);
+  });
+
   it("leaves out photos already in the person's own uploads, and says so when none are left", async () => {
     const cat = helper('cat');
     const own: Media = { ...a, deploymentID: 'cat-site_2026-11-20', filePublic: 'true' };

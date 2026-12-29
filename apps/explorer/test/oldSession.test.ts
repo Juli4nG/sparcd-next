@@ -3,7 +3,7 @@
 // whichever way and in whichever tab Next or the old storage was signed out.
 
 import { serializeDeployments, serializeMedia } from '@sparcd/camtrap';
-import type { Session } from '@sparcd/bucket';
+import { restoreSession, signOut, type Config, type Session } from '@sparcd/bucket';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_THUMBS, keepThumb, keepUpload, keptThumb } from '../src/old/cache';
 import { converter, uploadId } from '../src/old/load';
@@ -71,7 +71,8 @@ const { tab, local, stores, otherTab, closeOtherTabs } = vi.hoisted(() => {
     };
   };
   const db = {
-    objectStoreNames: { contains: (name: string) => stores.has(name) },
+    objectStoreNames: { contains: (name: string) => stores.has(name), [Symbol.iterator]: () => stores.keys() },
+    close: () => {},
     createObjectStore: storeOf,
     transaction: () => {
       const tx: { objectStore: typeof objectStore; oncomplete?: () => void } = { objectStore };
@@ -243,6 +244,44 @@ describe("the old SPARC'd login", () => {
     await signInOld(ENDPOINT, 'oldlogin', 'oldpass');
     expect(oldPhotoKey(BUCKET, 'Collections/a.jpg')).not.toBe(before);
     await expect(oldFile(before, signal)).rejects.toThrow('Signed out');
+  });
+});
+
+describe("with no Explorer open", () => {
+  const signedInBefore = async () => {
+    tab.setItem(LOGIN_KEY, saved());
+    await keepUpload(await keptUpload(), new AbortController().signal);
+    await keepThumb('t', new Blob(), new AbortController().signal);
+    expect([kept('uploads'), kept('thumbs')]).toEqual([1, 1]);
+  };
+
+  it("goes, with all it read, at a Logout in the Tagger, Uploader or Admin", async () => {
+    await signedInBefore();
+    signOut();
+    await vi.waitFor(() => expect([tab.getItem(LOGIN_KEY), kept('uploads'), kept('thumbs')]).toEqual([null, 0, 0]));
+  });
+
+  it('goes from a tab that was asleep at the Logout, when it next looks for a sign-in', async () => {
+    tab.setItem(LOGIN_KEY, saved());
+    expect(await restoreSession({} as Config)).toBeNull();
+    expect(tab.getItem(LOGIN_KEY)).toBeNull();
+  });
+
+  it('goes from a tab that was on another website at the Logout, though the same person has signed in again since', async () => {
+    oldStorage();
+    await signInOld(ENDPOINT, 'oldlogin', 'oldpass');
+    const kept = tab.getItem(LOGIN_KEY)!;
+    signOut();
+    tab.setItem(LOGIN_KEY, kept);
+    useOld.setState({ server: null });
+    await restoreOld(SESSION, ENDPOINT);
+    expect([useOld.getState().server, tab.getItem(LOGIN_KEY)]).toEqual([null, null]);
+  });
+
+  it("goes when the next person to open the Explorer isn't the one it belongs to", async () => {
+    await signedInBefore();
+    await restoreOld({ ...SESSION, code: 'ben' } as Session, ENDPOINT);
+    await vi.waitFor(() => expect([tab.getItem(LOGIN_KEY), kept('uploads'), kept('thumbs')]).toEqual([null, 0, 0]));
   });
 });
 

@@ -5,7 +5,7 @@
 
 import { create } from 'zustand';
 import { subscribeSharedConnection } from '@sparcd/auth-ui';
-import type { Session } from '@sparcd/bucket';
+import { OLD_LOGIN_KEY as LOGIN_KEY, logoutRev, type Session } from '@sparcd/bucket';
 import type { Thumb } from '@/data';
 import { useStore } from '@/store';
 import { forgetAll, keepThumb, keptThumb, keptUploads } from './cache';
@@ -14,7 +14,6 @@ import { isRefusal, OldError, OldServer } from './server';
 import { withoutCameraData } from './strip';
 import { dataUrl, decodes, oldThumbnail, shrink } from './thumbs';
 
-const LOGIN_KEY = 'sparcd-next.old-sparcd';
 /** The collections last read, for each Next person and server: no secret, so it outlives the login. */
 const PICKS_KEY = 'sparcd-next.old-sparcd-picks';
 const CHANNEL = 'sparcd-next-old-sparcd';
@@ -32,6 +31,8 @@ type Saved = {
   picked?: string[];
   from?: string;
   to?: string;
+  /** The logout revision it was kept under. A tab signed in before 2026-12-22 has none. */
+  rev?: number;
 };
 
 /** An ask names the Next person and old server it's for, and its reply answers that ask only. */
@@ -86,14 +87,18 @@ function endSession(): void {
 
 const read = (): Saved | null => {
   try {
-    return JSON.parse(sessionStorage.getItem(LOGIN_KEY) ?? 'null') as Saved | null;
+    const saved = JSON.parse(sessionStorage.getItem(LOGIN_KEY) ?? 'null') as Saved | null;
+    if (saved?.rev === undefined || saved.rev === logoutRev()) return saved;
+    // This tab was on another website at the Logout, so nothing here heard it.
+    sessionStorage.removeItem(LOGIN_KEY);
+    return null;
   } catch {
     return null;
   }
 };
 const save = (s: Saved) => {
   try {
-    sessionStorage.setItem(LOGIN_KEY, JSON.stringify(s));
+    sessionStorage.setItem(LOGIN_KEY, JSON.stringify({ ...s, rev: logoutRev() } satisfies Saved));
   } catch {
     // The login lasts until the page reloads.
   }
@@ -295,6 +300,8 @@ export function signOutOld(everywhere = true): void {
  * at once and checked with the server after.
  */
 export async function restoreOld(session: Session, endpoint: string): Promise<void> {
+  // Someone else signed in to Next in this tab since.
+  if (![undefined, session.code].includes(read()?.owner)) signOutOld(false);
   const saved = read() ?? (await askOtherTabs(session.code, endpoint));
   if (!saved || saved.owner !== session.code || saved.endpoint !== endpoint || useOld.getState().server) return;
   save(saved);

@@ -3,7 +3,7 @@ import { S3Error, deploymentId, parseLab, parseSites, readTable, type Lab, type 
 import { Message, PawTrail, TAG_URL, useOnline, bigPrimary, bigSecondary, focusRing, quietLink } from '@sparcd/auth-ui';
 import { cardLine, rangeOf } from './cardLine';
 import { doneWords } from './done';
-import { scanDrop, scanFileList, type CardFile } from './send/scan';
+import { SeveralFolders, scanDrop, scanFileList, type CardFile } from './send/scan';
 import { PhotoError, sendCard, type Details, type Outcome, type Progress } from './send/send';
 import { daysAgo, folderOf, guessFromFolder } from './send/folder';
 import { newPaceMemo, paceTick, type PaceMemo } from './send/pace';
@@ -374,8 +374,14 @@ function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onP
   );
 }
 
+const NOT_TAKEN = {
+  empty: 'No photos in that folder. Choose another one.',
+  failed: 'That folder couldn’t be read. Try again.',
+  several: 'You dropped more than one folder. Each upload is for one site and date, so choose one folder at a time.',
+};
+
 function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: CardFile[]) => void; onNext: () => void }) {
-  const [state, setState] = useState<'idle' | 'looking' | 'empty' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'looking' | keyof typeof NOT_TAKEN>('idle');
   const [hover, setHover] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
@@ -388,13 +394,14 @@ function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: Ca
       if (scan !== latest.current) return;
       onCard(files);
       setState(files.length ? 'idle' : 'empty');
-    } catch {
+    } catch (err) {
       if (scan !== latest.current) return;
       onCard([]);
-      setState('failed');
+      setState(err instanceof SeveralFolders ? 'several' : 'failed');
     }
   };
 
+  const problem = state === 'idle' || state === 'looking' ? null : NOT_TAKEN[state];
   const found = state === 'idle' && card.length > 0;
   return (
     <div className="flex flex-col gap-6">
@@ -407,7 +414,7 @@ function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: Ca
           void take(scanDrop(e.dataTransfer.items));
         }}
         className={`h-[300px] flex flex-col items-center justify-center gap-5 px-8 text-center border-2 border-dashed ${
-          hover ? 'border-accent bg-accentSoft' : state === 'empty' || state === 'failed' ? 'border-warn bg-panel' : 'border-rule bg-panel'
+          hover ? 'border-accent bg-accentSoft' : problem ? 'border-warn bg-panel' : 'border-rule bg-panel'
         }`}
       >
         {state === 'looking' ? (
@@ -431,11 +438,7 @@ function CardPicker({ card, onCard, onNext }: { card: CardFile[]; onCard: (c: Ca
           </>
         ) : (
           <>
-            {(state === 'empty' || state === 'failed') && (
-              <p className="text-lead text-warn">
-                {state === 'failed' ? 'That folder couldn’t be read. Try again.' : 'No photos in that folder. Choose another one.'}
-              </p>
-            )}
+            {problem && <p className="text-lead text-warn">{problem}</p>}
             <button onClick={() => picker.current!.click()} className={`${bigPrimary} px-8`}>
               Choose the folder
             </button>

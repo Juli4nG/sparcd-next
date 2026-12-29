@@ -39,8 +39,8 @@ describe('ids', () => {
     expect(newShareId()).toMatch(/^[a-z2-7]{26}$/);
     expect([isPersonCode('ana'), isPersonCode('a'), isPersonCode('admin'), isPersonCode('9ana')]).toEqual([true, false, false, false]);
     expect([isLocationId('juniper-draw'), isLocationId('Juniper'), isLocationId('a--b')]).toEqual([true, false, false]);
-    expect([storedName('THUMB.JPG'), storedName('view.jpg'), storedName('IMG_1.JPG'), storedName('IMG..1.JPG')]).toEqual([
-      'original-THUMB.JPG', 'original-view.jpg', 'IMG_1.JPG', 'IMG.1.JPG',
+    expect([storedName('THUMB.JPG'), storedName('view.jpg'), storedName('IMG_1.JPG'), storedName('IMG..1.JPG'), storedName('IMG\\1.JPG')]).toEqual([
+      'original-THUMB.JPG', 'original-view.jpg', 'IMG_1.JPG', 'IMG.1.JPG', 'IMG_1.JPG',
     ]);
   });
 });

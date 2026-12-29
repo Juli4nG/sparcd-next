@@ -157,6 +157,16 @@ it('Shift on its own tags with the species put on it; held for another key, a cl
   expect(receipt()).toBe('Gray fox on photo 2');
 });
 
+it('a count set for one species is not used for the next one on the same photo', async () => {
+  render(<Screen loaded={await keys({ numbers: [], letters: {} })} />);
+  await shown();
+  for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: 'One more' }));
+  press('l');
+  press('b');
+  const count = (name: string) => screen.getByRole('group', { name: `Count of ${name}` }).querySelector('input')!.value;
+  expect([count('Bobcat'), count('Black bear')]).toEqual(['5', '1']);
+});
+
 it('Shift with no species on it does nothing', async () => {
   render(<Screen loaded={await keys({ numbers: [], letters: {} })} />);
   await shown();
