@@ -73,7 +73,10 @@ const rangeOf = (times) => times.reduce(([first, last], t) => [
   Date.parse(t) < Date.parse(first) ? t : first, Date.parse(t) > Date.parse(last) ? t : last,
 ], [times[0], times[0]]);
 
-/** Which of their uploads' first and last times move with these videos: those that are the photos' own, and not wider. */
+/** Whether a first (`end` 0) or last (1) time leaves out one of the photos between `range`. */
+const leavesOut = (time, end, range) => (end ? Date.parse(range[1]) > Date.parse(time) : Date.parse(range[0]) < Date.parse(time));
+
+/** Which of their uploads' first and last times move with these videos: those that are the photos' own, and those a video would now fall outside. */
 function datesOf(files, videos) {
   const media = open('media.csv', files['media.csv']);
   const deployments = open('deployments.csv', files['deployments.csv']);
@@ -87,7 +90,8 @@ function datesOf(files, videos) {
     const before = rangeOf(theirs.map((m) => m[time]));
     const after = rangeOf(theirs.map((m) => videos.get(m[id])?.to ?? m[time]));
     ends.forEach((i, end) => {
-      if (Date.parse(row[i]) === Date.parse(before[end]) && before[end] !== after[end]) {
+      const own = Date.parse(row[i]) === Date.parse(before[end]) && before[end] !== after[end];
+      if (own || leavesOut(row[i], end, after)) {
         dates.push({ deploymentID: row[name], end: ['deploymentStart', 'deploymentEnd'][end], from: row[i], to: after[end] });
       }
     });
@@ -127,6 +131,10 @@ export function moved(files, videos, dates, created) {
     for (const { deploymentID, end, from, to } of dates) {
       if (row[at('deploymentID')] === deploymentID && row[at(end)] === from) row[at(end)] = to;
     }
+    // Photos may have been added since the correction being undone.
+    const media = tables['media.csv'];
+    const range = rangeOf(media.rows.filter((m) => m[media.at('deploymentID')] === row[at('deploymentID')]).map((m) => m[media.at('timestamp')]));
+    ['deploymentStart', 'deploymentEnd'].map(at).forEach((i, end) => { if (leavesOut(row[i], end, range)) row[i] = range[end]; });
   }
 
   const about = JSON.parse(files['datapackage.json']);

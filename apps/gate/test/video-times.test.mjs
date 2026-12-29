@@ -132,6 +132,17 @@ describe('a correction', () => {
     assert.deepEqual([lab.text('deployments.csv'), lab.text('media.csv')], [wider, FILES['media.csv']]);
   });
 
+  test("keeps every photo within its upload's dates, one added before the undo too", async () => {
+    // The first time is later than its videos' right ones, and its last is theirs.
+    const late = { 'deployments.csv': FILES['deployments.csv'].replace(at('17T06:00:00'), at('17T06:30:00')) };
+    const lab = setup(late);
+    await lab.apply();
+    assert.equal(lab.text('deployments.csv'), RIGHT['deployments.csv']);
+    lab.write('sparcd-next-ana/media.csv', RIGHT['media.csv'].replace('p2,', `p5,${NORTH},${at('17T07:10:00')},IMG_5.JPG,image/jpeg,\np2,`).replace(at('17T07:30:00'), at('17T16:00:00')));
+    await lab.undo();
+    assert.equal(lab.text('deployments.csv'), FILES['deployments.csv'].replace(at('17T14:00:00'), at('17T16:00:00')));
+  });
+
   test('needs the number of videos the plan gave, and its owner paused for a minute', async () => {
     const lab = setup();
     await assert.rejects(lab.apply(3), /has 2 videos to correct, not 3/);
