@@ -155,7 +155,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const wide = useWide();
   const full = useFullScreen();
   /** The photo in full screen: it takes all the room beside the species, and the top bar's few words go over them. */
-  const bare = full && wide && !grid;
+  const bare = full && wide && !grid && photos.length > 0;
   const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
@@ -427,10 +427,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
               <GridIcon />
             </button>
           )}
-          <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
+          <BarButton tight={bare} onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
             {BRIGHTEN[brighten].label}
           </BarButton>
           <BarButton
+            tight={bare}
             buttonRef={adjustButton}
             onClick={() => setAdjusting(!adjusting)}
             expanded={adjusting}
@@ -441,7 +442,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
             Adjust
           </BarButton>
         </div>
-        <BarButton onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
+        <BarButton tight={bare} onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
           Undo
         </BarButton>
       </div>
@@ -555,11 +556,16 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
               The keys keep the photo, and its zoom, when the panel changes sides. */}
           {!railFirst && photoPane}
           {bare && (
-            <div className={`row-start-1 ${left ? 'col-start-1 border-r' : 'col-start-2 border-l'} min-w-0 flex items-start gap-3 px-4 pt-2 pb-2 border-rule`}>
+            <div className={`row-start-1 ${left ? 'col-start-1 border-r' : 'col-start-2 border-l'} min-w-0 flex items-start gap-3 px-5 pt-2 pb-2 border-rule`}>
               <div className="min-w-0 flex-1 flex flex-col gap-1">
-                <h1 title={title} className="truncate text-body font-[600] text-ink">
-                  {title}
-                </h1>
+                <div className="flex items-baseline gap-2">
+                  <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 px-1 -ml-1 no-underline`}>
+                    <span aria-hidden>←</span>
+                  </a>
+                  <h1 title={title} className="min-w-0 truncate text-body font-[600] text-ink">
+                    {title}
+                  </h1>
+                </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <Progress done={tagged} total={photos.length} />
                   {queue && (
@@ -772,8 +778,9 @@ function FullScreenButton({ full, short, className = '', wordsClass }: { full: b
   );
 }
 
-/** Square buttons under the photo; at phone width just the icon, named by `label`. */
-function BarButton({ onClick, label, title, icon, pressed, expanded, disabled, buttonRef, children }: {
+/** Square buttons under the photo; at phone width just the icon, named by `label`, and `tight` ones on any narrower screen. */
+function BarButton({ tight, onClick, label, title, icon, pressed, expanded, disabled, buttonRef, children }: {
+  tight?: boolean;
   onClick: () => void;
   label: string;
   title?: string;
@@ -798,7 +805,7 @@ function BarButton({ onClick, label, title, icon, pressed, expanded, disabled, b
       } disabled:border-ruleSoft disabled:text-inkMute disabled:bg-transparent disabled:hover:border-ruleSoft ${focusRing}`}
     >
       {icon}
-      <span className="max-sm:hidden">{children}</span>
+      <span className={tight ? 'max-[1199px]:hidden' : 'max-sm:hidden'}>{children}</span>
     </button>
   );
 }
