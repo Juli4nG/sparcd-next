@@ -29,6 +29,7 @@ Media/<sha256>/view.jpg               1600 px long side, no EXIF; a still frame 
 Media/<sha256>/camera-data.exif       the camera data taken out of it, but where it was taken (see below)
 shares.json                           share recipes (sharing only)
 tagger-keys.json                      the person's own Tagger keys (below)
+removals.json                         uploads an admin removed, written by the gate (below)
 keys.json                             their Tagger keys before 2026-12-16, read once (below)
 shared/<share id>/...                 one generated package per share
 shared/<share id>/tags/<code>.csv     one helper's tags for that share (drop box)
@@ -48,6 +49,7 @@ files/<sha256>.gz          a file's bytes, gzipped, stored once however many cop
 sets/<who>/<time>.json     one copy of a person's bucket, or of `settings`, taken when something had changed
 status.json                { "at", "problems", "pruned" }: when the last run ended and what it found wrong
 running.json               there while a run or a restore works, so there's one at a time
+corrections/<code>/<time>.json   the video times one correction changed, old and new, to undo it by
 ```
 
 `<time>` is UTC, `2026-11-20T17-07-02Z`. A copy lists every file by key:
@@ -167,10 +169,18 @@ A volunteer can also add a site of their own in the Uploader:
 - `observationType` is optional and defaults to `animal`. `Homo sapiens` is
   `human`, the "Unknown" entry is `unknown`, and "Ghost" (a false trigger) is
   `blank`.
-- `scientificName` is the species key. Values are trimmed.
-- `keyBinding` is one character or null. The Tagger also has its own
-  standalone Shift and Control bindings (#628), which live in the Tagger, not
-  in this file.
+- `scientificName` is the species key. Values are trimmed. Tags name a species
+  by it, so Admin doesn't change it once the species is on the list.
+- `keyBinding` is one character, `Shift` or null. The Tagger takes a letter, in
+  either case, or `Shift`, spelled so, and ignores any other character.
+- `expired` is optional, `true` or `false`. An expired species, "archived" in
+  Admin, is no longer tagged: the Tagger leaves it out of its lists and off
+  every key, the lab's and the person's own. Its entry still names the tags it
+  has, in the Tagger, the Explorer and the old storage's tags the Explorer
+  reads. Admin clears its `keyBinding` when it expires one and when it brings
+  one back, and offers to remove only an expired species. The lab's `blank`
+  entry isn't expired: it only names "Nothing in the photo", which the Tagger
+  always offers.
 
 ## IDs
 
@@ -195,6 +205,11 @@ The same photo (same `mediaID`) is stored once per bucket. If it's already in
 - Camera time comes from EXIF `DateTimeOriginal`. Its offset is
   `OffsetTimeOriginal` when present, else `lab.json` `timeZone` at that
   instant.
+- A video's camera time is the creation time in its `mvhd` box, as local wall
+  clock in the lab zone. GardePro cameras write UTC there, and name the file by
+  their own clock (`<camera>_<YYMMDDhhmmss>_<0001>.MP4`). Where such a name and
+  the `mvhd` time are whole quarter hours apart (within 2 s, and at most 14 h),
+  the name's clock is the camera time.
 - A photo with no camera time gets an estimate, using the existing logic from
   `apps/sparcd-uploader/src/lib/estimateCaptureTime.ts`:
   - Its neighbours in natural file-name order are interpolated.
@@ -245,10 +260,9 @@ text or subtitle track (a `trak` whose handler is `meta`, `sbtl`, `text` or
 Box sizes don't change, so chunk offsets stay valid and the video still plays.
 A video with a compressed movie header (`cmov`), or a fragmented one with such
 a track, can't be cleaned this way and isn't uploaded; one whose sample table
-points outside `mdat` is malformed and left out too. Its time
-is the `mvhd` creation time, read first. Trail cameras write local wall-clock
-time there, so it takes the lab zone like a photo's `DateTimeOriginal`; zero or
-a time before 2000 counts as missing and is estimated.
+points outside `mdat` is malformed and left out too. Its creation time is read
+first (Times, above); zero or a time before 2000 counts as missing and is
+estimated.
 
 ### camera-data.exif
 
@@ -461,10 +475,10 @@ package resource.
   person put on each. null, or no entry, is a key that tags nothing. Only the
   person changes a key; nothing fills or moves one by itself. 0 always marks
   the photo with the lab's blank entry and isn't in the file.
-- `letters` are the person's own letter keys, lower-case, over the lab's
-  `keyBinding`s. null turns one of the lab's off. `Shift`, spelled so, is
-  either Shift key, which tags when let go with nothing else pressed while it
-  was down; the lab's `keyBinding`s never use it.
+- `letters` are the person's own letter keys, lower-case, and `Shift`, over the
+  lab's `keyBinding`s. null turns one of the lab's off. `Shift`, here and in a
+  `keyBinding`, is either Shift key, which tags when let go with nothing else
+  pressed while it was down.
 - The Tagger keeps a species on one key: giving it a key takes it off any
   other, the lab's letter included, and the species that had that key loses
   it. A lab letter given back to its own species is left out of `letters`.
@@ -487,6 +501,28 @@ package resource.
 
   After that `keys.json` is never read again. A Tagger tab left open from
   before keeps rewriting it, moving number keys, and that changes nothing.
+
+### removals.json
+
+The uploads an admin removed, "archived" in Admin: hidden from everyone, with
+nothing in the package changed or deleted. It isn't a package resource, so
+other Camtrap DP readers still see every upload.
+
+```json
+{ "events": [{ "deploymentID": "juniper-draw_2026-11-17", "removed": true, "by": "eve", "at": "2026-12-21T17:02:11.000Z" }] }
+```
+
+- Events are only ever added, oldest first. The latest event of an upload
+  decides: `removed: true` takes it out, `false` brings it back. `by` is the
+  admin's code and `at` the gate's time.
+- Only the gate writes it, for an admin (GATE.md, Removed uploads). No file
+  means nothing was removed.
+- The Uploader, the Tagger, the Explorer and Admin's Overview leave a removed
+  upload out: its row in `deployments.csv`, its photos and its tags. Admin's
+  Uploads lists it apart, with who removed it and when, to bring it back.
+- Writes start from the stored rows, so a save never drops a removed upload.
+- The Uploader won't save a folder into a removed upload, and a photo already
+  in one stays there, as any photo stays in its first upload.
 
 ## Writing safely
 

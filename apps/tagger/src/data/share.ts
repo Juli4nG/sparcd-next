@@ -184,7 +184,7 @@ export async function loadShareCard(session: Session, url: string, endpoint: str
     own: false,
     // A share has no originals: its view.jpg stands in for zoom.
     imageUrl: async (mediaID, size) => (size === 'thumb' ? thumbs : views).get(mediaID)!,
-    site: { cards: new Set(), observations: [] },
+    observations: [],
     share: { bucket, id, by: typeof title === 'string' && title ? title : owner, ends: linkEnds(url) },
   };
 }

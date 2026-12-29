@@ -18,6 +18,8 @@ export type Species = {
   speciesIconURL: string;
   keyBinding: string | null;
   observationType: ObservationType;
+  /** No longer tagged, but still names the tags it has (FORMAT.md). */
+  expired?: true;
 };
 
 export type License = { name?: string; path?: string; title?: string; scope: 'data' | 'media' };
@@ -45,7 +47,7 @@ export const parseSites = (csv: string): Site[] =>
     deploymentGroups: (r.deploymentGroups ?? '').trim(),
   }));
 
-type RawSpecies = Partial<Record<keyof Species, string | null>>;
+type RawSpecies = Partial<Record<Exclude<keyof Species, 'expired'>, string | null>> & { expired?: boolean };
 
 export const parseSpecies = (json: string): Species[] =>
   (JSON.parse(json) as RawSpecies[]).map((s) => ({
@@ -54,6 +56,10 @@ export const parseSpecies = (json: string): Species[] =>
     speciesIconURL: (s.speciesIconURL ?? '').trim(),
     keyBinding: s.keyBinding?.trim() || null,
     observationType: ((s.observationType ?? '').trim() || 'animal') as ObservationType,
+    ...(s.expired === true && { expired: true as const }),
   }));
+
+/** The species people tag from: the list without the expired ones. */
+export const taggable = (list: Species[]): Species[] => list.filter((s) => !s.expired);
 
 export const parseLab = (json: string): Lab => JSON.parse(json) as Lab;

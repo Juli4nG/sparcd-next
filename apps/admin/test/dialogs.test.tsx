@@ -6,6 +6,7 @@ import { labSites } from '../src/access';
 import type { Access, Person } from '../src/gate';
 import { AccessDialog, People, PeopleView } from '../src/People';
 import { Sites } from '../src/Sites';
+import { SpeciesList } from '../src/SpeciesList';
 
 const SITES =
   'locationID,locationName,latitude,longitude,deploymentGroups\n' +
@@ -20,6 +21,20 @@ const person = (access: Partial<Person>): Person => ({
 });
 
 afterEach(cleanup);
+
+/** A gate holding one settings file, and what each save put. */
+function fileGate(text: string) {
+  const put: string[] = [];
+  const gate = async (_path: string, options?: { method?: string; body?: Uint8Array }) => {
+    if (options?.method === 'PUT') {
+      text = Buffer.from(options.body!).toString();
+      put.push(text);
+      return Response.json({});
+    }
+    return new Response(text, { headers: { etag: `"${put.length}"` } });
+  };
+  return { session: { code: 'eve', gate } as unknown as Session, put };
+}
 
 const box = (name: RegExp | string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
 const kind = (name: string) => screen.getByRole('radio', { name: new RegExp(`^${name}`) }) as HTMLInputElement;
@@ -177,21 +192,6 @@ describe('Add a person', () => {
 });
 
 describe('a site’s area', () => {
-  /** A gate holding sites.csv, and what each save put. */
-  function sitesGate() {
-    let text = SITES;
-    const put: string[] = [];
-    const gate = async (_path: string, options?: { method?: string; body?: Uint8Array }) => {
-      if (options?.method === 'PUT') {
-        text = Buffer.from(options.body!).toString();
-        put.push(text);
-        return Response.json({});
-      }
-      return new Response(text, { headers: { etag: `"${put.length}"` } });
-    };
-    return { session: { code: 'eve', gate } as unknown as Session, put };
-  }
-
   const addSite = async (name: string) => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add a site' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
@@ -201,7 +201,7 @@ describe('a site’s area', () => {
   const area = () => screen.getByLabelText('Range or area') as HTMLSelectElement;
 
   it('is picked from the lab’s areas, or none', async () => {
-    const { session, put } = sitesGate();
+    const { session, put } = fileGate(SITES);
     render(<Sites session={session} />);
     await addSite('Cave Creek');
     expect([...area().options].map((o) => o.text)).toEqual(['No area', 'Area 1', 'Area 2', 'New area…']);
@@ -213,7 +213,7 @@ describe('a site’s area', () => {
   });
 
   it('may be a new one, which is the area already on the list when it differs only in case or spaces', async () => {
-    const { session, put } = sitesGate();
+    const { session, put } = fileGate(SITES);
     render(<Sites session={session} />);
     await addSite('Cave Creek');
     fireEvent.change(area(), { target: { value: '|' } });
@@ -227,7 +227,7 @@ describe('a site’s area', () => {
   });
 
   it('keeps a new name as typed, trimmed', async () => {
-    const { session, put } = sitesGate();
+    const { session, put } = fileGate(SITES);
     render(<Sites session={session} />);
     await addSite('Cave Creek');
     fireEvent.change(area(), { target: { value: '|' } });
@@ -238,9 +238,90 @@ describe('a site’s area', () => {
   });
 
   it('starts as the site’s own when editing', async () => {
-    const { session } = sitesGate();
+    const { session } = fileGate(SITES);
     render(<Sites session={session} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit South Mesa' }));
     expect(area().value).toBe('Area 2');
+  });
+});
+
+describe('a species’ key', () => {
+  it('is Shift with its button, or the letter typed, and one takes the other’s place', async () => {
+    const { session, put } = fileGate(JSON.stringify([{ name: 'Ghost', scientificName: 'Casper', keyBinding: 'G', observationType: 'blank' }]));
+    render(<SpeciesList session={session} />);
+    const edit = async () => fireEvent.click(await screen.findByRole('button', { name: 'Edit Ghost' }));
+    const letter = () => screen.getByLabelText('Key') as HTMLInputElement;
+    const shift = () => screen.getByRole('button', { name: 'Shift' });
+    await edit();
+    expect([letter().value, shift().getAttribute('aria-pressed')]).toEqual(['G', 'false']);
+    fireEvent.click(shift());
+    expect([letter().value, shift().getAttribute('aria-pressed')]).toEqual(['', 'true']);
+    save();
+    await waitFor(() => expect(put).toHaveLength(1));
+    expect(JSON.parse(put[0])[0].keyBinding).toBe('Shift');
+    expect(await screen.findByTitle('Key Shift')).toBeTruthy();
+
+    await edit();
+    expect(shift().getAttribute('aria-pressed')).toBe('true');
+    fireEvent.change(letter(), { target: { value: 'h' } });
+    expect([letter().value, shift().getAttribute('aria-pressed')]).toEqual(['h', 'false']);
+    save();
+    await waitFor(() => expect(put).toHaveLength(2));
+    expect(JSON.parse(put[1])[0].keyBinding).toBe('h');
+  });
+});
+
+describe('an archived species', () => {
+  const LIST = JSON.stringify([
+    { name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: 'L' },
+    { name: 'Puma', scientificName: 'Puma concolor', keyBinding: null },
+  ]);
+  const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+  const archivedList = () => within(screen.getByRole('region', { name: 'Archived species' }));
+
+  it('leaves the list people tag from, keeps its name, and can come back or be removed', async () => {
+    const { session, put } = fileGate(LIST);
+    render(<SpeciesList session={session} />);
+    await click('Archive Bobcat');
+    expect(screen.getByRole('dialog').textContent).toContain('Its key, L, becomes free.');
+    await click('Archive');
+    await waitFor(() => expect(put).toHaveLength(1));
+    expect(JSON.parse(put[0])[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: null, expired: true });
+    expect(await screen.findByText('1 on the list people tag from. 1 archived.')).toBeTruthy();
+    expect(archivedList().getByText('Bobcat')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Remove Puma' })).toBeNull();
+
+    await click('Bring back Bobcat');
+    await click('Bring back');
+    await waitFor(() => expect(put).toHaveLength(2));
+    expect(JSON.parse(put[1])[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: null });
+
+    await click('Archive Puma');
+    await click('Archive');
+    await click('Remove Puma');
+    expect(screen.getByRole('dialog').textContent).toContain('show it only as Puma concolor');
+    await click('Remove');
+    await waitFor(() => expect(put).toHaveLength(4));
+    expect(JSON.parse(put[3]).map((s: { name: string }) => s.name)).toEqual(['Bobcat']);
+  });
+
+  it('is never the blank entry', async () => {
+    const { session } = fileGate(JSON.stringify([
+      { name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: 'L' },
+      { name: 'Nothing in the photo', scientificName: '', keyBinding: null, observationType: 'blank' },
+    ]));
+    render(<SpeciesList session={session} />);
+    expect(await screen.findByRole('button', { name: 'Archive Bobcat' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Archive Nothing in the photo' })).toBeNull();
+  });
+
+  it('keeps its scientific name once it is on the list', async () => {
+    const { session } = fileGate(LIST);
+    render(<SpeciesList session={session} />);
+    await click('Edit Bobcat');
+    expect((screen.getByLabelText('Scientific name') as HTMLInputElement).readOnly).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await click('Add a species');
+    expect((screen.getByLabelText('Scientific name') as HTMLInputElement).readOnly).toBe(false);
   });
 });

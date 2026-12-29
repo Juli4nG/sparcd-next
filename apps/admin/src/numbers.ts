@@ -1,4 +1,4 @@
-import { helperObservations, isShared, readPackage, withHelperTags, type Bucket, type Media, type Observation, type PackageRows, type Species } from '@sparcd/bucket';
+import { helperObservations, isShared, readPackageShown, withHelperTags, type Bucket, type Media, type Observation, type PackageRows, type Species } from '@sparcd/bucket';
 
 export type Numbers = { uploads: number; photos: number; videos: number; tagged: number; last: string };
 
@@ -37,8 +37,9 @@ export const percent = ({ tagged, photos }: Numbers): string => {
   return `${Math.min(99, Math.max(1, Math.round((tagged / photos) * 100)))}%`;
 };
 
+/** Uploads an admin removed don't count. */
 export async function readNumbers(bucket: Bucket, species: Species[]): Promise<Numbers> {
-  const rows = await readPackage(bucket);
+  const rows = await readPackageShown(bucket, true);
   const helpers = await helperObservations(bucket, rows.media, species, rows.observations);
   return numbersOf(rows, withHelperTags(rows, helpers));
 }

@@ -619,9 +619,15 @@ test('admin routes are exact', () => {
   assert.equal(apiRoute('GET', '/-/whoami').admin, undefined);
   assert.equal(apiRoute('GET', '/-/lab').admin, undefined);
   for (const [method, path] of [['GET', '/-/admin/people'], ['POST', '/-/admin/people'], ['POST', '/-/admin/people/ana'],
-    ['POST', '/-/admin/people/ana/password'], ['GET', '/-/admin/settings/sites.csv'], ['PUT', '/-/admin/settings/lab.json']]) {
+    ['POST', '/-/admin/people/ana/password'], ['GET', '/-/admin/settings/sites.csv'], ['PUT', '/-/admin/settings/lab.json'],
+    ['POST', '/-/admin/uploads/ana/juniper-draw_2026-11-17']]) {
     assert.equal(apiRoute(method, path)?.admin, true, path);
   }
+  for (const path of ['/-/admin/uploads/ana', '/-/admin/uploads/ana/Juniper_2026-11-17', '/-/admin/uploads/ana/juniper-draw_2026-11-17/x',
+    '/-/admin/uploads/ana/../ben/juniper-draw_2026-11-17', '/-/admin/uploads/A/juniper-draw_2026-11-17']) {
+    assert.equal(apiRoute('POST', path), null, path);
+  }
+  assert.equal(apiRoute('GET', '/-/admin/uploads/ana/juniper-draw_2026-11-17'), null);
   for (const [method, path] of [['DELETE', '/-/admin/people/ana'], ['PUT', '/-/admin/people/ana'], ['GET', '/-/admin/people/ana'], ['HEAD', '/-/whoami'],
     ['POST', '/-/whoami'], ['GET', '/-/admin/people/'], ['GET', '/-//admin/people'], ['POST', '/-/admin/people/Ana'], ['POST', '/-/admin/people/ana/x'],
     ['GET', '/-/admin/settings/access/people/ana.json'], ['GET', '/-/admin/settings/people'], ['PUT', '/-/admin/settings/access%2Fsites.csv'],
@@ -761,10 +767,13 @@ describe('settings files', () => {
       ['species.json', species({ scientificName: undefined }), /entry 1 has no scientificName/],
       ['species.json', species({ name: 7 }), /entry 1 has no name/],
       ['species.json', species({ keyBinding: 'AB' }), /keyBinding/],
+      ['species.json', species({ keyBinding: 'shift' }), /keyBinding/],
       ['species.json', species({ keyBinding: '' }), /keyBinding/],
       ['species.json', species({ keyBinding: undefined }), /keyBinding/],
       ['species.json', species({ observationType: 'ghost' }), /observationType/],
       ['species.json', species({ observationType: null }), /observationType/],
+      ['species.json', species({ expired: 'yes' }), /expired is true or false/],
+      ['species.json', species({ expired: null }), /expired is true or false/],
       ['species.json', two({ name: ' Bobcat ' }), /entry 2: name "Bobcat"/],
       ['species.json', two({ scientificName: 'Lynx rufus' }), /entry 2: scientificName "Lynx rufus"/],
       ['sites.csv', EXACT.replace('juniper-draw', 'Juniper Draw'), /line 2: locationID "Juniper Draw"/],
@@ -776,6 +785,9 @@ describe('settings files', () => {
       await assert.rejects(put(name, text), (err) => err.status === 400 && why.test(err.message), `${name} ${text}`);
     }
     assert.deepEqual(puts, []);
+    await put('species.json', species({ keyBinding: 'Shift' }));
+    await put('species.json', species({ keyBinding: null, expired: true }));
+    assert.deepEqual(puts.splice(0), ['species.json', 'species.json']);
     for (const shareLinks of ['everyone', 'admins']) await put('lab.json', JSON.stringify({ shareLinks }));
     assert.equal(puts.filter((key) => key === 'lab.json').length, 2);
   });

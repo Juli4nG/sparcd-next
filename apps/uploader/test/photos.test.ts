@@ -64,6 +64,23 @@ describe('rows', () => {
   });
 });
 
+describe('a video from a camera that writes UTC', () => {
+  it('has the time of the photo taken with it', () => {
+    const card = ['TRAILCAM_261117063005_0011.JPG', 'TRAILCAM_261117063005_0012.MP4', 'VID_0001.MP4'].map((n) => ({ path: `DCIM/${n}`, file: new File([], n) }));
+    const photos = toPhotos(
+      card,
+      [
+        { sha256: id('1'), dateTimeOriginal: '2026:11:17 06:30:05' },
+        { sha256: id('2'), dateTimeOriginal: '2026:11:17 13:30:05' },
+        { sha256: id('3'), dateTimeOriginal: '2026:11:17 13:30:05' },
+      ],
+      'America/Phoenix',
+    );
+    expect(photos.map((p) => p.timestamp)).toEqual(['2026-11-17T06:30:05-07:00', '2026-11-17T06:30:05-07:00', '2026-11-17T13:30:05-07:00']);
+    expect(photos.some((p) => p.estimated)).toBe(false);
+  });
+});
+
 describe('mediaRow', () => {
   it('gives each file its media type by extension', () => {
     expect(mediaRow(photo('a', 'IMG_1.JPG'), 'x').fileMediatype).toBe('image/jpeg');

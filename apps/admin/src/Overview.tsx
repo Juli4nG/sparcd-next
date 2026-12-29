@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { quietLink } from '@sparcd/auth-ui';
-import { limited, parseSpecies, readLab, type Bucket, type Session, type Species } from '@sparcd/bucket';
-import { listPeople, reason, type Person } from './gate';
+import { limited, type Session } from '@sparcd/bucket';
+import { reason, type Person } from './gate';
+import { dayOf, readPeople, type LabPeople as Lab } from './labPeople';
 import { percent, readNumbers, totalOf, type Numbers } from './numbers';
 import { Page, Waiting, kicker, plural, smallButton } from './ui';
 
@@ -9,19 +10,6 @@ import { Page, Waiting, kicker, plural, smallButton } from './ui';
 const LANES = 4;
 
 type Row = Numbers | 'failed';
-type Lab = { people: Person[]; buckets: Map<string, Bucket>; species: Species[] };
-
-const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const dayOf = (iso: string) => (iso ? day.format(new Date(`${iso}T00:00:00Z`)) : '–');
-
-async function readPeople(session: Session): Promise<Lab> {
-  const [people, lab, species] = await Promise.all([listPeople(session), readLab(session), session.settings.getText('species.json')]);
-  return {
-    people,
-    buckets: new Map([[session.code, session.bucket], ...lab.people.map((p): [string, Bucket] => [p.code, p.bucket])]),
-    species: species === null ? [] : parseSpecies(species),
-  };
-}
 
 const COLUMNS = 'sm:grid-cols-[minmax(0,1fr)_5rem_5rem_6rem_9rem_7.5rem] sm:gap-x-4';
 

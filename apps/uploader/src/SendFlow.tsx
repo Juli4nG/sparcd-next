@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { S3Error, deploymentId, parseLab, parseSites, readTable, type Lab, type Session, type Site } from '@sparcd/bucket';
+import { S3Error, deploymentId, parseLab, parseSites, readRemovals, readTable, removedUploads, type Lab, type Session, type Site } from '@sparcd/bucket';
 import { Message, PawTrail, TAG_URL, useOnline, bigPrimary, bigSecondary, focusRing, quietLink } from '@sparcd/auth-ui';
 import { cardLine, rangeOf } from './cardLine';
 import { doneWords } from './done';
@@ -29,12 +29,13 @@ const deferred = (): Deferred => {
 };
 
 export function SendFlow({ session, onSending, onSignIn }: { session: Session; onSending: (on: boolean) => void; onSignIn: () => void }) {
-  const [settings, setSettings] = useState<{ lab: Lab; sites: Site[]; own: Site[] } | 'failed'>();
+  const [settings, setSettings] = useState<{ lab: Lab; sites: Site[]; own: Site[]; removed: ReadonlyMap<string, unknown> } | 'failed'>();
   const [step, setStep] = useState<Step>('card');
   const [guessDate, setGuessDate] = useState<string>();
   const [site, setSite] = useState<Site>();
   const [date, setDate] = useState(daysAgo(0));
   const [notes, setNotes] = useState('');
+  const [finishing, setFinishing] = useState(false);
   const [card, setCard] = useState<CardFile[]>([]);
   const [started, setStarted] = useState(false);
   /** Each folder's upload waits on its own answers. */
@@ -43,10 +44,15 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
   const upload = useUpload(session, lab, card, started, details.promise);
 
   useEffect(() => {
-    Promise.all([session.settings.getText('lab.json'), session.settings.getText('sites.csv'), readTable(session.bucket, 'deployments')]).then(
-      ([lab, csv, deployments]) => {
+    Promise.all([
+      session.settings.getText('lab.json'),
+      session.settings.getText('sites.csv'),
+      readTable(session.bucket, 'deployments'),
+      readRemovals(session.bucket),
+    ]).then(
+      ([lab, csv, deployments, removals]) => {
         const sites = parseSites(csv!);
-        setSettings({ lab: parseLab(lab!), sites, own: ownSites(deployments, session.code, sites) });
+        setSettings({ lab: parseLab(lab!), sites, own: ownSites(deployments, session.code, sites), removed: removedUploads(removals) });
       },
       () => setSettings('failed'),
     );
@@ -120,31 +126,48 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
       </Screen>
     );
   const line = cardLine({ range: rangeOf(site!.deploymentGroups), name: site!.locationName, id: site!.locationID, count: counted(namesOf(card)), date });
+  const deploymentID = deploymentId(site!.locationID, date);
   if (step === 'notes')
     return (
       <Screen onBack={() => setStep('date')} question="Anything to add?" folder={folder} bar={bar}>
         <div className="flex flex-col gap-5">
           <p className="text-lead text-ink">{line}</p>
-          <label className="flex flex-col gap-2 text-body text-inkSoft">
-            Notes (you can leave this empty)
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-              className={`w-full px-4 py-3 border-2 border-ink bg-panel text-lead text-ink ${focusRing}`}
-            />
-          </label>
-          <div>
-            <button
-              onClick={() => {
-                details.resolve({ site: site!, deploymentID: deploymentId(site!.locationID, date), comments: notes.trim() });
-                setStep('send');
-              }}
-              className={`${bigPrimary} px-8`}
-            >
-              Finish
-            </button>
-          </div>
+          {/* Photos sent into an upload an admin archived would show nowhere. */}
+          {settings.removed.has(deploymentID) ? (
+            <p role="alert" className="text-lead text-warn">
+              An admin archived your upload from {site!.locationName} on {longDay(date)}. Go back and choose another date, or ask an admin to
+              bring that upload back.
+            </p>
+          ) : (
+            <>
+              <label className="flex flex-col gap-2 text-body text-inkSoft">
+                Notes (you can leave this empty)
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={3}
+                  className={`w-full px-4 py-3 border-2 border-ink bg-panel text-lead text-ink ${focusRing}`}
+                />
+              </label>
+              <div>
+                <button
+                  disabled={finishing}
+                  onClick={async () => {
+                    // An admin may have archived it since this page read the list. Unread, the upload goes on: nothing is lost either way.
+                    setFinishing(true);
+                    const removed = await readRemovals(session.bucket).then(removedUploads, () => null);
+                    setFinishing(false);
+                    if (removed?.has(deploymentID)) return setSettings({ ...settings, removed });
+                    details.resolve({ site: site!, deploymentID, comments: notes.trim() });
+                    setStep('send');
+                  }}
+                  className={`${bigPrimary} px-8`}
+                >
+                  Finish
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </Screen>
     );

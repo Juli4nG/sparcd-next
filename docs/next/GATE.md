@@ -135,6 +135,7 @@ Admin only; anyone else gets 403:
 | `POST /-/admin/people/<code>/password` | sets a new password and returns `{ password }`, shown once |
 | `GET /-/admin/settings/<file>` | `lab.json`, `species.json` or `sites.csv` as stored, with its `ETag`; 404 when there is none. `sites.csv` is the exact list, `access/sites.csv` |
 | `PUT /-/admin/settings/<file>` | checks and stores that file as the CLI's `settings put` does, and returns `{}` with the new `ETag`. 412 when someone else saved since; 400 with the reason when the file is refused |
+| `POST /-/admin/uploads/<code>/<deploymentID>` `{ removed }` | takes that upload out of what everyone sees (`true`) or brings it back (`false`), under **Removed uploads** (below), and returns `{ removed: [deploymentID] }`, all of that person's uploads now out |
 
 - The CLI and these endpoints run the same code (`people.mjs`, `settings.mjs`).
 - The admin flag is set only with the CLI. Another admin's name, status and
@@ -173,7 +174,7 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 
 | bucket | allowed |
 | --- | --- |
-| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below); no PutObject under `tags/`, whose files only their helpers write (**Lab tagging**, **Area access**); for a login with `canUpload: false`, no PutObject but a Tagger's `tagger-keys.json` (below) |
+| the person's own `sparcd-next-<code>` | GetObject, HeadObject, ListObjectsV2, HeadBucket, GetBucketLocation, PutObject; `shares.json` and `shared/` only under **Share links** (below); no PutObject under `tags/`, whose files only their helpers write (**Lab tagging**, **Area access**), or of `removals.json`, which only the gate writes (**Removed uploads**); for a login with `canUpload: false`, no PutObject but a Tagger's `tagger-keys.json` (below) |
 | `sparcd-next-settings` | GetObject, HeadObject, ListObjectsV2, except anything under `access/`; for a login with `canUpload: false`, only `lab.json`, `species.json` and a filtered `sites.csv` (below) |
 | another person's `sparcd-next-<code>` | PutObject of `shared/<share id>/tags/<own code>.csv` only, while that share is live (below), by a person who can upload |
 | another active person's `sparcd-next-<code>`, with `labTagging` on, for a person who can upload | the reads and the one write under **Lab tagging** (below) |
@@ -373,6 +374,39 @@ A request that matches nothing below gets a 403 in S3 XML shape.
 - **An admin** reads every person's bucket as stored, photos with people
   included. They tag any active person's uploads as lab tagging does, whatever
   `labTagging` says, and otherwise write only their own bucket.
+- **Removed uploads.** An admin takes an upload out of what everyone sees, or
+  brings it back ("Archive" and "Bring back" in Admin), with
+  `POST /-/admin/uploads/<code>/<deploymentID>`. Nothing in the package changes
+  and nothing is deleted: the gate adds an event to the owner's `removals.json`
+  (FORMAT.md, removals.json), which no login writes.
+  - The person must be known (404) and their bucket inside `BUCKET_ALLOW`
+    (403), the upload one of their own rows in `deployments.csv` as stored,
+    not a copy from a share (404), and the body `{ "removed": true }` or
+    `{ "removed": false }` (400). An upload whose `deploymentTags` still has
+    `uploading:<n>` can't be removed (409), since its photos would keep
+    arriving into an upload nobody sees.
+  - The gate reads `removals.json` and writes it back with one event more,
+    under `If-Match`, or `If-None-Match: *` when there is none yet, trying
+    three times before a 409. An upload already in the state asked for adds
+    nothing, so a repeat or a second admin finds it done. `by` is the
+    caller's code, never the body's. An event that would take the file past
+    1 MiB is a 409, and the file stays as it was.
+  - Removing hides; it doesn't withdraw what someone already has. A helper
+    with the upload open under lab tagging can go on tagging it until they
+    reload, share links made before keep working until they expire, and an
+    Uploader run that starts its save in the seconds between the gate's
+    check and its write still lands in the hidden upload. Nothing is lost in
+    any of these: bringing the upload back shows it all.
+  - Under lab tagging and area access, `deployments.csv` has no removed
+    upload's row, and so area access offers none of its photos, tags files or
+    rows. Lab tagging still serves `media.csv` and `observations.csv` as
+    stored; the apps build an upload from its `deployments.csv` row, so a
+    removed one shows nowhere. A `removals.json` over 1 MiB, or not
+    `{ "events": [{ deploymentID, removed, by, at }] }`, could be hiding any
+    upload: that owner's `deployments.csv` is then unusable to others, and a
+    change is a 409.
+  - The owner and admins read `removals.json` as stored, and the apps leave
+    removed uploads out themselves. No one else may read it.
 - **`canUpload: false`** makes a login that uploads nothing and makes no
   shares. Of other people's uploads it reads only what it was given (Area
   access), with `labTagging` on or off. It has no effect on an admin, who
@@ -542,7 +576,7 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
   `shareLinks` is `everyone` or `admins`. Every site has its own `locationID`
   of the FORMAT.md form and a position that is a number in range.
   `species.json` is a list whose entries each have their own `name` and
-  `scientificName`, a `keyBinding` that is one character or null, and an
+  `scientificName`, a `keyBinding` that is one character, `Shift` or null, and an
   `observationType` that is absent or one of FORMAT.md's four.
 - It stores `sites.csv` exactly as given at `access/sites.csv`, then
   publishes `sites.csv`: the same bytes, or rounded when `lab.json` (the one

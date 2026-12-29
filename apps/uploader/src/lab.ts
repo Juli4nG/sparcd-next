@@ -1,4 +1,4 @@
-import { S3Error, helperObservations, limited, parseSpecies, readLab, readPackageCached, uploadingCount, type Deployment, type LabMember, type Session } from '@sparcd/bucket';
+import { S3Error, helperObservations, limited, parseSpecies, readLab, readPackageShown, uploadingCount, type Deployment, type LabMember, type Session } from '@sparcd/bucket';
 import { ownUploads, type Counts } from './uploads';
 
 /**
@@ -32,7 +32,7 @@ export async function readLabUploads(session: Session): Promise<LabUploads> {
   const failed: LabMember[] = [];
   const uploads = await limited(people, PEOPLE, async (by) => {
     try {
-      const rows = await readPackageCached(by.bucket);
+      const rows = await readPackageShown(by.bucket, session.admin);
       const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin);
       const tagged = new Set([rows.observations, ...helpers.map((h) => h.observations)].flat().map((o) => o.mediaID));
       const mine = new Set(helpers.find((h) => h.code === session.code)?.observations.map((o) => o.mediaID));

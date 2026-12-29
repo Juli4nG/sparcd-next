@@ -68,6 +68,28 @@ export function cameraTime(dateTimeOriginal: unknown, offsetTimeOriginal: unknow
   }
 }
 
+const QUARTER_HOUR = 900;
+/** Seconds between the name's clock and the video's own time, written a moment apart. */
+const SLACK = 2;
+const FURTHEST_ZONE = 14 * 3600;
+
+/**
+ * A video's own time (EXIF-style, from `mp4Time`) as the camera's clock showed it. GardePro names a file by its clock,
+ * `<camera>_<YYMMDDhhmmss>_<0001>.MP4`, as it does the photo taken with it, but writes a video's own time in UTC. So
+ * where the two are whole quarter hours apart, as time zones are, the name's clock is the right one.
+ */
+export function videoTime(fileName: string, written: string | undefined): string | undefined {
+  const name = /_(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_\d{4}\.[^.]+$/.exec(fileName);
+  if (!name || !written) return written;
+  const [, y, mo, d, h, mi, s] = name;
+  const clock = `20${y}:${mo}:${d} ${h}:${mi}:${s}`;
+  const seconds = (time: string) => Date.parse(`${time.slice(0, 10).replaceAll(':', '-')}T${time.slice(11)}Z`) / 1000;
+  // Not a number when the name's digits are no date, and then nothing below is true.
+  const apart = Math.abs(seconds(written) - seconds(clock));
+  const quarters = Math.round(apart / QUARTER_HOUR);
+  return quarters > 0 && apart <= FURTHEST_ZONE + SLACK && Math.abs(apart - quarters * QUARTER_HOUR) <= SLACK ? clock : written;
+}
+
 /** Earliest and latest of some timestamps, compared as instants. */
 export function timeRange(timestamps: string[]): [string, string] {
   const sorted = [...timestamps].sort((a, b) => instant(a) - instant(b));

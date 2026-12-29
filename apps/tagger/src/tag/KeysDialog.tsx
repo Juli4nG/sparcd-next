@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import type { Species } from '@sparcd/bucket';
 import { Dialog, DialogHeader, focusRing, quietLink } from '@sparcd/auth-ui';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
-import { byUse } from './favorites';
+import { byUse } from './uses';
 import { SHIFT, keyName, keyPressed, keysOf } from './keys';
 import { Picture, SpeciesFilter } from './speciesParts';
 import { useShiftTap, type Keys } from './useKeys';
@@ -81,7 +81,7 @@ export function KeysDialog({ keys, pickable, uses, blankName, onClose }: {
             onSet={() => setWaiting({ species: s, zero: false })}
             onCancel={() => setWaiting(null)}
             onClear={own.length ? () => clear(s) : undefined}
-            back={lab && own.join() !== lab.toUpperCase() ? { key: lab.toUpperCase(), go: () => set(s, lab) } : undefined}
+            back={lab && own.join() !== keyName(lab) ? { key: keyName(lab), go: () => set(s, lab) } : undefined}
           />
         );
       })}

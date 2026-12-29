@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { readPackageCached, type Session, type Species } from '@sparcd/bucket';
+import { readPackageShown, type Session, type Species } from '@sparcd/bucket';
 import { cardSummaries, loadSettings, type CardSummary } from './card';
 import { helperNote, readHelpers, type Helper } from './helpers';
 import { keepShown, readLabCards, type LabCards } from './lab';
@@ -49,7 +49,7 @@ export function useUploads(session: Session) {
   const known = useRef<Species[]>();
 
   const readOwn = async () => {
-    const rows = await readPackageCached(session.bucket);
+    const rows = await readPackageShown(session.bucket, true);
     // An upload still being written has its deployment before any of its photos.
     // A Tagger can't save tags on their own, from when they uploaded.
     setOwn(session.tagger ? { cards: [], shared: [] } : { cards: cardSummaries(rows).filter((c) => c.photos > 0), shared: sharedSummaries(rows, session.code) });

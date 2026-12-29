@@ -14,7 +14,28 @@ export const TYPES: [Species['observationType'], string][] = [
   ['blank', 'Nothing in the photo'],
 ];
 
+/** The one key with a name: either Shift key, spelled as FORMAT.md has it. */
+export const SHIFT = 'Shift';
+/** How a key shows. */
+export const keyName = (key: string) => (key === SHIFT ? SHIFT : key.toUpperCase());
+
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Tags name a species by its scientific name, so changing it would leave them under the old one. */
+export const SCIENTIFIC_STAYS = 'Tags are stored under the scientific name, so it can’t change. To use another, archive this species and add a new one.';
+
+/**
+ * Archived in Admin, `expired` in the file: not tagged any more, but still naming the tags it has. Its key goes, so another species can have it.
+ * Brought back, it is tagged again, with no key until one is given.
+ */
+export function setExpired(entries: Entry[], index: number, expired: boolean): Entry[] {
+  return entries.map((entry, i) => {
+    if (i !== index) return entry;
+    const { expired: _, ...rest } = entry;
+    // A key given while it was expired was never checked against the others.
+    return { ...rest, keyBinding: null, ...(expired && { expired: true }) };
+  });
+}
 
 /** What stops this species being saved, or null. `index` is the entry being edited; it isn't compared with itself. */
 export function speciesProblem(entries: Entry[], next: Species, index?: number): string | null {
@@ -22,13 +43,15 @@ export function speciesProblem(entries: Entry[], next: Species, index?: number):
   const others = entries.filter((_, i) => i !== index).map(speciesOf);
   if (!next.name) return 'Give the species a name.';
   if (!next.scientificName) return 'Give the species a scientific name. Tags are stored under it.';
+  if (before && next.scientificName !== before.scientificName) return SCIENTIFIC_STAYS;
   if (next.name !== before?.name && others.some((s) => same(s.name, next.name))) return `${next.name} is already on the list.`;
   const twin = next.scientificName !== before?.scientificName && others.find((s) => same(s.scientificName, next.scientificName));
   if (twin) return `${next.scientificName} is already on the list, as ${twin.name}.`;
   if (next.keyBinding && next.keyBinding !== before?.keyBinding) {
-    if (!/^\p{L}$/u.test(next.keyBinding)) return 'The letter key is one letter.';
-    const owner = others.find((s) => s.keyBinding && same(s.keyBinding, next.keyBinding!));
-    if (owner) return `The key ${next.keyBinding.toUpperCase()} already belongs to ${owner.name}.`;
+    if (next.keyBinding !== SHIFT && !/^\p{L}$/u.test(next.keyBinding)) return 'The key is one letter or Shift.';
+    // An expired species is on no key in the Tagger, whatever its entry says.
+    const owner = others.find((s) => !s.expired && s.keyBinding && same(s.keyBinding, next.keyBinding!));
+    if (owner) return `The key ${keyName(next.keyBinding)} already belongs to ${owner.name}.`;
   }
   if (next.speciesIconURL && next.speciesIconURL !== before?.speciesIconURL && !/^https:\/\/\S+$/.test(next.speciesIconURL))
     return 'The picture is a web address that starts with https://.';

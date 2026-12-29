@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Species } from '@sparcd/bucket';
 import { formOfLab, labProblem, mergeLab } from '../src/lab';
 import { formOf, putSite, readSites, removeSite, siteId, siteProblem, splitPosition, withRange, writeSites } from '../src/siteList';
-import { indexOfSpecies, putSpecies, readSpecies, speciesOf, speciesProblem, writeSpecies } from '../src/speciesEntries';
+import { indexOfSpecies, putSpecies, readSpecies, SCIENTIFIC_STAYS, setExpired, speciesOf, speciesProblem, writeSpecies } from '../src/speciesEntries';
 
 describe('species', () => {
   const entries = readSpecies(
@@ -29,13 +29,33 @@ describe('species', () => {
     expect(speciesProblem(entries, { ...puma, name: 'bobcat' })).toMatch('already on the list');
     expect(speciesProblem(entries, { ...puma, scientificName: 'lynx RUFUS' })).toMatch('as Bobcat');
     expect(speciesProblem(entries, { ...puma, keyBinding: 'l' })).toMatch('belongs to Bobcat');
-    expect(speciesProblem(entries, { ...puma, keyBinding: '7' })).toMatch('one letter');
+    expect(speciesProblem(entries, { ...puma, keyBinding: '7' })).toMatch('one letter or Shift');
+    expect(speciesProblem(entries, { ...puma, keyBinding: 'Shift' })).toBeNull();
+    const taken = putSpecies(entries, { ...bobcat, keyBinding: 'Shift' }, 0);
+    expect(speciesProblem(taken, { ...puma, keyBinding: 'Shift' })).toBe('The key Shift already belongs to Bobcat.');
     expect(speciesProblem(entries, { ...puma, speciesIconURL: 'javascript:x' })).toMatch('https://');
     expect(speciesProblem(entries, { ...puma, scientificName: '' })).toMatch('scientific name');
   });
 
   it('lets an old value that breaks a rule stay while something else is edited', () => {
     expect(speciesProblem(entries, { ...speciesOf(entries[1]), name: 'False trigger' }, 1)).toBeNull();
+  });
+
+  it('keeps the scientific name of a species already on the list', () => {
+    expect(speciesProblem(entries, { ...bobcat, scientificName: 'Lynx lynx' }, 0)).toBe(SCIENTIFIC_STAYS);
+  });
+
+  it('expires a species and frees its key, and brings it back keyless with the rest kept', () => {
+    const expired = setExpired(entries, 0, true);
+    expect(expired[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus ', keyBinding: null, note: 'kept', expired: true });
+    expect(speciesOf(expired[0]).expired).toBe(true);
+    expect(expired[1]).toBe(entries[1]);
+    expect(setExpired(expired, 0, false)[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus ', keyBinding: null, note: 'kept' });
+    // A key given while expired was never checked against the others' keys, so it doesn't come back with it.
+    expect(setExpired([{ ...expired[0], keyBinding: 'G' }], 0, false)[0].keyBinding).toBeNull();
+    // An expired entry still holding a key, as one written by hand may, doesn't keep it from another species.
+    const handWritten = readSpecies(JSON.stringify([{ ...entries[0], expired: true }]));
+    expect(speciesProblem(handWritten, { ...puma, keyBinding: 'L' })).toBeNull();
   });
 });
 

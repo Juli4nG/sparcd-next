@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { type Media, type Species } from '@sparcd/bucket';
+import { taggable, type Media, type Species } from '@sparcd/bucket';
 import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
 import type { Helper } from '../data/helpers';
@@ -8,23 +8,23 @@ import { MAX_COUNT, addTag, incrementTag, NOTHING, removeTag, setCount as setTag
 import type { Tagging } from '../data/useTagging';
 import { useSpeciesResults } from '../lib/useSpeciesResults';
 import { usePanelSide } from '../panelSide';
+import { toggleFullScreen, useFullScreen } from '../fullScreen';
 import { bigPrimary, dialogOpen, focusRing, press, quietLink, type VideoHandle } from '@sparcd/auth-ui';
 import { AdjustPanel } from './AdjustPanel';
 import { BatchDialog } from './BatchDialog';
 import { BigPhoto } from './BigPhoto';
 import { PlayBadge, TaggedMark, Thumb, useWarm } from './Photo';
 import { PhotoGrid } from './PhotoGrid';
-import { GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
+import { FullScreenIcon, GridIcon, PhotoIcon, SlidersIcon, SunIcon } from './icons';
 import { KeysDialog } from './KeysDialog';
-import { commonSpecies, tagUses } from './favorites';
+import { tagUses } from './uses';
 import { SHIFT, keyOf, keyPressed, type LoadedKeys } from './keys';
 import { useKeys, useShiftTap, type Keys } from './useKeys';
 import { BRIGHTEN, NO_ADJUST, isAdjusted, type Adjust, isVideo, itemCount, kindOf, kindsOf, nextAfterTagging, nextBrighten, photoFilter, photosAhead, storedAdjust, type GridFilter } from './view';
-import { Favorite, Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chipRing, chosen, clearOfTags } from './speciesParts';
+import { Keycap, Kicker, SpeciesFilter, SpeciesRows, Stepper, chipRing, chosen, clearOfTags } from './speciesParts';
 import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
 
-const FAVORITES = 6;
 const STRIP = 9;
 const UNDO_LIMIT = 50;
 const NONE: PhotoTag[] = [];
@@ -73,7 +73,8 @@ type Props = {
 
 /** The tagging screen: one photo at a time, the species beside it, and it moves on by itself. */
 export function SimpleTag(props: Props) {
-  const keys = useKeys(props.species, props.savedKeys);
+  // An expired species names the tags it has, and is on no key.
+  const keys = useKeys(useMemo(() => taggable(props.species), [props.species]), props.savedKeys);
   return <Screen {...props} keys={keys} />;
 }
 
@@ -122,13 +123,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const photos = card.photos;
   const byKey = useMemo(() => new Map(species.map((s) => [speciesTag(s).key, s])), [species]);
   // The lab's blank entry is listed under its own name too, so looking for that name finds it.
-  const pickable = useMemo(() => [...species].sort((a, b) => a.name.localeCompare(b.name)), [species]);
+  const pickable = useMemo(() => taggable(species).sort((a, b) => a.name.localeCompare(b.name)), [species]);
   const keyed = keys.all;
-  // A shared upload, or one with no site, has no history to rank by.
-  const history = card.own || !!card.lab;
-  // Counted once, as the upload opens, so the buttons stay put while someone tags.
-  const [siteUses] = useState(() => tagUses(card.site.observations, history && card.deployment.locationID ? card.site.cards : new Set(), photos, tags));
-  const common = useMemo(() => commonSpecies(species, siteUses, FAVORITES, keyed), [species, siteUses, keyed]);
   // Counted as the Keys dialog opens, over every upload stored with this one; null while it's closed.
   const [keysUses, setKeysUses] = useState<Map<string, number> | null>(null);
   // What this lab calls its blank entry (SPARC'd labs call it Ghost), and its own key.
@@ -157,6 +153,9 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const [moveOn, setMoveOn] = useMoveOn();
   const left = usePanelSide()[0] === 'left';
   const wide = useWide();
+  const full = useFullScreen();
+  /** The photo in full screen: it takes all the room beside the species, and the top bar's few words go over them. */
+  const bare = full && wide && !grid && photos.length > 0;
   const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
@@ -366,7 +365,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
   const applied = new Set(currentTags.map((t) => t.key));
   const searching = !!query.trim();
-  /** A species picked from the filter's matches; the filter empties so the buttons come back. */
+  /** A species picked from the filter's matches; the filter empties so the whole list comes back. */
   const pickFound = (s: Species) => {
     // Before the photo has shown nothing is tagged, so the query stays for another try.
     if (!shown) {
@@ -379,7 +378,12 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   };
 
   const photoPane = current && (
-    <section key="photo" className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
+    <section
+      key="photo"
+      className={`min-w-0 flex flex-col min-[900px]:min-h-0 ${bare ? `row-start-1 row-span-2 ${left ? 'col-start-2' : 'col-start-1'}` : 'sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3'}`}
+      aria-label="Photo"
+      data-shown={shown}
+    >
       <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
         <BigPhoto
           key={current.mediaID}
@@ -393,7 +397,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
         <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
         <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
       </div>
-      <div className="shrink-0 h-10 flex items-center gap-3 max-sm:px-4">
+      <div className={`shrink-0 flex items-center gap-3 ${bare ? 'h-11 px-3' : 'h-10 max-sm:px-4'}`}>
         <span className="shrink-0 text-body text-inkSoft tabular-nums">
           <span className="max-sm:hidden">
             {Word} {no(focus)} of {photos.length.toLocaleString()}
@@ -418,10 +422,16 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           )}
         </span>
         <div className="shrink-0 flex gap-1.5">
-          <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
+          {bare && (
+            <button onClick={openGrid} aria-label="All photos" title="All photos" className={`h-9 w-9 grid place-items-center border border-rule bg-panel text-ink hover:border-ink ${focusRing}`}>
+              <GridIcon />
+            </button>
+          )}
+          <BarButton tight={bare} onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
             {BRIGHTEN[brighten].label}
           </BarButton>
           <BarButton
+            tight={bare}
             buttonRef={adjustButton}
             onClick={() => setAdjusting(!adjusting)}
             expanded={adjusting}
@@ -432,7 +442,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
             Adjust
           </BarButton>
         </div>
-        <BarButton onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
+        <BarButton tight={bare} onClick={undo} disabled={!tagging.canUndo} label="Undo" title="Undo (Ctrl+Z)" icon={<span aria-hidden>↶</span>}>
           Undo
         </BarButton>
       </div>
@@ -454,35 +464,43 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           }}
         />
       )}
-      <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />
+      {!full && <Strip card={card} photos={photos} tags={tags} focus={focus} onPick={go} />}
     </section>
   );
 
   return (
     <div ref={screen} onPointerDownCapture={(e) => (clicked.current = (e.target as Element).closest('button'))} className="h-full flex flex-col min-h-0">
-      <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
-        <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
-          <span aria-hidden>←</span>
-          <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
-        </a>
-        <h1 title={title} className="flex-1 min-w-0 font-display text-lead font-[600] text-ink sm:truncate max-sm:text-body max-sm:leading-tight max-sm:line-clamp-2">
-          <span className="max-sm:hidden">{title}</span>
-          <span className="sm:hidden">{phoneTitle}</span>
-        </h1>
-        <div role="group" aria-label="View" className="shrink-0 flex border border-rule divide-x divide-rule">
-          <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
-          <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
+      {!bare && (
+        <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
+          <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
+            <span aria-hidden>←</span>
+            <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
+          </a>
+          <h1 title={title} className="flex-1 min-w-0 font-display text-lead font-[600] text-ink sm:truncate max-sm:text-body max-sm:leading-tight max-sm:line-clamp-2">
+            <span className="max-sm:hidden">{title}</span>
+            <span className="sm:hidden">{phoneTitle}</span>
+          </h1>
+          <div role="group" aria-label="View" className="shrink-0 flex border border-rule divide-x divide-rule">
+            <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
+            <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
+          </div>
+          {/* Zooming in narrows the page too, and the way out must stay. */}
+          {document.fullscreenEnabled && <FullScreenButton full={full} className={full ? '' : 'max-md:hidden'} wordsClass="max-[1099px]:sr-only" />}
+          {actions}
+          {/* Where the bar is tight, a failed save's warning takes its place. */}
+          {queue && (
+            <span className={`${tagging.status === 'error' ? 'max-[899px]:hidden' : 'max-sm:hidden'} shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap`}>
+              Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
+            </span>
+          )}
+          <Progress done={tagged} total={photos.length} />
+          <SaveIndicator status={tagging.status} />
         </div>
-        {actions}
-        {queue && (
-          <span className="max-sm:hidden shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap">
-            Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
-          </span>
-        )}
-        <Progress done={tagged} total={photos.length} />
-        <SaveIndicator status={tagging.status} />
-      </div>
-      {note && <p className="shrink-0 px-4 py-2 sm:px-5 border-b border-rule text-detail text-inkSoft">{note}</p>}
+      )}
+      {/* Full screen has room for it only when it says something went wrong. */}
+      {note && (
+        <p className={`shrink-0 px-4 py-2 sm:px-5 border-b border-rule text-detail text-inkSoft ${bare ? '[&:not(:has([role=alert]))]:hidden' : ''}`}>{note}</p>
+      )}
 
       {grid ? (
         <PhotoGrid
@@ -527,18 +545,46 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ) : current ? (
         <div
           className={`flex-1 min-h-0 overflow-y-auto grid grid-cols-1 content-start min-[900px]:content-stretch min-[900px]:overflow-hidden ${
-            left ? 'min-[900px]:grid-cols-[clamp(340px,28vw,400px)_minmax(0,1fr)]' : 'min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]'
+            bare
+              ? `grid-rows-[auto_minmax(0,1fr)] ${left ? 'min-[900px]:grid-cols-[340px_minmax(0,1fr)]' : 'min-[900px]:grid-cols-[minmax(0,1fr)_340px]'}`
+              : left
+                ? 'min-[900px]:grid-cols-[clamp(340px,28vw,400px)_minmax(0,1fr)]'
+                : 'min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]'
           }`}
         >
           {/* The DOM follows what's on screen so Tab goes left to right, then top to bottom under 900px.
               The keys keep the photo, and its zoom, when the panel changes sides. */}
           {!railFirst && photoPane}
+          {bare && (
+            <div className={`row-start-1 ${left ? 'col-start-1 border-r' : 'col-start-2 border-l'} min-w-0 flex items-start gap-3 px-5 pt-2 pb-2 border-rule`}>
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <div className="flex items-baseline gap-2">
+                  <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 px-1 -ml-1 no-underline`}>
+                    <span aria-hidden>←</span>
+                  </a>
+                  <h1 title={title} className="min-w-0 truncate text-body font-[600] text-ink">
+                    {title}
+                  </h1>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Progress done={tagged} total={photos.length} />
+                  {queue && (
+                    <span className="text-detail text-inkSoft tabular-nums whitespace-nowrap">
+                      Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
+                    </span>
+                  )}
+                  <SaveIndicator status={tagging.status} />
+                </div>
+              </div>
+              <FullScreenButton full short />
+            </div>
+          )}
           <aside
             key="rail"
             aria-label="Species"
             className={`min-w-0 flex flex-col gap-3 px-4 pt-3 pb-6 sm:px-5 border-t border-rule min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:pt-0 ${
               left ? 'min-[900px]:border-r' : 'min-[900px]:border-l'
-            }`}
+            } ${bare ? `row-start-2 ${left ? 'col-start-1' : 'col-start-2'}` : ''}`}
           >
             {adoptable.length > 0 && (
               <div className="flex flex-col items-start gap-2 min-[900px]:pt-3">
@@ -640,24 +686,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
               </div>
             ) : (
               <>
-                <div role="group" aria-label="Common species" className="flex flex-col gap-1.5">
-                  <div className="flex items-end justify-between gap-3">
-                    <Kicker>Common species</Kicker>
-                    <button
-                      onClick={() => setKeysUses(tagUses(card.site.observations, history ? null : new Set(), photos, tags))}
-                      title="What each key tags, and how to change it"
-                      className={`-mb-1 h-9 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`}
-                    >
-                      Keys
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-2 gap-1.5">
-                    {common.map((s) => (
-                      <Favorite key={speciesKey(s)} species={s} on={applied.has(speciesTag(s).key)} keycap={keyOf(s, keyed)} onClick={() => pickSpecies(s)} />
-                    ))}
-                  </div>
-                </div>
-
                 <div className="grid grid-cols-2 sm:grid-cols-3 min-[900px]:grid-cols-1 items-center gap-1.5">
                   <button
                     onClick={() => apply(NOTHING)}
@@ -677,7 +705,16 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                 </div>
 
                 <div role="group" aria-label="All species" className="flex flex-col gap-1.5">
-                  <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
+                  <div className="flex items-end justify-between gap-3">
+                    <Kicker>All species ({pickable.length.toLocaleString()})</Kicker>
+                    <button
+                      onClick={() => setKeysUses(tagUses(card.observations, photos, tags))}
+                      title="What each key tags, and how to change it"
+                      className={`h-9 px-3 border border-rule bg-panel text-body text-ink hover:border-ink ${focusRing}`}
+                    >
+                      Keys
+                    </button>
+                  </div>
                   <SpeciesRows species={pickable} applied={applied} keys={keyed} onPick={pickSpecies} />
                 </div>
               </>
@@ -695,7 +732,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           counts={batch.counts}
           oneBurst={!!batch.event}
           pickable={pickable}
-          common={common}
           keys={keyed}
           blankName={blankName}
           blankKey={blankKey}
@@ -722,8 +758,29 @@ function ViewButton({ on, onClick, icon, label }: { on: boolean; onClick: () => 
   );
 }
 
-/** Square buttons under the photo; at phone width just the icon, named by `label`. */
-function BarButton({ onClick, label, title, icon, pressed, expanded, disabled, buttonRef, children }: {
+/** `short` shows only "Exit"; `wordsClass` may hide the words. The name stays whole. */
+function FullScreenButton({ full, short, className = '', wordsClass }: { full: boolean; short?: boolean; className?: string; wordsClass?: string }) {
+  return (
+    <button
+      onClick={toggleFullScreen}
+      title={full ? 'Exit full screen (Esc)' : 'Full screen'}
+      className={`${className} shrink-0 h-9 px-3 inline-flex items-center gap-2 border border-rule bg-panel text-body text-ink whitespace-nowrap hover:border-ink ${focusRing}`}
+    >
+      <FullScreenIcon exit={full} />
+      {short ? (
+        <span>
+          Exit<span className="sr-only"> full screen</span>
+        </span>
+      ) : (
+        <span className={wordsClass}>{full ? 'Exit full screen' : 'Full screen'}</span>
+      )}
+    </button>
+  );
+}
+
+/** Square buttons under the photo; at phone width just the icon, named by `label`, and `tight` ones on any narrower screen. */
+function BarButton({ tight, onClick, label, title, icon, pressed, expanded, disabled, buttonRef, children }: {
+  tight?: boolean;
   onClick: () => void;
   label: string;
   title?: string;
@@ -748,7 +805,7 @@ function BarButton({ onClick, label, title, icon, pressed, expanded, disabled, b
       } disabled:border-ruleSoft disabled:text-inkMute disabled:bg-transparent disabled:hover:border-ruleSoft ${focusRing}`}
     >
       {icon}
-      <span className="max-sm:hidden">{children}</span>
+      <span className={tight ? 'max-[1199px]:hidden' : 'max-sm:hidden'}>{children}</span>
     </button>
   );
 }

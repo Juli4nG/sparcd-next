@@ -463,7 +463,8 @@ test("Tag photos opens the upload at the top of Home's list", async () => {
   await expect(page.getByText('Upload 1 of 3')).toBeVisible();
 });
 
-test('finishing an upload in the queue offers the next, with focus, and Enter opens it', async () => {
+test('finishing an upload in the queue offers the next, with focus, and Enter opens it, still in full screen', async () => {
+  await page.getByRole('button', { name: 'Full screen' }).click();
   await blankAll(2);
   const rail = page.getByRole('complementary', { name: 'Species' });
   await expect(rail.getByText(`Cholla Flat, ${day(cholla)} is done.`)).toBeVisible();
@@ -474,6 +475,7 @@ test('finishing an upload in the queue offers the next, with focus, and Enter op
   await expect(page.getByText('Upload 2 of 3')).toBeVisible();
   await expect(page).toHaveURL('/tag/#tag&list=mine');
   await photoShown(1);
+  await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
 });
 
 test('a Site filter narrows the queue, its last upload says so, and Back to uploads keeps the filter', async () => {

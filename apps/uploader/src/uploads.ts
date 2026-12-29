@@ -1,4 +1,4 @@
-import { isShared, newestFirst, readTable, type Bucket, type Deployment } from '@sparcd/bucket';
+import { isShared, newestFirst, readRemovals, readTable, removedUploads, type Bucket, type Deployment } from '@sparcd/bucket';
 
 /** `files` counts photos and videos together; `videos` is how many of them are videos. */
 export type Counts = { files: number; videos: number; tagged: number };
@@ -11,10 +11,14 @@ export const ownUploads = (deployments: Deployment[]): Deployment[] =>
 /**
  * The upload list as soon as deployments.csv arrives, and each upload's file
  * and tagged counts once media.csv and observations.csv do. All three are read
- * at once, each a single time. A photo with any observation row is tagged.
+ * at once, each a single time. A photo with any observation row is tagged. An
+ * upload an admin removed isn't listed.
  */
 export function readUploads(bucket: Bucket): { uploads: Promise<Deployment[]>; counts: Promise<Map<string, Counts>> } {
-  const deployments = readTable(bucket, 'deployments');
+  const deployments = Promise.all([readTable(bucket, 'deployments'), readRemovals(bucket)]).then(([rows, events]) => {
+    const removed = removedUploads(events);
+    return rows.filter((d) => !removed.has(d.deploymentID));
+  });
   const counts = Promise.all([deployments, readTable(bucket, 'media'), readTable(bucket, 'observations')]).then(([deployments, media, observations]) => {
     const tagged = new Set(observations.map((o) => o.mediaID));
     const counts = new Map(ownUploads(deployments).map((d): [string, Counts] => [d.deploymentID, { files: 0, videos: 0, tagged: 0 }]));

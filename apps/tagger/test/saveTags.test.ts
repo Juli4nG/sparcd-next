@@ -21,7 +21,7 @@ const mine = photo('a', `Media/${'a'.repeat(64)}/original.jpg`);
 const copied = photo('b', 'https://server.example.org/sparcd-next-olive/Media/b/view.jpg?X-Amz-Signature=0');
 const human: PhotoTag[] = [{ key: 'Homo sapiens', observationType: 'human', scientificName: 'Homo sapiens', count: 1 }];
 const card = (over: Partial<Card>): Card => ({
-  deployment: deployment(''), photos: [], tags: new Map(), own: true, imageUrl: async () => '', site: { cards: new Set(), observations: [] }, ...over,
+  deployment: deployment(''), photos: [], tags: new Map(), own: true, imageUrl: async () => '', observations: [], ...over,
 });
 
 beforeAll(async () => {
