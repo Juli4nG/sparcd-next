@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { forgetSignIn, forgetTabSignIn, loadConfig, onLogout, restoreSession, savedSignIn, signOut, type Config, type SavedSignIn, type Session } from '@sparcd/bucket';
+import { forgetSignIn, forgetTabSignIn, isClockError, loadConfig, onLogout, restoreSession, savedSignIn, signOut, type Config, type SavedSignIn, type Session } from '@sparcd/bucket';
 import { BrandSwitcher } from '../BrandSwitcher';
 import { ConnectionChip } from '../ConnectionChip';
 import { clearSharedConnection, joinKeptConnection, loadSessionConnection, subscribeSharedConnection } from '../session';
@@ -41,7 +41,7 @@ function useTheme(): [Theme, (theme: Theme) => void] {
   return [theme, choose];
 }
 
-type Start = { config: Config; session: Session | null } | { failed: true; tried: SavedSignIn | null };
+type Start = { config: Config; session: Session | null } | { failed: 'clock' | 'server'; tried: SavedSignIn | null };
 
 /**
  * Sign-in, then the header and the app. The sign-in lives in this tab's
@@ -79,7 +79,7 @@ export function Shell({
         if (restored?.kept) joinKeptConnection(restored.password);
         setStart({ config, session: restored?.session ?? null });
       })
-      .catch(() => setStart({ failed: true, tried: savedSignIn() }));
+      .catch((err) => setStart({ failed: isClockError(err) ? 'clock' : 'server', tried: savedSignIn() }));
     // One account per browser, and a Logout anywhere logs out every tab: a signed-in tab that sees another
     // account or a Logout reloads, and follows whatever sign-in is saved then.
     const signedIn = () => {
@@ -124,7 +124,9 @@ export function Shell({
           )
         }
       >
-        We couldn't reach the server. Check your internet connection, then reload the page.
+        {start.failed === 'clock'
+          ? "Your computer's clock is wrong, so the server can't sign you in. Set the right date and time, then reload the page."
+          : "We couldn't reach the server. Check your internet connection, then reload the page."}
       </Message>
     );
   const { config, session } = start;

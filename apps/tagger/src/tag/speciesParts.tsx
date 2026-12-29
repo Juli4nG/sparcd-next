@@ -3,8 +3,7 @@ import type { Species } from '@sparcd/bucket';
 import { focusRing, press } from '@sparcd/auth-ui';
 import { speciesTag } from '../data/tags';
 import { keyOf } from './keys';
-
-const MAX_COUNT = 999;
+import { MAX_COUNT } from '../data/tags';
 
 const fullName = (s: Species) => (s.scientificName ? `${s.name} (${s.scientificName})` : s.name);
 /** On a tag's green the accent ring disappears. */

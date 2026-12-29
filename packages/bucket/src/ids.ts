@@ -27,10 +27,11 @@ export const newShareId = (): string =>
 
 /**
  * The key name for an original: runs of dots collapse to one (Camtrap DP
- * forbids `..` in a filePath), and a name like a derived image gets `original-`.
+ * forbids `..` in a filePath), a backslash becomes `_` (the gate takes no key
+ * with one), and a name like a derived image gets `original-`.
  */
 export const storedName = (fileName: string): string => {
-  const safe = fileName.replace(/\.{2,}/g, '.');
+  const safe = fileName.replace(/\.{2,}/g, '.').replaceAll('\\', '_');
   return /^(thumb|view)\.jpg$/i.test(safe) ? `original-${safe}` : safe;
 };
 

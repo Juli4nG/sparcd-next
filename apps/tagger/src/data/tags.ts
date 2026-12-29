@@ -63,9 +63,13 @@ export function addTag(tags: PhotoTag[], tag: PhotoTag): PhotoTag[] {
   return real.some((t) => t.key === tag.key) ? (real.length === tags.length ? tags : real) : [...real, tag];
 }
 
-/** Keypress: adds at count 1, or adds one to the count when it's already there. */
+/** The most of one species on one photo. */
+export const MAX_COUNT = 999;
+
+/** Keypress: adds at count 1, or adds one to the count when it's already there, up to `MAX_COUNT`. */
 export function incrementTag(tags: PhotoTag[], tag: PhotoTag): PhotoTag[] {
   if (tag.observationType === 'blank' || !tags.some((t) => t.key === tag.key)) return addTag(tags, { ...tag, count: 1 });
+  if (tags.some((t) => t.key === tag.key && t.count >= MAX_COUNT)) return tags;
   return tags.map((t) => (t.key === tag.key ? { ...t, count: t.count + 1 } : t));
 }
 

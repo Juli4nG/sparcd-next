@@ -4,7 +4,7 @@ import { loadConfig, type About, type Session, type Species } from '@sparcd/buck
 import { loadCard, loadSettings, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
 import { loadLabCard, readQueue } from './data/lab';
-import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareEnded } from './data/share';
+import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareState } from './data/share';
 import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
@@ -12,6 +12,7 @@ import { usePanelSide } from './panelSide';
 import { hashOf, routeOf, routeTo, type Filters, type Route } from './queue';
 import { endDate, ShareButton } from './tag/Share';
 import { loadKeys, type LoadedKeys } from './tag/keys';
+import { PickTags } from './tag/PickTags';
 import { SimpleTag, type QueueStep } from './tag/Simple';
 
 const NO_FILTERS: Filters = { list: '', by: '', site: '', range: '' };
@@ -80,7 +81,8 @@ export function App() {
 
 /**
  * What `route` shows a signed-in person. A login that only views data (GATE.md, `canUpload`) tags nothing, its own earlier
- * uploads included. A Tagger tags only the lab's uploads given it: no shared links, since their tags save to its own package.
+ * uploads included. A Tagger tags only the lab's uploads given it: no shared links or earlier uploads of its own, since their
+ * tags save to its own package.
  */
 export function Page({ session, route, place, back, leave, onFilters }: {
   session: Session;
@@ -92,10 +94,10 @@ export function Page({ session, route, place, back, leave, onFilters }: {
 }) {
   if (!session.canUpload && !session.tagger) return <ViewOnly />;
   if (session.tagger && !session.granted) return <Message>This login has no sites to tag yet. Ask the person who gave you the login to pick some.</Message>;
-  if (session.tagger && route.view === 'share')
+  if (session.tagger && (route.view === 'share' || route.view === 'card'))
     return (
       <Message>
-        This login tags the lab's uploads, not ones shared by link.{' '}
+        This login tags the lab's uploads, not {route.view === 'share' ? 'ones shared by link' : 'your own'}.{' '}
         <a className="text-accent underline" href={back}>
           Go to the uploads
         </a>
@@ -248,29 +250,70 @@ function CardScreen({ session, about, species, keys, card, back, queue, helpers 
 }) {
   const tagging = useTagging(session, about, card);
   return (
-    <SimpleTag
-      species={species}
-      savedKeys={keys}
-      card={card}
-      title={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment)}
-      phoneTitle={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment, false)}
-      tagging={tagging}
-      back={back}
-      queue={queue}
-      helpers={helpers}
-      actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
-      note={card.share ? <ShareNote share={card.share} /> : card.lab && `Uploaded by ${card.lab.name}. Your tags are saved with ${card.lab.name}'s upload.`}
-    />
+    <>
+      <SimpleTag
+        species={species}
+        savedKeys={keys}
+        card={card}
+        title={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment)}
+        phoneTitle={card.share ? sharedLine(card.deployment, card.share.by) : deploymentLine(card.deployment, false)}
+        tagging={tagging}
+        back={back}
+        queue={queue}
+        helpers={helpers}
+        actions={card.own && <ShareButton session={session} about={about} deployment={card.deployment} />}
+        note={card.share ? <ShareNote card={card} share={card.share} own={tagging.withdrawn} /> : card.lab && <LabNote card={card} owner={card.lab.name} withdrawn={tagging.withdrawn} />}
+      />
+      {tagging.conflicts.length > 0 && <PickTags card={card} species={species} conflicts={tagging.conflicts} onPick={tagging.settle} />}
+    </>
   );
 }
 
-/** Who shared the upload, and whether the helper's tags still reach them. */
-function ShareNote({ share }: { share: NonNullable<Card['share']> }) {
-  if (!useShareEnded(share)) return <>Shared by {share.by}. The link works until {endDate.format(share.ends)}.</>;
+const listed = new Intl.ListFormat('en');
+/** The numbers of these photos in the upload, as the screen shows them. */
+const numbersOf = (card: Card, ids: string[]) => {
+  const some = new Set(ids);
+  return card.photos.flatMap((p, i) => (some.has(p.mediaID) ? [(i + 1).toLocaleString()] : []));
+};
+
+/** Whose upload it is, and the photos taken back from this person while they tagged them (GATE.md, Lab tagging). */
+export function LabNote({ card, owner, withdrawn }: { card: Card; owner: string; withdrawn: string[] }) {
+  const at = numbersOf(card, withdrawn);
   return (
-    <span className="text-warn">
-      Shared by {share.by}. This share has ended: your tags are still saved for you, but they no longer reach {share.by}.
-    </span>
+    <>
+      Uploaded by {owner}. Your tags are saved with {owner}'s upload.
+      {at.length > 0 && (
+        <span role="alert" className="block text-warn">
+          {at.length === 1 ? `Photo ${at[0]} isn't yours to tag any more. Your tags on it weren't saved.` : `Photos ${listed.format(at)} aren't yours to tag any more. Your tags on them weren't saved.`}{' '}
+          Go on with the others.
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Who shared the upload, whether the helper's tags still reach them, and the photos the helper has uploaded too since opening it. */
+function ShareNote({ card, share, own }: { card: Card; share: NonNullable<Card['share']>; own: string[] }) {
+  const state = useShareState(share);
+  const at = numbersOf(card, own);
+  return (
+    <>
+      {state === 'live' ? (
+        <>
+          Shared by {share.by}. The link works until {endDate.format(share.ends)}.
+        </>
+      ) : (
+        <span className="text-warn">
+          Shared by {share.by}.{' '}
+          {state === 'ended' ? 'This share has ended: your' : 'You have more tags here than can be sent back: your latest'} tags are still saved for you, but they {state === 'ended' ? 'no longer' : "don't"} reach {share.by}.
+        </span>
+      )}
+      {at.length > 0 && (
+        <span role="alert" className="block text-warn">
+          {at.length === 1 ? `Photo ${at[0]} is` : `Photos ${listed.format(at)} are`} in your own uploads now, so your tags here weren't saved. Tag {at.length === 1 ? 'it' : 'them'} there.
+        </span>
+      )}
+    </>
   );
 }
 

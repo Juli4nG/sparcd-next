@@ -51,7 +51,8 @@ export function useUploads(session: Session) {
   const readOwn = async () => {
     const rows = await readPackageCached(session.bucket);
     // An upload still being written has its deployment before any of its photos.
-    setOwn({ cards: cardSummaries(rows).filter((c) => c.photos > 0), shared: sharedSummaries(rows, session.code) });
+    // A Tagger can't save tags on their own, from when they uploaded.
+    setOwn(session.tagger ? { cards: [], shared: [] } : { cards: cardSummaries(rows).filter((c) => c.photos > 0), shared: sharedSummaries(rows, session.code) });
     setFailed(false);
     return rows;
   };

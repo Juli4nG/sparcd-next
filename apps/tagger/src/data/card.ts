@@ -1,7 +1,12 @@
 import {
   applyFilePublic,
+  helperObservations,
+  humanPhotos,
+  readPackage,
   instant,
   isShared,
+  labTagsKey,
+  limited,
   mergeDeployments,
   mergeMedia,
   newestFirst,
@@ -10,6 +15,7 @@ import {
   readPackageCached,
   replaceObservations,
   saveLabTags,
+  S3Error,
   savePackage,
   tagRows,
   thumbKey,
@@ -154,12 +160,59 @@ export async function loadCard(session: Session, deploymentID: string): Promise<
 /** A row copied from a share points at a signed `https://` URL; the person's own photos are `Media/...` keys. */
 const isOwnRow = (m: Media) => !/^https?:\/\//.test(m.filePath);
 
+const CHECKS = 8;
+
+/** Those of `some` that aren't public or that someone else tagged Human, as stored now: an admin reads their files all the same. */
+async function humanNow(bucket: Bucket, deploymentID: string, code: string, some: string[]): Promise<string[]> {
+  const rows = await readPackage(bucket);
+  // The gate goes by the tags files on the upload, not by what came through a share.
+  const helpers = await helperObservations(bucket, rows.media, [], rows.observations, deploymentID, false);
+  const human = humanPhotos(...helpers.filter((h) => h.code !== code).map((h) => h.observations));
+  const open = new Set(rows.media.filter((m) => m.filePublic === 'true').map((m) => m.mediaID));
+  return some.filter((id) => !open.has(id) || human.has(id));
+}
+
+/**
+ * Tags on another lab member's upload. The gate refuses the whole file for one photo it no longer offers, such as one
+ * someone else tagged Human since this page read the list, so that photo is found and left out, and the rest are saved.
+ */
+async function saveOffered({ deployment: { deploymentID } }: Card, bucket: Bucket, { code, admin }: Session, ids: string[], rows: Observation[]): Promise<string[]> {
+  const withdrawn = new Set<string>();
+  // The gate offers a photo's files and takes tags on it by the same rule (GATE.md, Lab tagging).
+  const refusedOf = async (some: string[]) =>
+    admin ? humanNow(bucket, deploymentID, code, some) : (await limited(some, CHECKS, async (id) => ((await bucket.refuses(thumbKey(id))) ? [id] : []))).flat();
+  // With the whole upload refused, as when tagging is off or the gate can't read someone's tags on it, every tag waits for it to
+  // come back. The card may have no other photo to tell that by: it leaves out those already tagged.
+  const othersOffered = async () => {
+    const { media } = await readPackageCached(bucket);
+    const others = media.filter((m) => m.deploymentID === deploymentID && m.filePublic === 'true' && !ids.includes(m.mediaID)).map((m) => m.mediaID);
+    // Spread over the upload: set-up shots, which someone may have tagged Human since, sit together at its start.
+    const some = admin ? others : others.filter((_, i) => i % Math.ceil(others.length / CHECKS) === 0);
+    return (await refusedOf(some)).length < some.length;
+  };
+  for (;;) {
+    const left = ids.filter((id) => !withdrawn.has(id));
+    if (!left.length) return ids;
+    try {
+      await saveLabTags(bucket, deploymentID, code, left, rows.filter((r) => !withdrawn.has(r.mediaID)));
+      return [...withdrawn];
+    } catch (err) {
+      if (!(err instanceof S3Error && err.status === 403) || (await bucket.refuses(labTagsKey(deploymentID, code)))) throw err;
+      const refused = await refusedOf(left);
+      if (!refused.length || (refused.length === left.length && !(await othersOffered()))) throw err;
+      for (const id of refused) withdrawn.add(id);
+    }
+  }
+}
+
 /**
  * One package write for every photo in `ids`: re-read, replace those photos'
  * rows, then datapackage.json. Ownership is decided per photo: the person's own
  * photos get the filePublic rule, and tagged photos from a share get their card
  * and photo rows copied in, insert-only. Tags on another lab member's upload go
- * to the person's tags file in that member's bucket instead.
+ * to the person's tags file in that member's bucket instead. Resolves to the
+ * photos whose tags weren't saved: withdrawn meanwhile, or in a share and now
+ * in the person's own uploads.
  */
 export async function saveTags(
   session: Session,
@@ -168,7 +221,7 @@ export async function saveTags(
   ids: string[],
   tagsOf: (id: string) => PhotoTag[],
   editedAt: (id: string) => string,
-): Promise<void> {
+): Promise<string[]> {
   const media = new Map(card.photos.map((m) => [m.mediaID, m]));
   const rows = ids.flatMap((id) => {
     const tags = tagsOf(id);
@@ -178,18 +231,35 @@ export async function saveTags(
       classifiedBy: tags[i].by ?? session.code,
     }));
   });
-  if (card.lab) return saveLabTags(card.lab.bucket, card.deployment.deploymentID, session.code, ids, rows);
+  if (card.lab) return saveOffered(card, card.lab.bucket, session, ids, rows);
   const copies = ids.map((id) => media.get(id)!).filter((m) => !isOwnRow(m) && tagsOf(m.mediaID).length);
+  // A shared photo the person has uploaded themselves since the link opened: its tags there are theirs, and stay.
+  let theirs = new Set<string>();
+  const elsewhere = (stored: Media[]) => {
+    const saving = new Set(ids);
+    return new Set(stored.filter((m) => saving.has(m.mediaID) && m.deploymentID !== card.deployment.deploymentID).map((m) => m.mediaID));
+  };
   const rowChanges: Changes = {
-    ...(copies.length && { deployments: (d: Deployment[]) => mergeDeployments(d, [card.deployment], 'insert') }),
+    ...(copies.length && {
+      deployments: (d: Deployment[], stored: Media[]) => {
+        const own = elsewhere(stored);
+        return copies.every((m) => own.has(m.mediaID)) ? d : mergeDeployments(d, [card.deployment], 'insert');
+      },
+    }),
     media: (current) => {
-      const merged = mergeMedia(current, copies);
-      const saved = new Set(ids);
+      theirs = elsewhere(current);
+      const merged = mergeMedia(current, copies.filter((m) => !theirs.has(m.mediaID)));
+      const saved = new Set(ids.filter((id) => !theirs.has(id)));
       return applyFilePublic(merged, rows, merged.filter((m) => saved.has(m.mediaID) && isOwnRow(m)).map((m) => m.mediaID));
     },
   };
-  const written = await savePackage(session.bucket, { ...rowChanges, observations: (o) => replaceObservations(o, ids, rows) }, about);
+  await savePackage(
+    session.bucket,
+    { ...rowChanges, observations: (o) => replaceObservations(o, ids.filter((id) => !theirs.has(id)), rows.filter((r) => !theirs.has(r.mediaID))) },
+    about,
+  );
   // Not awaited: the owner's copy never holds up or fails the helper's own save.
   if (card.share)
-    void sendTags(session.bucket, session.code, card.share, written.observations.filter((o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID)));
+    void sendTags(session.bucket, session.code, card.share, (o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID));
+  return [...theirs];
 }
