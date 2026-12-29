@@ -2,14 +2,15 @@
 // Puts right the stored times of videos whose camera writes UTC (FORMAT.md,
 // Times); new uploads already get the right one. Run with the gate's environment:
 //   node --env-file=/etc/sparcd-next/gate.env video-times.mjs <command>
-// Only times change. Each correction is recorded in the backups bucket, video
-// by video, and `undo` puts the old times back from that record.
+// Only times change. Each correction is recorded in the backups bucket before
+// it is made, and `undo` puts the old times back from that record.
 
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 import { openStorage } from './cli.mjs';
 import { csvRows, toCsv } from './csv.mjs';
+import { personKey } from './people.mjs';
 import { BACKUPS_BUCKET, ownBucket } from './rules.mjs';
 import { patient } from './settings.mjs';
 import { discardBody } from './upstream.mjs';
@@ -18,15 +19,15 @@ const USAGE = `usage: node video-times.mjs <command>
   plan                       whose videos have the wrong time, how many, and by how much
   apply <code> <videos>      correct a person's; <videos> is the number "plan" gave
   list                       the corrections made
-  undo <code> <time>         put back the times one of them changed`;
+  undo <code> <time>         put back the times one of them changed
+Pause the person first (cli.mjs) for apply and undo, and resume them after.`;
 
 const RECORDS = 'corrections/';
 const RECORD_KEY = /^corrections\/([a-z][a-z0-9]{1,19})\/(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)\.json$/;
 const recordKey = (who, at) => `${RECORDS}${who}/${at}.json`;
-/** Time for a save already on its way to land, before the last look. */
+/** Time for a save already on its way when its owner was paused. */
 const SETTLE_MS = 60_000;
-/** Written in this order, media.csv last: until it is written the videos still show as wrong, so a run that stopped half way can be repeated. */
-const FILES = ['deployments.csv', 'observations.csv', 'datapackage.json', 'media.csv'];
+const FILES = ['deployments.csv', 'media.csv', 'observations.csv', 'datapackage.json'];
 
 const wallMs = (wall) => Date.parse(`${wall}Z`);
 
@@ -72,69 +73,76 @@ const rangeOf = (times) => times.reduce(([first, last], t) => [
   Date.parse(t) < Date.parse(first) ? t : first, Date.parse(t) > Date.parse(last) ? t : last,
 ], [times[0], times[0]]);
 
-/**
- * A person's files with the videos in `moves` (mediaID → `{ from, to }`) at
- * their other time: the video's own, its tags', and its upload's first and
- * last. Throws, with nothing written, where anything isn't as expected.
- */
-export function moved(files, moves, created) {
+/** Which of their uploads' first and last times move with these videos: those that are the photos' own, and not wider. */
+function datesOf(files, videos) {
   const media = open('media.csv', files['media.csv']);
   const deployments = open('deployments.csv', files['deployments.csv']);
-  const observations = open('observations.csv', files['observations.csv']);
   const [id, upload, time] = ['mediaID', 'deploymentID', 'timestamp'].map(media.at);
+  const times = Map.groupBy(media.rows, (row) => row[upload]);
+  const [name, ...ends] = ['deploymentID', 'deploymentStart', 'deploymentEnd'].map(deployments.at);
+  const dates = [];
+  for (const row of deployments.rows) {
+    const theirs = times.get(row[name]) ?? [];
+    if (!theirs.some((m) => videos.has(m[id]))) continue;
+    const before = rangeOf(theirs.map((m) => m[time]));
+    const after = rangeOf(theirs.map((m) => videos.get(m[id])?.to ?? m[time]));
+    ends.forEach((i, end) => {
+      if (Date.parse(row[i]) === Date.parse(before[end]) && before[end] !== after[end]) {
+        dates.push({ deploymentID: row[name], end: ['deploymentStart', 'deploymentEnd'][end], from: row[i], to: after[end] });
+      }
+    });
+  }
+  return dates;
+}
 
-  const uploads = new Set(media.rows.filter((row) => moves.has(row[id])).map((row) => row[upload]));
-  const timesOf = () => {
-    const times = new Map([...uploads].map((u) => [u, []]));
-    for (const row of media.rows) times.get(row[upload])?.push(row[time]);
-    return new Map([...times].map(([u, all]) => [u, rangeOf(all)]));
+/**
+ * A person's files with the videos (mediaID → `{ from, to }`) at their other
+ * time, their tags with them, and the uploads' dates in `dates`. What has its
+ * new time already, as after a run that stopped half way, keeps it. Throws,
+ * with nothing written, where a time is neither.
+ */
+export function moved(files, videos, dates, created) {
+  const tables = Object.fromEntries(FILES.slice(0, 3).map((name) => [name, open(name, files[name])]));
+  const turn = (name, columns) => {
+    const { rows, at } = tables[name];
+    const id = at('mediaID');
+    const found = rows.filter((row) => videos.has(row[id]));
+    for (const row of found) {
+      const { from, to } = videos.get(row[id]);
+      for (const i of columns.map(at)) {
+        if (row[i] !== from && row[i] !== to) throw new Error(`a video in ${name} has a time of its own`);
+        row[i] = to;
+      }
+    }
+    return found;
   };
-  const before = timesOf();
-  let videos = 0;
-  for (const row of media.rows) {
-    const move = moves.get(row[id]);
-    if (!move) continue;
-    if (row[time] !== move.from) throw new Error('a video has neither the time it had nor the one it should have');
-    row[time] = move.to;
-    videos += 1;
-  }
-  if (videos !== moves.size) throw new Error(`${moves.size - videos} of the videos are not in media.csv`);
-  const after = timesOf();
+  const found = turn('media.csv', ['timestamp']);
+  if (found.length !== videos.size) throw new Error(`${videos.size - found.length} of the videos are not in media.csv`);
+  const tags = turn('observations.csv', ['eventStart', 'eventEnd']).length;
 
-  let tags = 0;
-  const ends = ['eventStart', 'eventEnd'].map(observations.at);
-  const tagged = observations.at('mediaID');
-  for (const row of observations.rows) {
-    const move = moves.get(row[tagged]);
-    if (!move) continue;
-    // A tag at the new time already is one an earlier run got to.
-    if (ends.some((i) => row[i] !== move.from && row[i] !== move.to)) throw new Error("a video's tag has a time of its own");
-    for (const i of ends) row[i] = move.to;
-    tags += 1;
-  }
-
-  const [name, start, end, labels] = ['deploymentID', 'deploymentStart', 'deploymentEnd', 'deploymentTags'].map(deployments.at);
-  for (const row of deployments.rows.filter((r) => uploads.has(r[name]))) {
-    if (/(^|\|)\s*uploading:/.test(row[labels])) throw new Error('one of the uploads is still uploading');
-    // Dates wider than the photos' own were set another way, or by an earlier run, and stay.
-    if (Date.parse(row[start]) === Date.parse(before.get(row[name])[0])) row[start] = after.get(row[name])[0];
-    if (Date.parse(row[end]) === Date.parse(before.get(row[name])[1])) row[end] = after.get(row[name])[1];
+  const { rows, at, header } = tables['deployments.csv'];
+  const uploads = new Set(found.map((row) => row[tables['media.csv'].at('deploymentID')]));
+  for (const row of rows.filter((r) => uploads.has(r[at('deploymentID')]))) {
+    if (/(^|\|)\s*uploading:/.test(row[at('deploymentTags')])) throw new Error('one of the uploads is still uploading');
+    for (const { deploymentID, end, from, to } of dates) {
+      if (row[at('deploymentID')] === deploymentID && row[at(end)] === from) row[at(end)] = to;
+    }
   }
 
   const about = JSON.parse(files['datapackage.json']);
   about.created = created;
   about.temporal = {
-    start: rangeOf(deployments.rows.map((r) => r[start]))[0].slice(0, 10),
-    end: rangeOf(deployments.rows.map((r) => r[end]))[1].slice(0, 10),
+    start: rangeOf(rows.map((r) => r[at('deploymentStart')]))[0].slice(0, 10),
+    end: rangeOf(rows.map((r) => r[at('deploymentEnd')]))[1].slice(0, 10),
   };
   return {
     uploads: uploads.size,
     tags,
     files: {
-      'deployments.csv': toCsv([deployments.header, ...deployments.rows]),
-      'observations.csv': sorted(observations, 'eventStart', ['mediaID', 'observationID']),
+      'deployments.csv': toCsv([header, ...rows]),
+      'media.csv': sorted(tables['media.csv'], 'timestamp', ['mediaID']),
+      'observations.csv': sorted(tables['observations.csv'], 'eventStart', ['mediaID', 'observationID']),
       'datapackage.json': `${JSON.stringify(about, null, 2)}\n`,
-      'media.csv': sorted(media, 'timestamp', ['mediaID']),
     },
   };
 }
@@ -143,17 +151,20 @@ export function moved(files, moves, created) {
 function wrongOnes(text) {
   const { rows, at } = open('media.csv', text);
   const [id, name, type, time, comment] = ['mediaID', 'fileName', 'fileMediatype', 'timestamp', 'mediaComments'].map(at);
-  const moves = new Map();
+  const videos = new Map();
   for (const row of rows) {
     const to = row[type].startsWith('video/') && !row[comment] && rightTime(row[name], row[time]);
-    if (to) moves.set(row[id], { from: row[time], to });
+    if (to) videos.set(row[id], { from: row[time], to });
   }
-  return moves;
+  return videos;
 }
 
 const hoursOf = ({ from, to }) => Math.round((Date.parse(from) - Date.parse(to)) / 900_000) / 4;
 
-export function makeVideoTimes({ upstream, registry, guarded, now = Date.now, wait = delay }) {
+const swapped = ({ from, to, ...rest }) => ({ ...rest, from: to, to: from });
+const byMedia = (videos) => new Map(videos.map(({ mediaID, from, to }) => [mediaID, { from, to }]));
+
+export function makeVideoTimes({ upstream, settingsBucket, registry, guarded, now = Date.now, wait = delay }) {
   const bucketOf = (who) => guarded(ownBucket(who));
 
   async function read(bucket, key) {
@@ -166,7 +177,15 @@ export function makeVideoTimes({ upstream, registry, guarded, now = Date.now, wa
     return { text: await res.text(), etag: res.headers.get('etag'), contentType: res.headers.get('content-type') };
   }
 
-  async function write(who, moves, say) {
+  /** The person's files once no page of theirs can save over them. */
+  async function settled(who, say) {
+    const { value } = await upstream.getJson(settingsBucket, personKey(who));
+    if (value?.status !== 'paused') throw new Error(`pause ${who} first, so a page they have open can't save over this`);
+    const left = SETTLE_MS - (now() - Date.parse(value.updatedAt));
+    if (left > 0) {
+      say('waiting a minute for any save already on its way');
+      await wait(Math.min(left, SETTLE_MS));
+    }
     const bucket = bucketOf(who);
     const stored = {};
     for (const key of FILES) {
@@ -177,49 +196,46 @@ export function makeVideoTimes({ upstream, registry, guarded, now = Date.now, wa
     for (const [folder, what] of [['tags/', "others' tags"], ['shared/', 'share links']]) {
       if ((await upstream.listAll(bucket, folder)).length) say(`${who} has ${what}, which keep the times they have`);
     }
-    const texts = Object.fromEntries(FILES.map((key) => [key, stored[key].text]));
-    const result = moved(texts, moves, `${new Date(now()).toISOString().slice(0, 19)}Z`);
-    return {
-      ...result,
-      async save() {
-        for (const key of FILES) {
-          if (result.files[key] === texts[key]) continue;
-          const { etag: ifMatch, contentType } = stored[key];
-          if (!await upstream.put(bucket, key, result.files[key], { ifMatch, contentType })) {
-            throw new Error(`${who} saved ${key} just now, so it was left as it is; run this again`);
-          }
-        }
-        // A page of theirs may have read the tables before this and save them after it.
-        say('waiting a minute for any save already on its way');
-        await wait(SETTLE_MS);
-        const { rows, at } = open('media.csv', (await read(bucket, 'media.csv')).text);
-        const [id, time] = [at('mediaID'), at('timestamp')];
-        const right = rows.filter((row) => moves.get(row[id])?.to === row[time]).length;
-        if (right !== moves.size) throw new Error(`a save of ${who}'s put ${moves.size - right} of the old times back; run this again`);
-      },
-    };
+    return { stored, texts: Object.fromEntries(FILES.map((key) => [key, stored[key].text])) };
   }
+
+  /** Writes what changed, and reads every file back. */
+  async function save(who, stored, files) {
+    const bucket = bucketOf(who);
+    for (const key of FILES) {
+      if (files[key] === stored[key].text) continue;
+      const { etag: ifMatch, contentType } = stored[key];
+      if (!await upstream.put(bucket, key, files[key], { ifMatch, contentType })) throw new Error(`${key} changed meanwhile; undo this and start again`);
+    }
+    for (const key of FILES) if ((await read(bucket, key))?.text !== files[key]) throw new Error(`${key} does not read back as it was saved`);
+  }
+
+  const clock = () => `${new Date(now()).toISOString().slice(0, 19)}Z`;
 
   return {
     async plan(say) {
       for (const { code } of await registry.list()) {
         const media = await read(bucketOf(code), 'media.csv');
-        const moves = media ? wrongOnes(media.text) : new Map();
-        if (moves.size) say(`${code}\t${moves.size} videos\t${[...new Set([...moves.values()].map(hoursOf))].join(', ')} hours late`);
+        const videos = media ? wrongOnes(media.text) : new Map();
+        if (videos.size) say(`${code}\t${videos.size} videos\t${[...new Set([...videos.values()].map(hoursOf))].join(', ')} hours late`);
       }
     },
 
-    async apply(who, videos, say) {
-      const media = await read(bucketOf(who), 'media.csv');
-      const moves = media ? wrongOnes(media.text) : new Map();
-      if (!moves.size || moves.size !== videos) throw new Error(`${who} has ${moves.size} videos to correct, not ${videos}; run "plan" again`);
-      const ready = await write(who, moves, say);
-      const at = `${new Date(now()).toISOString().slice(0, 19).replaceAll(':', '-')}Z`;
-      const record = { who, at, why: 'The camera wrote UTC in its videos; its own clock is in the file name.', videos: [...moves].map(([mediaID, move]) => ({ mediaID, ...move })) };
-      // Recorded first, so nothing changes that can't be put back.
+    async apply(who, count, say) {
+      const { stored, texts } = await settled(who, say);
+      const videos = wrongOnes(texts['media.csv']);
+      if (!videos.size || videos.size !== count) throw new Error(`${who} has ${videos.size} videos to correct, not ${count}; run "plan" again`);
+      const dates = datesOf(texts, videos);
+      const result = moved(texts, videos, dates, clock());
+      const at = clock().replaceAll(':', '-');
+      const record = {
+        who, at, why: 'The camera wrote UTC in its videos; its own clock is in the file name.',
+        videos: [...videos].map(([mediaID, move]) => ({ mediaID, ...move })), dates,
+      };
       if (!await upstream.put(BACKUPS_BUCKET, recordKey(who, at), JSON.stringify(record), { ifNoneMatch: '*' })) throw new Error('a correction was recorded this very second; try again');
-      await ready.save();
-      say(`corrected ${moves.size} videos in ${ready.uploads} uploads, with ${ready.tags} tags; "undo ${who} ${at}" puts them back`);
+      say(`recorded as ${at}; "undo ${who} ${at}" puts the old times back`);
+      await save(who, stored, result.files);
+      say(`corrected ${videos.size} videos in ${result.uploads} uploads, with ${result.tags} tags`);
     },
 
     async list(say) {
@@ -231,19 +247,17 @@ export function makeVideoTimes({ upstream, registry, guarded, now = Date.now, wa
       }
     },
 
+    /** Works after an `apply` that stopped half way too. */
     async undo(who, at, say) {
       const key = recordKey(who, at);
       const { status, value: record, etag } = await upstream.getJson(BACKUPS_BUCKET, key);
       if (status === 404) throw new Error(`there is no correction of ${who} from ${at}; "list" shows them`);
-      const { rows, at: column } = open('media.csv', (await read(bucketOf(who), 'media.csv'))?.text ?? '');
-      const stored = new Map(rows.map((row) => [row[column('mediaID')], row[column('timestamp')]]));
-      // One already back, or changed another way since, stays as it is.
-      const moves = new Map(record.videos.filter((v) => stored.get(v.mediaID) === v.to).map((v) => [v.mediaID, { from: v.to, to: v.from }]));
-      if (!moves.size) throw new Error('none of its videos has the corrected time any more');
-      const ready = await write(who, moves, say);
-      await ready.save();
-      await upstream.put(BACKUPS_BUCKET, key, JSON.stringify({ ...record, undone: new Date(now()).toISOString() }), { ifMatch: etag });
-      say(`put back ${moves.size} of ${record.videos.length} videos in ${ready.uploads} uploads, with ${ready.tags} tags`);
+      if (record.undone) throw new Error('that correction is undone already');
+      const { stored, texts } = await settled(who, say);
+      const result = moved(texts, byMedia(record.videos.map(swapped)), record.dates.map(swapped), clock());
+      await save(who, stored, result.files);
+      await upstream.put(BACKUPS_BUCKET, key, JSON.stringify({ ...record, undone: clock() }), { ifMatch: etag });
+      say(`put back ${record.videos.length} videos in ${result.uploads} uploads, with ${result.tags} tags`);
     },
   };
 }

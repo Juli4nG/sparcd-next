@@ -44,13 +44,15 @@ o2,${NORTH},p2,${at('17T07:30:00')},${at('17T07:30:00')},Lynx rufus
 };
 const CSVS = Object.keys(RIGHT);
 
-/** An in-memory store (`bucket/key` → text). `onWait` runs in the minute after a save. */
+/** An in-memory store (`bucket/key` → text), with ana paused a while ago. `onPut` hears of each file about to be written. */
 function setup(files = {}) {
   const store = new Map();
   let version = 0;
   const write = (path, text) => store.set(path, { text, etag: `"${(version += 1)}"` });
   for (const [name, text] of Object.entries({ ...FILES, ...files })) write(`sparcd-next-ana/${name}`, text);
-  const lab = { onWait: () => {}, refuse: null, write, said: [], store, clock: Date.parse('2026-11-21T12:00:00Z') };
+  const person = (status, updatedAt) => write('sparcd-next-settings/access/people/ana.json', JSON.stringify({ code: 'ana', status, updatedAt }));
+  person('paused', '2026-11-21T11:00:00Z');
+  const lab = { onPut: () => {}, person, write, said: [], waited: [], store, clock: Date.parse('2026-11-21T12:00:00Z') };
   lab.text = (name) => store.get(`sparcd-next-ana/${name}`).text;
   lab.csvs = () => Object.fromEntries(CSVS.map((name) => [name, lab.text(name)]));
   const upstream = {
@@ -66,14 +68,15 @@ function setup(files = {}) {
     },
     async put(bucket, key, text, { ifMatch, ifNoneMatch }) {
       const path = `${bucket}/${key}`;
-      if (key === lab.refuse || (ifNoneMatch && store.has(path)) || (ifMatch && store.get(path)?.etag !== ifMatch)) return false;
+      lab.onPut(key);
+      if ((ifNoneMatch && store.has(path)) || (ifMatch && store.get(path)?.etag !== ifMatch)) return false;
       write(path, text);
       return store.get(path).etag;
     },
   };
   const times = makeVideoTimes({
-    upstream, registry: { list: async () => [{ code: 'ana' }, { code: 'ben' }] }, guarded: (bucket) => bucket,
-    now: () => lab.clock, wait: async () => lab.onWait(),
+    upstream, settingsBucket: 'sparcd-next-settings', registry: { list: async () => [{ code: 'ana' }, { code: 'ben' }] },
+    guarded: (bucket) => bucket, now: () => lab.clock, wait: async (ms) => { lab.waited.push(ms); },
   });
   const say = (line) => lab.said.push(line);
   return Object.assign(lab, {
@@ -115,28 +118,53 @@ describe('a correction', () => {
       ...Object.fromEntries(CSVS.map((name) => [name, FILES[name]])),
       'observations.csv': FILES['observations.csv'].replace('o3,', `${tag('17T13:00:00')}o3,`),
     });
-    assert.deepEqual(await lab.list(), ['ana\t2026-11-21T12-00-00Z\t2 videos\tundone 2026-11-21T12:00:00.000Z']);
-    await assert.rejects(lab.undo(), /none of its videos/);
+    assert.deepEqual(await lab.list(), ['ana\t2026-11-21T12-00-00Z\t2 videos\tundone 2026-11-21T12:00:00Z']);
+    await assert.rejects(lab.undo(), /undone already/);
   });
 
-  test('needs the number of videos the plan gave', async () => {
+  test('leaves dates wider than the photos alone, and undo does too', async () => {
+    // Its last video goes from 14:00 to 07:00, and its first photo is at 06:00 already.
+    const wider = FILES['deployments.csv'].replace(at('17T06:00:00'), at('17T05:00:00')).replace(at('17T14:00:00'), at('17T15:00:00'));
+    const lab = setup({ 'deployments.csv': wider });
+    await lab.apply();
+    assert.deepEqual([lab.text('deployments.csv'), lab.text('media.csv')], [wider, RIGHT['media.csv']]);
+    await lab.undo();
+    assert.deepEqual([lab.text('deployments.csv'), lab.text('media.csv')], [wider, FILES['media.csv']]);
+  });
+
+  test('needs the number of videos the plan gave, and its owner paused for a minute', async () => {
     const lab = setup();
     await assert.rejects(lab.apply(3), /has 2 videos to correct, not 3/);
-    assert.deepEqual([lab.csvs()['media.csv'], await lab.list()], [FILES['media.csv'], []]);
+    lab.person('active', '2026-11-21T11:00:00Z');
+    await assert.rejects(lab.apply(), /pause ana first/);
+    assert.deepEqual([lab.csvs()['media.csv'], await lab.list(), lab.waited], [FILES['media.csv'], [], []]);
+    lab.person('paused', '2026-11-21T11:59:40Z');
+    await lab.apply();
+    assert.deepEqual(lab.waited, [40_000]);
+    lab.person('active', '2026-11-21T12:00:00Z');
+    await assert.rejects(lab.undo(), /pause ana first/);
   });
 
-  test('stopped half way, or undone by a save on its way, is finished by another run', async () => {
+  test('stopped half way at any file, is put back whole', async () => {
+    for (const stop of [...CSVS, 'datapackage.json']) {
+      const lab = setup();
+      lab.onPut = (key) => { if (key === stop) throw new Error('the network went'); };
+      await assert.rejects(lab.apply(), /the network went/);
+      lab.onPut = () => {};
+      await lab.undo();
+      assert.deepEqual(lab.csvs(), Object.fromEntries(CSVS.map((name) => [name, FILES[name]])));
+    }
+  });
+
+  test('never writes over a file that changed since it was read', async () => {
     const lab = setup();
-    lab.refuse = 'media.csv';
-    await assert.rejects(lab.apply(), /saved media.csv just now/);
-    lab.refuse = null;
-    lab.clock += 1000;
-    lab.onWait = () => lab.write('sparcd-next-ana/media.csv', FILES['media.csv']);
-    await assert.rejects(lab.apply(), /put 2 of the old times back/);
-    lab.onWait = () => {};
-    lab.clock += 1000;
-    await lab.apply();
-    assert.deepEqual(lab.csvs(), RIGHT);
+    const theirs = `${FILES['media.csv']}p9,${SOUTH},${at('18T21:00:00')},IMG_9.JPG,image/jpeg,\n`;
+    lab.onPut = (key) => { if (key === 'media.csv') lab.write('sparcd-next-ana/media.csv', theirs); };
+    await assert.rejects(lab.apply(), /media.csv changed meanwhile/);
+    assert.equal(lab.text('media.csv'), theirs);
+    lab.onPut = () => {};
+    await lab.undo();
+    assert.deepEqual([lab.text('media.csv'), lab.text('deployments.csv')], [theirs, FILES['deployments.csv']]);
   });
 
   test('changes nothing where something is not as expected', async () => {

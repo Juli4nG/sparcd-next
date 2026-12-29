@@ -122,14 +122,16 @@ upload's first and last date.
 ```sh
 node --env-file=<env file> video-times.mjs plan                         # who has some, and how many
 node --env-file=<env file> backup.mjs run
+node --env-file=<env file> cli.mjs pause ana                            # so an open page can't save over it
 node --env-file=<env file> video-times.mjs apply ana 120                # the number "plan" gave
+node --env-file=<env file> cli.mjs resume ana
 node --env-file=<env file> video-times.mjs list
 node --env-file=<env file> video-times.mjs undo ana 2026-11-20T17-07-02Z
 ```
 
-Every correction is recorded video by video before anything changes, and `undo`
-puts back those times only: tags made since stay. A file its owner saves in the
-meantime is left as it is, and the command says to run it again.
+Every correction is recorded before anything changes, and `undo` puts back
+those times only: tags made since stay. It needs the person paused too, and also
+clears up after an `apply` that stopped half way.
 
 **A copy away from the server.** `deploy/fetch-backup.mjs` runs on another
 computer once a day. It fetches the newest copy of everything as one encrypted
