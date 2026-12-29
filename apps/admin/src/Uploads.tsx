@@ -6,19 +6,19 @@ import { dayOf, readPeople, type LabPeople } from './labPeople';
 import { readUploads, type Upload } from './uploadList';
 import { ConfirmDialog, Page, Problem, Search, Waiting, kicker, plural, smallButton } from './ui';
 
-/** Packages read at once; each is three tables, the helpers' tags and the removed uploads. */
+/** Packages read at once; each is three tables, the helpers' tags and the archived uploads. */
 const LANES = 4;
 
 type Row = Upload[] | 'failed';
-type Open = { what: 'remove' | 'bring back'; upload: Upload };
+type Open = { what: 'archive' | 'bring back'; upload: Upload };
 
 const siteOf = (u: Upload) => u.deployment.locationName || u.deployment.locationID || u.deployment.deploymentID;
 const dateOf = (u: Upload) => dayOf(u.deployment.deploymentID.slice(-10));
-/** The day a removal happened where the admin is: `at` is a moment, unlike an upload's date. */
-const removedOn = (at: string) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+/** The day an upload was archived where the admin is: `at` is a moment, unlike an upload's date. */
+const archivedOn = (at: string) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const filesOf = ({ photos, videos }: Upload) => (videos ? `${plural(photos - videos, 'photo')}, ${plural(videos, 'video')}` : plural(photos, 'photo'));
 
-/** `onChange` hears that an upload was removed or brought back. */
+/** `onChange` hears that an upload was archived or brought back. */
 export function Uploads({ session, onChange }: { session: Session; onChange: () => void }) {
   const [lab, setLab] = useState<LabPeople | null>(null);
   const [rows, setRows] = useState<Map<string, Row>>(new Map());
@@ -61,15 +61,15 @@ export function Uploads({ session, onChange }: { session: Session; onChange: () 
   const q = query.trim().toLowerCase();
   const shown = all.filter((u) => [siteOf(u), u.deployment.locationID, nameOf(u.code), u.code, dateOf(u), u.deployment.deploymentID].join('\n').toLowerCase().includes(q));
   const current = shown.filter((u) => !u.removal);
-  const removed = shown.filter((u) => u.removal);
-  const removedCount = all.filter((u) => u.removal).length;
+  const archived = shown.filter((u) => u.removal);
+  const archivedCount = all.filter((u) => u.removal).length;
 
   const summary = () => {
     if (!lab) return '';
     const loading = lab.people.length - rows.size;
     return [
-      plural(all.length - removedCount, 'upload'),
-      removedCount && `${removedCount.toLocaleString()} removed`,
+      plural(all.length - archivedCount, 'upload'),
+      archivedCount && `${archivedCount.toLocaleString()} archived`,
       loading && `${plural(loading, 'person', 'people')} still loading`,
     ]
       .filter(Boolean)
@@ -92,7 +92,7 @@ export function Uploads({ session, onChange }: { session: Session; onChange: () 
           </p>
           <p className="truncate text-detail text-inkSoft">
             {nameOf(u.code)}
-            {u.removal && ` · Removed by ${nameOf(u.removal.by)} on ${removedOn(u.removal.at)}`}
+            {u.removal && ` · Archived by ${nameOf(u.removal.by)} on ${archivedOn(u.removal.at)}`}
           </p>
         </div>
         <span className="text-detail text-ink tabular-nums">
@@ -106,8 +106,8 @@ export function Uploads({ session, onChange }: { session: Session; onChange: () 
           ) : u.uploading ? (
             <span className="h-10 inline-flex items-center text-detail text-inkSoft">Still uploading</span>
           ) : (
-            <button aria-label={`Remove ${what}`} onClick={() => setOpen({ what: 'remove', upload: u })} className={smallButton}>
-              Remove
+            <button aria-label={`Archive ${what}`} onClick={() => setOpen({ what: 'archive', upload: u })} className={smallButton}>
+              Archive
             </button>
           )}
         </div>
@@ -146,17 +146,17 @@ export function Uploads({ session, onChange }: { session: Session; onChange: () 
           <Search label="Find an upload by site, person or date" query={query} onQuery={setQuery} />
           {!current.length && rows.size === lab.people.length && <p className="text-body text-inkSoft">{q ? 'No uploads match.' : 'No uploads yet.'}</p>}
           {!!current.length && <ul className="bg-panel border border-rule divide-y divide-rule">{current.map(row)}</ul>}
-          {!!removed.length && (
-            <section aria-label="Removed uploads" className="flex flex-col gap-2">
-              <h2 className={kicker}>Removed: hidden from everyone, nothing deleted</h2>
-              <ul className="bg-panel border border-rule divide-y divide-rule">{removed.map(row)}</ul>
+          {!!archived.length && (
+            <section aria-label="Archived uploads" className="flex flex-col gap-2">
+              <h2 className={kicker}>Archived: hidden from everyone, nothing deleted</h2>
+              <ul className="bg-panel border border-rule divide-y divide-rule">{archived.map(row)}</ul>
             </section>
           )}
         </>
       )}
 
-      {open?.what === 'remove' && (
-        <ConfirmDialog title="Remove this upload?" yes="Remove" onYes={change(open.upload, true)} onClose={() => setOpen(null)}>
+      {open?.what === 'archive' && (
+        <ConfirmDialog title="Archive this upload?" yes="Archive" onYes={change(open.upload, true)} onClose={() => setOpen(null)}>
           <p>
             <strong>
               {siteOf(open.upload)}, {dateOf(open.upload)}

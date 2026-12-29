@@ -22,10 +22,10 @@ export const keyName = (key: string) => (key === SHIFT ? SHIFT : key.toUpperCase
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Tags name a species by its scientific name, so changing it would leave them under the old one. */
-export const SCIENTIFIC_STAYS = 'Tags are stored under the scientific name, so it can’t change. To use another, expire this species and add a new one.';
+export const SCIENTIFIC_STAYS = 'Tags are stored under the scientific name, so it can’t change. To use another, archive this species and add a new one.';
 
 /**
- * Expired: not tagged any more, but still naming the tags it has. Its key goes, so another species can have it.
+ * Archived in Admin, `expired` in the file: not tagged any more, but still naming the tags it has. Its key goes, so another species can have it.
  * Brought back, it is tagged again, with no key until one is given.
  */
 export function setExpired(entries: Entry[], index: number, expired: boolean): Entry[] {

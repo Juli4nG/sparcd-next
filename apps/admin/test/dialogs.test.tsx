@@ -271,24 +271,24 @@ describe('a species’ key', () => {
   });
 });
 
-describe('an expired species', () => {
+describe('an archived species', () => {
   const LIST = JSON.stringify([
     { name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: 'L' },
     { name: 'Puma', scientificName: 'Puma concolor', keyBinding: null },
   ]);
   const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
-  const expiredList = () => within(screen.getByRole('region', { name: 'Expired species' }));
+  const archivedList = () => within(screen.getByRole('region', { name: 'Archived species' }));
 
   it('leaves the list people tag from, keeps its name, and can come back or be removed', async () => {
     const { session, put } = fileGate(LIST);
     render(<SpeciesList session={session} />);
-    await click('Expire Bobcat');
+    await click('Archive Bobcat');
     expect(screen.getByRole('dialog').textContent).toContain('Its key, L, becomes free.');
-    await click('Expire');
+    await click('Archive');
     await waitFor(() => expect(put).toHaveLength(1));
     expect(JSON.parse(put[0])[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: null, expired: true });
-    expect(await screen.findByText('1 on the list people tag from. 1 expired.')).toBeTruthy();
-    expect(expiredList().getByText('Bobcat')).toBeTruthy();
+    expect(await screen.findByText('1 on the list people tag from. 1 archived.')).toBeTruthy();
+    expect(archivedList().getByText('Bobcat')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Remove Puma' })).toBeNull();
 
     await click('Bring back Bobcat');
@@ -296,8 +296,8 @@ describe('an expired species', () => {
     await waitFor(() => expect(put).toHaveLength(2));
     expect(JSON.parse(put[1])[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus', keyBinding: null });
 
-    await click('Expire Puma');
-    await click('Expire');
+    await click('Archive Puma');
+    await click('Archive');
     await click('Remove Puma');
     expect(screen.getByRole('dialog').textContent).toContain('show it only as Puma concolor');
     await click('Remove');
@@ -311,8 +311,8 @@ describe('an expired species', () => {
       { name: 'Nothing in the photo', scientificName: '', keyBinding: null, observationType: 'blank' },
     ]));
     render(<SpeciesList session={session} />);
-    expect(await screen.findByRole('button', { name: 'Expire Bobcat' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Expire Nothing in the photo' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Archive Bobcat' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Archive Nothing in the photo' })).toBeNull();
   });
 
   it('keeps its scientific name once it is on the list', async () => {

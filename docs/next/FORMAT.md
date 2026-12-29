@@ -172,13 +172,14 @@ A volunteer can also add a site of their own in the Uploader:
   by it, so Admin doesn't change it once the species is on the list.
 - `keyBinding` is one character, `Shift` or null. The Tagger takes a letter, in
   either case, or `Shift`, spelled so, and ignores any other character.
-- `expired` is optional, `true` or `false`. An expired species is no longer
-  tagged: the Tagger leaves it out of its lists and off every key, the lab's
-  and the person's own. Its entry still names the tags it has, in the Tagger,
-  the Explorer and the old storage's tags the Explorer reads. Admin clears its
-  `keyBinding` when it expires one and when it brings one back, and offers to
-  remove only an expired species. The lab's `blank` entry isn't expired: it
-  only names "Nothing in the photo", which the Tagger always offers.
+- `expired` is optional, `true` or `false`. An expired species, "archived" in
+  Admin, is no longer tagged: the Tagger leaves it out of its lists and off
+  every key, the lab's and the person's own. Its entry still names the tags it
+  has, in the Tagger, the Explorer and the old storage's tags the Explorer
+  reads. Admin clears its `keyBinding` when it expires one and when it brings
+  one back, and offers to remove only an expired species. The lab's `blank`
+  entry isn't expired: it only names "Nothing in the photo", which the Tagger
+  always offers.
 
 ## IDs
 
@@ -502,9 +503,9 @@ package resource.
 
 ### removals.json
 
-The uploads an admin removed: hidden from everyone, with nothing in the
-package changed or deleted. It isn't a package resource, so other Camtrap DP
-readers still see every upload.
+The uploads an admin removed, "archived" in Admin: hidden from everyone, with
+nothing in the package changed or deleted. It isn't a package resource, so
+other Camtrap DP readers still see every upload.
 
 ```json
 { "events": [{ "deploymentID": "juniper-draw_2026-11-17", "removed": true, "by": "eve", "at": "2026-12-21T17:02:11.000Z" }] }

@@ -49,7 +49,7 @@ export const newPassword = async (session: Session, code: string): Promise<strin
 export const changePerson = async (session: Session, code: string, change: { name?: string; status?: Person['status']; updatedAt?: string } & Partial<Access>): Promise<Person> =>
   (await call(session, `people/${code}`, json(change))).json();
 
-/** Takes an upload out of what everyone sees, or brings it back (GATE.md, Removed uploads). Nothing stored is changed or deleted. */
+/** Archives an upload, out of what everyone sees, or brings it back (GATE.md, Removed uploads). Nothing stored is changed or deleted. */
 export async function setRemoved(session: Session, code: string, deploymentID: string, removed: boolean): Promise<void> {
   await call(session, `uploads/${code}/${deploymentID}`, json({ removed }));
 }

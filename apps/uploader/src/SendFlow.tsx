@@ -132,10 +132,10 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
       <Screen onBack={() => setStep('date')} question="Anything to add?" folder={folder} bar={bar}>
         <div className="flex flex-col gap-5">
           <p className="text-lead text-ink">{line}</p>
-          {/* Photos sent into an upload an admin removed would show nowhere. */}
+          {/* Photos sent into an upload an admin archived would show nowhere. */}
           {settings.removed.has(deploymentID) ? (
             <p role="alert" className="text-lead text-warn">
-              An admin removed your upload from {site!.locationName} on {longDay(date)}. Go back and choose another date, or ask an admin to
+              An admin archived your upload from {site!.locationName} on {longDay(date)}. Go back and choose another date, or ask an admin to
               bring that upload back.
             </p>
           ) : (
@@ -153,7 +153,7 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
                 <button
                   disabled={finishing}
                   onClick={async () => {
-                    // An admin may have removed it since this page read the list. Unread, the upload goes on: nothing is lost either way.
+                    // An admin may have archived it since this page read the list. Unread, the upload goes on: nothing is lost either way.
                     setFinishing(true);
                     const removed = await readRemovals(session.bucket).then(removedUploads, () => null);
                     setFinishing(false);

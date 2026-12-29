@@ -375,9 +375,10 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   included. They tag any active person's uploads as lab tagging does, whatever
   `labTagging` says, and otherwise write only their own bucket.
 - **Removed uploads.** An admin takes an upload out of what everyone sees, or
-  brings it back, with `POST /-/admin/uploads/<code>/<deploymentID>`. Nothing
-  in the package changes and nothing is deleted: the gate adds an event to the
-  owner's `removals.json` (FORMAT.md, Removed uploads), which no login writes.
+  brings it back ("Archive" and "Bring back" in Admin), with
+  `POST /-/admin/uploads/<code>/<deploymentID>`. Nothing in the package changes
+  and nothing is deleted: the gate adds an event to the owner's `removals.json`
+  (FORMAT.md, removals.json), which no login writes.
   - The person must be known (404) and their bucket inside `BUCKET_ALLOW`
     (403), the upload one of their own rows in `deployments.csv` as stored,
     not a copy from a share (404), and the body `{ "removed": true }` or

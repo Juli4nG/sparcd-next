@@ -8,7 +8,7 @@ import { makeFolder, type Folder } from './photos';
 import { person } from './person';
 import { signIn, uploadFolder } from './tagging';
 
-// Rae, an admin, removes Rio's upload while Rio is about to add the same folder to it again (GATE.md, Removed uploads).
+// Rae, an admin, archives Rio's upload while Rio is about to add the same folder to it again (GATE.md, Removed uploads).
 // It leaves Rio's lists, the Uploader sends nothing into it, and it comes back as it was.
 test.describe.configure({ mode: 'serial' });
 
@@ -41,7 +41,7 @@ test.afterAll(async () => {
   if (folder) rmSync(dirname(folder.dir), { recursive: true, force: true });
 });
 
-test('an upload removed while its owner is about to add to it takes no more photos', async () => {
+test('an upload archived while its owner is about to add to it takes no more photos', async () => {
   test.setTimeout(120_000);
   await uploadFolder(rio, 'remover', folder);
   await rio.goto('/upload/#send');
@@ -59,15 +59,15 @@ test('an upload removed while its owner is about to add to it takes no more phot
   await signIn(rae, 'clerk');
   await findRio();
   await expect(rioRow()).toHaveCount(1, { timeout: 15_000 });
-  await rioRow().getByRole('button', { name: /^Remove / }).click();
-  await rae.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
-  const removed = rae.getByRole('region', { name: 'Removed uploads' });
-  await expect(removed.getByTestId('upload-row')).toContainText('Rio · Removed by Rae on ');
+  await rioRow().getByRole('button', { name: /^Archive / }).click();
+  await rae.getByRole('dialog').getByRole('button', { name: 'Archive', exact: true }).click();
+  const archived = rae.getByRole('region', { name: 'Archived uploads' });
+  await expect(archived.getByTestId('upload-row')).toContainText('Rio · Archived by Rae on ');
 
   const sent: string[] = [];
   rio.on('request', (r) => r.method() === 'PUT' && sent.push(new URL(r.url()).pathname));
   await finish.click();
-  await expect(rio.getByText(/^An admin removed your upload from /)).toBeVisible();
+  await expect(rio.getByText(/^An admin archived your upload from /)).toBeVisible();
   await expect(finish).toHaveCount(0);
   expect(sent).toEqual([]);
 });
@@ -81,7 +81,7 @@ test("it leaves its owner's lists, and comes back as it was", async () => {
 
   await rioRow().getByRole('button', { name: /^Bring back / }).click();
   await rae.getByRole('dialog').getByRole('button', { name: 'Bring back', exact: true }).click();
-  await expect(rae.getByRole('region', { name: 'Removed uploads' })).toHaveCount(0);
+  await expect(rae.getByRole('region', { name: 'Archived uploads' })).toHaveCount(0);
   await expect(rioRow()).toContainText('2 photos · 0 tagged');
 
   await rio.reload();

@@ -22,7 +22,7 @@ import { useSettingsFile, type Settings } from './useSettingsFile';
 const typeName = (type: Species['observationType']) => TYPES.find(([t]) => t === type)?.[1] ?? type;
 const GONE = 'Someone else took this species off the list. Close this and add it again if it should stay.';
 
-type Open = { what: 'add' } | { what: 'edit' | 'expire' | 'bring back' | 'remove'; species: Species };
+type Open = { what: 'add' } | { what: 'edit' | 'archive' | 'bring back' | 'remove'; species: Species };
 
 export function SpeciesList({ session }: { session: Session }) {
   const { settings, failed } = useSettingsFile(session, 'species.json');
@@ -72,8 +72,8 @@ export function SpeciesList({ session }: { session: Session }) {
         ) : (
           // The lab's blank entry only names "Nothing in the photo", which the Tagger always offers.
           s.observationType !== 'blank' && (
-            <button aria-label={`Expire ${s.name}`} onClick={() => setOpen({ what: 'expire', species: s })} className={smallButton}>
-              Expire
+            <button aria-label={`Archive ${s.name}`} onClick={() => setOpen({ what: 'archive', species: s })} className={smallButton}>
+              Archive
             </button>
           )
         )}
@@ -86,7 +86,7 @@ export function SpeciesList({ session }: { session: Session }) {
       title="Species"
       summary={
         settings &&
-        `${(list.length - expiredCount).toLocaleString()} on the list people tag from.${expiredCount ? ` ${expiredCount.toLocaleString()} expired.` : ''}`
+        `${(list.length - expiredCount).toLocaleString()} on the list people tag from.${expiredCount ? ` ${expiredCount.toLocaleString()} archived.` : ''}`
       }
       action={
         settings && (
@@ -104,8 +104,8 @@ export function SpeciesList({ session }: { session: Session }) {
           {!shown.length && <p className="text-body text-inkSoft">{q ? 'No species match.' : 'No species yet.'}</p>}
           {!!current.length && <ul className="bg-panel border border-rule divide-y divide-rule">{current.map(row)}</ul>}
           {!!expired.length && (
-            <section aria-label="Expired species" className="flex flex-col gap-2">
-              <h2 className={kicker}>Expired: not tagged any more, still named in searches and reports</h2>
+            <section aria-label="Archived species" className="flex flex-col gap-2">
+              <h2 className={kicker}>Archived: not tagged any more, still named in searches and reports</h2>
               <ul className="bg-panel border border-rule divide-y divide-rule">{expired.map(row)}</ul>
             </section>
           )}
@@ -115,8 +115,8 @@ export function SpeciesList({ session }: { session: Session }) {
       {settings && (open?.what === 'add' || open?.what === 'edit') && (
         <EditSpecies settings={settings} entries={entries} before={open.what === 'edit' ? open.species : undefined} onClose={close} />
       )}
-      {settings && open?.what === 'expire' && (
-        <ConfirmDialog title={`Expire ${open.species.name}?`} yes="Expire" onReload={settings.reload} onYes={saveEntry(open.species, (e, i) => setExpired(e, i, true))} onClose={close}>
+      {settings && open?.what === 'archive' && (
+        <ConfirmDialog title={`Archive ${open.species.name}?`} yes="Archive" onReload={settings.reload} onYes={saveEntry(open.species, (e, i) => setExpired(e, i, true))} onClose={close}>
           <p>
             People can't tag it any more. Photos already tagged as {open.species.name} keep that tag and its name, in the Tagger and the Explorer.
             {open.species.keyBinding && ` Its key, ${keyName(open.species.keyBinding)}, becomes free.`}
@@ -135,7 +135,7 @@ export function SpeciesList({ session }: { session: Session }) {
           yes="Remove"
           onReload={settings.reload}
           onYes={saveEntry(open.species, (e, i) => {
-            // Someone may have brought it back since this opened; only an expired species is removed here.
+            // Someone may have brought it back since this opened; only an archived species is removed here.
             if (!speciesOf(e[i]).expired) throw new GateError(409, `Someone brought ${open.species.name} back meanwhile, so it stays on the list.`);
             return e.filter((_, j) => j !== i);
           })}
