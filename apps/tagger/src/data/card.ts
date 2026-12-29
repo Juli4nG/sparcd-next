@@ -185,8 +185,9 @@ async function saveOffered({ deployment: { deploymentID } }: Card, bucket: Bucke
   // come back. The card may have no other photo to tell that by: it leaves out those already tagged.
   const othersOffered = async () => {
     const { media } = await readPackageCached(bucket);
-    const others = media.filter((m) => m.deploymentID === deploymentID && !ids.includes(m.mediaID)).map((m) => m.mediaID);
-    const some = admin ? others : others.slice(0, CHECKS);
+    const others = media.filter((m) => m.deploymentID === deploymentID && m.filePublic === 'true' && !ids.includes(m.mediaID)).map((m) => m.mediaID);
+    // Spread over the upload: set-up shots, which someone may have tagged Human since, sit together at its start.
+    const some = admin ? others : others.filter((_, i) => i % Math.ceil(others.length / CHECKS) === 0);
     return (await refusedOf(some)).length < some.length;
   };
   for (;;) {

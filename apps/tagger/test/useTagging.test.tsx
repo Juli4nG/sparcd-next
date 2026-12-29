@@ -129,12 +129,14 @@ describe("a lab member's upload", () => {
   const [c, d] = [photo('c'), photo('d')];
   const file = `sparcd-next-ana/${labTagsKey(id, 'ben')}`;
   let withdrawn: string;
+  let setUp: Media[];
   let shut: 'upload' | 'photos' | null;
   let ben: Session;
   let card: Card;
   beforeEach(() => {
     const through = globalThis.fetch;
     withdrawn = a.mediaID;
+    setUp = [];
     shut = null;
     // What the gate answers (GATE.md, Lab tagging): a file that changes tags on a withdrawn photo is refused whole, and so are that photo's own files.
     vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
@@ -142,7 +144,7 @@ describe("a lab member's upload", () => {
       const refused =
         shut === 'upload' ||
         (req.method === 'PUT' && (shut || (await req.clone().text()).includes(withdrawn))) ||
-        (req.method === 'HEAD' && req.url.includes('/Media/') && (shut || req.url.includes(withdrawn)));
+        (req.method === 'HEAD' && req.url.includes('/Media/') && (shut || [withdrawn, ...setUp.map((m) => m.mediaID)].some((x) => req.url.includes(x))));
       if (req.url.includes('/sparcd-next-ana/') && refused) return new Response('', { status: 403 });
       return req.method === 'HEAD' ? new Response() : through(req);
     });
@@ -187,6 +189,18 @@ describe("a lab member's upload", () => {
   });
 
   it('finds one that was the last photo left to tag, by the others in the upload', async () => {
+    const page = await open(ben, { ...card, photos: [a] });
+    tag(page, a, bobcat);
+    await save(page);
+    expect([page.current.status, page.current.withdrawn]).toEqual(['saved', [a.mediaID]]);
+  });
+
+  // Tagged Human by the owner, or by someone else.
+  it.each(['false', 'true'])('finds it past the set-up shots the gate refuses too (filePublic %s)', async (filePublic) => {
+    setUp = [...'0123456789'].map((x) => ({ ...photo(x), filePublic }));
+    withdrawn = 'nothing';
+    await savePackage(ana.bucket, { media: (stored) => [...setUp, ...stored] }, about);
+    withdrawn = a.mediaID;
     const page = await open(ben, { ...card, photos: [a] });
     tag(page, a, bobcat);
     await save(page);
