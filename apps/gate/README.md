@@ -34,6 +34,7 @@ layout is [`docs/next/FORMAT.md`](../../docs/next/FORMAT.md).
 | `cli.mjs` | lab admin commands |
 | `backup.mjs` | hourly copies of tables, tags and settings, and putting them back |
 | `backup-file.mjs` | the encrypted file a copy leaves the server in, and checking how the backups stand |
+| `video-times.mjs` | correcting the stored times of videos whose camera writes UTC, and undoing that |
 
 ## Configuration
 
@@ -112,6 +113,23 @@ node --env-file=<env file> backup.mjs restore settings 2026-11-20T17-07-02Z
   they last had.
 - `restore settings` brings back `lab.json`, the sites and the species list,
   position rounding included. It leaves people alone; restore them by code.
+
+**Times of videos that were stored in UTC.** GardePro cameras write UTC in
+their videos. The Uploader corrects that as it reads them; `video-times.mjs`
+corrects the ones uploaded before it did: the video's time, its tags' and its
+upload's first and last date.
+
+```sh
+node --env-file=<env file> video-times.mjs plan                         # who has some, and how many
+node --env-file=<env file> backup.mjs run
+node --env-file=<env file> video-times.mjs apply ana 120                # the number "plan" gave
+node --env-file=<env file> video-times.mjs list
+node --env-file=<env file> video-times.mjs undo ana 2026-11-20T17-07-02Z
+```
+
+Every correction is recorded video by video before anything changes, and `undo`
+puts back those times only: tags made since stay. A file its owner saves in the
+meantime is left as it is, and the command says to run it again.
 
 **A copy away from the server.** `deploy/fetch-backup.mjs` runs on another
 computer once a day. It fetches the newest copy of everything as one encrypted

@@ -49,6 +49,7 @@ files/<sha256>.gz          a file's bytes, gzipped, stored once however many cop
 sets/<who>/<time>.json     one copy of a person's bucket, or of `settings`, taken when something had changed
 status.json                { "at", "problems", "pruned" }: when the last run ended and what it found wrong
 running.json               there while a run or a restore works, so there's one at a time
+corrections/<code>/<time>.json   the video times one correction changed, old and new, to undo it by
 ```
 
 `<time>` is UTC, `2026-11-20T17-07-02Z`. A copy lists every file by key:
