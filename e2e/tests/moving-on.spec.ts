@@ -180,7 +180,12 @@ test('full screen lasts from photo to photo, with a video on top of it, and ends
   await expect(header).toBeHidden();
   await expect(strip).toHaveCount(0);
   await expect(page.getByRole('complementary', { name: 'Species' })).toBeVisible();
-  expect((await photo.locator('> div').first().boundingBox())!.height).toBeGreaterThan(before.height + 100);
+  // The photo starts at the top of the screen and takes all of it beside the species but one row under it.
+  const [frame, screen] = [(await photo.locator('> div').first().boundingBox())!, page.viewportSize()!];
+  expect(frame.y).toBe(0);
+  expect(frame.height).toBeGreaterThan(Math.max(before.height + 100, screen.height - 50));
+  expect(frame.width).toBeGreaterThan(Math.max(before.width, screen.width - 345));
+  await expect(page.getByTestId('progress')).toBeVisible();
 
   // A dialog opens over it, and the arrows and the grid keep it.
   await page.getByRole('button', { name: 'Keys', exact: true }).click();

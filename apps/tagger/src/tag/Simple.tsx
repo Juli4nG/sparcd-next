@@ -154,6 +154,8 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const left = usePanelSide()[0] === 'left';
   const wide = useWide();
   const full = useFullScreen();
+  /** The photo in full screen: it takes all the room beside the species, and the top bar's few words go over them. */
+  const bare = full && wide && !grid;
   const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
@@ -376,7 +378,12 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   };
 
   const photoPane = current && (
-    <section key="photo" className="min-w-0 flex flex-col sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3 min-[900px]:min-h-0" aria-label="Photo" data-shown={shown}>
+    <section
+      key="photo"
+      className={`min-w-0 flex flex-col min-[900px]:min-h-0 ${bare ? `row-start-1 row-span-2 ${left ? 'col-start-2' : 'col-start-1'}` : 'sm:gap-2 sm:px-5 sm:pt-4 sm:pb-3'}`}
+      aria-label="Photo"
+      data-shown={shown}
+    >
       <div className="relative aspect-[4/3] bg-frame overflow-hidden min-[900px]:aspect-auto min-[900px]:flex-1 min-[900px]:min-h-0">
         <BigPhoto
           key={current.mediaID}
@@ -390,7 +397,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
         <EdgeTab side="left" hidden={focus === 0} onClick={() => go(focus - 1)} />
         <EdgeTab side="right" hidden={focus === photos.length - 1} onClick={() => go(focus + 1)} />
       </div>
-      <div className="shrink-0 h-10 flex items-center gap-3 max-sm:px-4">
+      <div className={`shrink-0 flex items-center gap-3 ${bare ? 'h-11 px-3' : 'h-10 max-sm:px-4'}`}>
         <span className="shrink-0 text-body text-inkSoft tabular-nums">
           <span className="max-sm:hidden">
             {Word} {no(focus)} of {photos.length.toLocaleString()}
@@ -415,6 +422,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
           )}
         </span>
         <div className="shrink-0 flex gap-1.5">
+          {bare && (
+            <button onClick={openGrid} aria-label="All photos" title="All photos" className={`h-9 w-9 grid place-items-center border border-rule bg-panel text-ink hover:border-ink ${focusRing}`}>
+              <GridIcon />
+            </button>
+          )}
           <BarButton onClick={() => setBrighten(nextBrighten)} pressed={brighten > 0} label={`Brighten the ${word}: ${BRIGHTEN[brighten].state}`} icon={<SunIcon />}>
             {BRIGHTEN[brighten].label}
           </BarButton>
@@ -457,41 +469,37 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
 
   return (
     <div ref={screen} onPointerDownCapture={(e) => (clicked.current = (e.target as Element).closest('button'))} className="h-full flex flex-col min-h-0">
-      <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
-        <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
-          <span aria-hidden>←</span>
-          <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
-        </a>
-        <h1 title={title} className="flex-1 min-w-0 font-display text-lead font-[600] text-ink sm:truncate max-sm:text-body max-sm:leading-tight max-sm:line-clamp-2">
-          <span className="max-sm:hidden">{title}</span>
-          <span className="sm:hidden">{phoneTitle}</span>
-        </h1>
-        <div role="group" aria-label="View" className="shrink-0 flex border border-rule divide-x divide-rule">
-          <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
-          <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
+      {!bare && (
+        <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
+          <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
+            <span aria-hidden>←</span>
+            <span aria-hidden className="max-sm:hidden">&nbsp;Uploads</span>
+          </a>
+          <h1 title={title} className="flex-1 min-w-0 font-display text-lead font-[600] text-ink sm:truncate max-sm:text-body max-sm:leading-tight max-sm:line-clamp-2">
+            <span className="max-sm:hidden">{title}</span>
+            <span className="sm:hidden">{phoneTitle}</span>
+          </h1>
+          <div role="group" aria-label="View" className="shrink-0 flex border border-rule divide-x divide-rule">
+            <ViewButton on={!grid} onClick={() => setGrid(false)} icon={<PhotoIcon />} label="Photo" />
+            <ViewButton on={grid} onClick={() => !grid && openGrid()} icon={<GridIcon />} label="All photos" />
+          </div>
+          {/* Zooming in narrows the page too, and the way out must stay. */}
+          {document.fullscreenEnabled && <FullScreenButton full={full} className={full ? '' : 'max-md:hidden'} wordsClass="max-[1099px]:sr-only" />}
+          {actions}
+          {/* Where the bar is tight, a failed save's warning takes its place. */}
+          {queue && (
+            <span className={`${tagging.status === 'error' ? 'max-[899px]:hidden' : 'max-sm:hidden'} shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap`}>
+              Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
+            </span>
+          )}
+          <Progress done={tagged} total={photos.length} />
+          <SaveIndicator status={tagging.status} />
         </div>
-        {/* Zooming in narrows the page too, and the way out must stay. */}
-        {document.fullscreenEnabled && (
-          <button
-            onClick={toggleFullScreen}
-            title={full ? 'Exit full screen (Esc)' : 'Full screen'}
-            className={`${full ? '' : 'max-md:hidden'} shrink-0 h-9 px-3 inline-flex items-center gap-2 border border-rule bg-panel text-body text-ink whitespace-nowrap hover:border-ink ${focusRing}`}
-          >
-            <FullScreenIcon exit={full} />
-            <span className="max-[1099px]:sr-only">{full ? 'Exit full screen' : 'Full screen'}</span>
-          </button>
-        )}
-        {actions}
-        {/* Where the bar is tight, a failed save's warning takes its place. */}
-        {queue && (
-          <span className={`${tagging.status === 'error' ? 'max-[899px]:hidden' : 'max-sm:hidden'} shrink-0 text-detail text-inkSoft tabular-nums whitespace-nowrap`}>
-            Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
-          </span>
-        )}
-        <Progress done={tagged} total={photos.length} />
-        <SaveIndicator status={tagging.status} />
-      </div>
-      {note && <p className="shrink-0 px-4 py-2 sm:px-5 border-b border-rule text-detail text-inkSoft">{note}</p>}
+      )}
+      {/* Full screen has room for it only when it says something went wrong. */}
+      {note && (
+        <p className={`shrink-0 px-4 py-2 sm:px-5 border-b border-rule text-detail text-inkSoft ${bare ? '[&:not(:has([role=alert]))]:hidden' : ''}`}>{note}</p>
+      )}
 
       {grid ? (
         <PhotoGrid
@@ -536,18 +544,41 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       ) : current ? (
         <div
           className={`flex-1 min-h-0 overflow-y-auto grid grid-cols-1 content-start min-[900px]:content-stretch min-[900px]:overflow-hidden ${
-            left ? 'min-[900px]:grid-cols-[clamp(340px,28vw,400px)_minmax(0,1fr)]' : 'min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]'
+            bare
+              ? `grid-rows-[auto_minmax(0,1fr)] ${left ? 'min-[900px]:grid-cols-[340px_minmax(0,1fr)]' : 'min-[900px]:grid-cols-[minmax(0,1fr)_340px]'}`
+              : left
+                ? 'min-[900px]:grid-cols-[clamp(340px,28vw,400px)_minmax(0,1fr)]'
+                : 'min-[900px]:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,400px)]'
           }`}
         >
           {/* The DOM follows what's on screen so Tab goes left to right, then top to bottom under 900px.
               The keys keep the photo, and its zoom, when the panel changes sides. */}
           {!railFirst && photoPane}
+          {bare && (
+            <div className={`row-start-1 ${left ? 'col-start-1 border-r' : 'col-start-2 border-l'} min-w-0 flex items-start gap-3 px-4 pt-2 pb-2 border-rule`}>
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <h1 title={title} className="truncate text-body font-[600] text-ink">
+                  {title}
+                </h1>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Progress done={tagged} total={photos.length} />
+                  {queue && (
+                    <span className="text-detail text-inkSoft tabular-nums whitespace-nowrap">
+                      Upload {(queue.at + 1).toLocaleString()} of {queue.total.toLocaleString()}
+                    </span>
+                  )}
+                  <SaveIndicator status={tagging.status} />
+                </div>
+              </div>
+              <FullScreenButton full short />
+            </div>
+          )}
           <aside
             key="rail"
             aria-label="Species"
             className={`min-w-0 flex flex-col gap-3 px-4 pt-3 pb-6 sm:px-5 border-t border-rule min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:border-t-0 min-[900px]:pt-0 ${
               left ? 'min-[900px]:border-r' : 'min-[900px]:border-l'
-            }`}
+            } ${bare ? `row-start-2 ${left ? 'col-start-1' : 'col-start-2'}` : ''}`}
           >
             {adoptable.length > 0 && (
               <div className="flex flex-col items-start gap-2 min-[900px]:pt-3">
@@ -717,6 +748,26 @@ function ViewButton({ on, onClick, icon, label }: { on: boolean; onClick: () => 
     >
       <span className="sm:hidden">{icon}</span>
       <span className="max-sm:sr-only">{label}</span>
+    </button>
+  );
+}
+
+/** `short` shows only "Exit"; `wordsClass` may hide the words. The name stays whole. */
+function FullScreenButton({ full, short, className = '', wordsClass }: { full: boolean; short?: boolean; className?: string; wordsClass?: string }) {
+  return (
+    <button
+      onClick={toggleFullScreen}
+      title={full ? 'Exit full screen (Esc)' : 'Full screen'}
+      className={`${className} shrink-0 h-9 px-3 inline-flex items-center gap-2 border border-rule bg-panel text-body text-ink whitespace-nowrap hover:border-ink ${focusRing}`}
+    >
+      <FullScreenIcon exit={full} />
+      {short ? (
+        <span>
+          Exit<span className="sr-only"> full screen</span>
+        </span>
+      ) : (
+        <span className={wordsClass}>{full ? 'Exit full screen' : 'Full screen'}</span>
+      )}
     </button>
   );
 }
