@@ -8,6 +8,7 @@ import {
   thumbKey,
   timeRange,
   uploadingCount,
+  videoTime,
   viewKey,
   withUploading,
   type Deployment,
@@ -29,7 +30,11 @@ export type Photo = {
 };
 
 export function toPhotos(card: CardFile[], reads: ReadResult[], timeZone: string): Photo[] {
-  const camera = reads.map((r) => cameraTime(r.dateTimeOriginal, r.offsetTimeOriginal, timeZone));
+  const camera = reads.map((r, i) => {
+    const { name } = card[i].file;
+    const written = mediaTypeOf(name).startsWith('video/') ? videoTime(name, r.dateTimeOriginal) : r.dateTimeOriginal;
+    return cameraTime(written, r.offsetTimeOriginal, timeZone);
+  });
   const estimates = estimateTimes(
     card.map((c, i) => ({ id: c.path, name: c.path, timestamp: camera[i], lastModified: c.file.lastModified })),
     timeZone,

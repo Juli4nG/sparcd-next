@@ -203,6 +203,11 @@ The same photo (same `mediaID`) is stored once per bucket. If it's already in
 - Camera time comes from EXIF `DateTimeOriginal`. Its offset is
   `OffsetTimeOriginal` when present, else `lab.json` `timeZone` at that
   instant.
+- A video's camera time is the creation time in its `mvhd` box, as local wall
+  clock in the lab zone. GardePro cameras write UTC there, and name the file by
+  their own clock (`<camera>_<YYMMDDhhmmss>_<0001>.MP4`). Where such a name and
+  the `mvhd` time are whole quarter hours apart (within 2 s, and at most 14 h),
+  the name's clock is the camera time.
 - A photo with no camera time gets an estimate, using the existing logic from
   `apps/sparcd-uploader/src/lib/estimateCaptureTime.ts`:
   - Its neighbours in natural file-name order are interpolated.
@@ -253,10 +258,9 @@ text or subtitle track (a `trak` whose handler is `meta`, `sbtl`, `text` or
 Box sizes don't change, so chunk offsets stay valid and the video still plays.
 A video with a compressed movie header (`cmov`), or a fragmented one with such
 a track, can't be cleaned this way and isn't uploaded; one whose sample table
-points outside `mdat` is malformed and left out too. Its time
-is the `mvhd` creation time, read first. Trail cameras write local wall-clock
-time there, so it takes the lab zone like a photo's `DateTimeOriginal`; zero or
-a time before 2000 counts as missing and is estimated.
+points outside `mdat` is malformed and left out too. Its creation time is read
+first (Times, above); zero or a time before 2000 counts as missing and is
+estimated.
 
 ### camera-data.exif
 

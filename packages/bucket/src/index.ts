@@ -32,6 +32,7 @@ export {
   localDate,
   nowTimestamp,
   cameraTime,
+  videoTime,
   timeRange,
   estimateTimes,
   ESTIMATED_TIME_COMMENT,

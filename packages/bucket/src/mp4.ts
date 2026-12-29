@@ -66,7 +66,8 @@ const pad = (n: number) => String(n).padStart(2, '0');
 /**
  * The movie's `mvhd` creation time as an EXIF-style `YYYY:MM:DD HH:MM:SS`.
  * Trail cameras write local wall-clock time there, so it carries no offset
- * and takes the lab zone like a photo's DateTimeOriginal. Zero or anything
+ * and takes the lab zone like a photo's DateTimeOriginal; `videoTime` finds the
+ * ones that write UTC. Zero or anything
  * before 2000 is an unset clock: undefined.
  */
 export function mp4Time(bytes: Uint8Array): string | undefined {

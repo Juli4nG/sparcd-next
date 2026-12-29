@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { cameraTime, estimateTimes, formatInZone, instant, localDate, nowTimestamp, timeRange } from '../src';
+import { cameraTime, estimateTimes, formatInZone, instant, localDate, nowTimestamp, timeRange, videoTime } from '../src';
+
+describe('videoTime', () => {
+  const NAME = 'TRAILCAM_261117063005_0012.MP4';
+
+  it("takes the clock in a GardePro name when the video's own time is another zone's", () => {
+    expect(videoTime(NAME, '2026:11:17 13:30:05')).toBe('2026:11:17 06:30:05');
+    expect(videoTime(NAME, '2026:11:17 13:30:07')).toBe('2026:11:17 06:30:05');
+    expect(videoTime(NAME, '2026:11:17 00:45:04')).toBe('2026:11:17 06:30:05');
+    expect(videoTime('TRAILCAM_261231203005_0012.MP4', '2027:01:01 03:30:05')).toBe('2026:12:31 20:30:05');
+  });
+
+  it("keeps the video's own time otherwise", () => {
+    for (const own of ['2026:11:17 06:30:05', '2026:11:17 06:30:07', '2026:11:17 13:34:05', '2026:11:18 06:30:05', undefined]) expect(videoTime(NAME, own)).toBe(own);
+    for (const name of ['VID_0012.MP4', '261117063005.MP4', 'TRAILCAM_261117063005_0012', 'TRAILCAM_261317063005_0012.MP4', 'TRAILCAM_20261117063005_0012.MP4'])
+      expect(videoTime(name, '2026:11:17 13:30:05')).toBe('2026:11:17 13:30:05');
+  });
+});
 
 describe('cameraTime', () => {
   it('uses OffsetTimeOriginal when the camera wrote one', () => {
