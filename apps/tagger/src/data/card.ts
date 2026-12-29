@@ -161,6 +161,7 @@ export async function loadCard(session: Session, deploymentID: string): Promise<
 const isOwnRow = (m: Media) => !/^https?:\/\//.test(m.filePath);
 
 const CHECKS = 8;
+let turn = 0;
 
 /** Those of `some` that aren't public or that someone else tagged Human, as stored now: an admin reads their files all the same. */
 async function humanNow(bucket: Bucket, deploymentID: string, code: string, some: string[]): Promise<string[]> {
@@ -186,8 +187,10 @@ async function saveOffered({ deployment: { deploymentID } }: Card, bucket: Bucke
   const othersOffered = async () => {
     const { media } = await readPackageCached(bucket);
     const others = media.filter((m) => m.deploymentID === deploymentID && m.filePublic === 'true' && !ids.includes(m.mediaID)).map((m) => m.mediaID);
-    // Spread over the upload: set-up shots, which someone may have tagged Human since, sit together at its start.
-    const some = admin ? others : others.filter((_, i) => i % Math.ceil(others.length / CHECKS) === 0);
+    // Spread over the upload, and others at each try: someone may have tagged many of them Human since.
+    const step = Math.ceil(others.length / CHECKS);
+    const at = turn++ % (step || 1);
+    const some = admin ? others : others.filter((_, i) => i % step === at);
     return (await refusedOf(some)).length < some.length;
   };
   for (;;) {

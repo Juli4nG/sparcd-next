@@ -1,5 +1,6 @@
 import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  activeDays,
   clearFilter,
   locationRows,
   onlyLocations,
@@ -7,8 +8,8 @@ import {
   photosForTag,
   soleSpecies,
   speciesRows,
-  summarize,
   toggleSpecies,
+  totalsOf,
   type FilterResult,
   type LocationRow,
   type Model,
@@ -322,15 +323,15 @@ export function TablePanel() {
     const add = <R,>(list: R[], of: (r: R) => number) => list.reduce((n, r) => n + of(r), 0);
     if (view === 'species') {
       const list = rows as SpeciesRow[];
-      const sum = summarize(model, result, grouping);
+      const days = activeDays(model, result, grouping);
       return {
         dets: add(list, (r) => r.detections),
         animals: add(list, (r) => r.animals),
-        locs: sum.locations,
+        locs: totalsOf(model, result, grouping.separate).locations,
         share: '100.0%',
         independent: add(list, (r) => r.independent),
         indShare: '100.0%',
-        per100: sum.activeDays ? ((add(list, (r) => r.independent) / sum.activeDays) * 100).toFixed(1) : '—',
+        per100: days ? ((add(list, (r) => r.independent) / days) * 100).toFixed(1) : '—',
       };
     }
     if (view !== 'locations') return {};
@@ -344,7 +345,7 @@ export function TablePanel() {
       independent: add(list, (r) => r.independent),
       days: add(list, (r) => r.activeDays),
       sites: add(list, (r) => r.sites.length),
-      species: summarize(model, result, grouping).species,
+      species: totalsOf(model, result, grouping.separate).species,
     };
   }, [view, rows, model, result, grouping]);
 

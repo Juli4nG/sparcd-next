@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { locationRows, onlyLocations, onlySpecies, photoRows, speciesRows, summarize } from '../src/data';
+import { locationRows, onlyLocations, onlySpecies, photoRows, speciesRows, summarize, unfilteredTotals } from '../src/data';
 import { binsOf, person, deployment, filter, media, modelOf, observation } from './support/fixtures';
 
 const grouped = { separate: false };
@@ -23,6 +23,12 @@ const model = modelOf(
     }),
 );
 const result = filter(model);
+
+describe('unfilteredTotals', () => {
+  it('counts what a summary with nothing filtered does', () => {
+    for (const separate of [true, false]) expect(summarize(model, result, { separate })).toMatchObject(unfilteredTotals(model, separate));
+  });
+});
 
 describe('summarize', () => {
   it('gives the In view numbers from one result', () => {

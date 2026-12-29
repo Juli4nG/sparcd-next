@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { COLUMNS, parseCsv, parseTable, serializeTable, toCsv, type Media } from '../src';
+import { describe, expect, it, vi } from 'vitest';
+import { COLUMNS, parseCsv, parseTable, serializeTable, toCsv, type Media, type Observation } from '../src';
+import { sortTable } from '../src/csv';
 
 describe('csv', () => {
   it('refuses malformed files instead of reading them wrongly', () => {
@@ -61,5 +62,19 @@ describe('csv', () => {
     expect(lines.slice(1, 4).map((l) => l.split(',')[0])).toEqual(['b', 'a', 'c']);
     expect(lines[1].split(',')).toHaveLength(11);
     expect(text.endsWith('\n')).toBe(true);
+  });
+
+  it('breaks ties by photo then tag, treats an unreadable time as a tie, and parses each time once', () => {
+    const tag = (observationID: string, mediaID: string, eventStart: string) => ({ observationID, mediaID, eventStart, deploymentID: 'd' }) as Observation;
+    const early = '2026-11-02T06:00:00-07:00';
+    const rows = [
+      tag('4', 'm3', '2026-11-02T06:00:01-07:00'), tag('3', 'm2', early), tag('2', 'm1', '2026-11-02T07:00:00-06:00'), tag('1', 'm1', early),
+    ];
+    const parse = vi.spyOn(Date, 'parse');
+    expect(sortTable('observations', rows).map((o) => o.observationID)).toEqual(['1', '2', '3', '4']);
+    expect(parse).toHaveBeenCalledTimes(rows.length);
+    parse.mockRestore();
+    expect(rows.map((o) => o.observationID)).toEqual(['4', '3', '2', '1']);
+    expect(sortTable('observations', [tag('2', 'm2', ''), tag('1', 'm1', early)]).map((o) => o.observationID)).toEqual(['1', '2']);
   });
 });

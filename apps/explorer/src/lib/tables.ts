@@ -13,6 +13,7 @@ import {
   matchingFirst,
   reduceDegrees,
   shownPosition,
+  textAt,
   type LocationRow,
   type Model,
   type PhotoRow,
@@ -184,7 +185,7 @@ const timeRanks = new WeakMap<Model, Uint32Array>();
  */
 export function photoTimeRanks(model: Model): Uint32Array {
   let ranks = timeRanks.get(model);
-  if (!ranks) timeRanks.set(model, (ranks = numberRanks(model.photos.map((p) => p.timeKey)).rank));
+  if (!ranks) timeRanks.set(model, (ranks = numberRanks(Array.from(model.photos.timeKey, (k) => (Number.isNaN(k) ? null : k))).rank));
   return ranks;
 }
 
@@ -361,7 +362,7 @@ export function speciesColumns({ model, totalDetections }: TableContext): Col<Sp
 }
 
 export function photoColumns({ model, display }: TableContext): Col<PhotoRow>[] {
-  const site = (r: PhotoRow) => model.sites[model.photos[r.photo].site];
+  const site = (r: PhotoRow) => model.sites[model.photos.site[r.photo]];
   const pos = (r: PhotoRow) => site(r).position;
   return [
     {
@@ -385,9 +386,9 @@ export function photoColumns({ model, display }: TableContext): Col<PhotoRow>[] 
     coordinatesColumn(pos, display, false),
     ...positionColumns(pos, display),
     { id: 'range', label: 'Range', def: false, value: (r) => site(r).range || null },
-    { id: 'upload', label: 'Upload', def: false, mono: true, value: (r) => model.uploads[model.photos[r.photo].upload].id },
+    { id: 'upload', label: 'Upload', def: false, mono: true, value: (r) => model.uploads[model.photos.upload[r.photo]].id },
     { id: 'file', label: 'File name', def: false, mono: true, value: (r) => r.fileName },
-    { id: 'type', label: 'Media type', def: false, mono: true, value: (r) => model.photos[r.photo].mimeType || null },
+    { id: 'type', label: 'Media type', def: false, mono: true, value: (r) => textAt(model.photos.mimeType, r.photo) || null },
   ];
 }
 

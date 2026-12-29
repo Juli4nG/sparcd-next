@@ -286,4 +286,4 @@ describe('taking places into the Map area', () => {
   });
 });
 
-const fileSites = (m: typeof model, photos: number[]) => [...new Set(photos.map((i) => m.sites[m.photos[i].site].key))].sort((a, b) => m.sites.findIndex((s) => s.key === a) - m.sites.findIndex((s) => s.key === b));
+const fileSites = (m: typeof model, photos: number[]) => [...new Set(photos.map((i) => m.sites[m.photos.site[i]].key))].sort((a, b) => m.sites.findIndex((s) => s.key === a) - m.sites.findIndex((s) => s.key === b));

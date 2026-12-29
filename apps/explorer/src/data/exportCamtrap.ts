@@ -16,7 +16,7 @@ import {
 import { UNCERTAINTY, precisionWords, shownPosition, type Display } from './coords';
 import { formulaSafe } from './export';
 import type { FilterResult } from './filters';
-import type { Model } from './model';
+import { textAt, type Model } from './model';
 import type { LoadedPerson } from './people';
 
 export type CamtrapFacts = {
@@ -49,13 +49,17 @@ function coordinateNote(d: Display): string {
  * with several people open every ID starts with its person's code.
  */
 export function camtrapPackage(model: Model, people: LoadedPerson[], result: FilterResult, display: Display, facts: CamtrapFacts): Record<string, string> {
-  const inView = new Set(result.photos);
+  const { photos, detections } = model;
   const ran = new Set<number>();
-  for (const i of result.effort) ran.add(model.photos[i].upload);
-  const shown = new Set(result.detections);
-  const photoOf = new Map(model.photos.map((p, i) => [`${p.person}|${p.mediaID}`, i]));
+  for (const i of result.effort) ran.add(photos.upload[i]);
   const uploadOf = new Map(model.uploads.map((u, i) => [`${u.person}|${u.id}`, i]));
-  const detectionOf = new Map(model.detections.map((d, i) => [`${d.person}|${d.row}`, i]));
+  // Per person: each media ID's photo, and the lines of the observations in view. The old storage can list a
+  // media ID twice: the last one is its photo.
+  const photoOf = people.map(() => new Map<string, number>());
+  for (let i = 0; i < photos.length; i++) photoOf[photos.person[i]].set(textAt(photos.mediaID, i), i);
+  const inView = new Set(result.photos);
+  const shown = people.map(() => new Set<number>());
+  for (const d of result.detections) shown[photos.person[detections.photo[d]]].add(detections.row[d]);
 
   const deployments: Deployment[] = [];
   const media: Media[] = [];
@@ -78,12 +82,12 @@ export function camtrapPackage(model: Model, people: LoadedPerson[], result: Fil
       );
     }
     for (const m of rows.media) {
-      if (!inView.has(photoOf.get(`${pi}|${m.mediaID}`)!)) continue;
+      if (!inView.has(photoOf[pi].get(m.mediaID)!)) continue;
       const filePath = `${old?.storage ?? facts.storage}/${bucket}/${m.filePath.split('/').map(encodeURIComponent).join('/')}`;
       media.push(safe({ ...m, mediaID: id(m.mediaID), deploymentID: id(m.deploymentID), filePath, filePublic: 'false' }));
     }
     rows.observations.forEach((o, row) => {
-      if (!inView.has(photoOf.get(`${pi}|${o.mediaID}`)!) || !shown.has(detectionOf.get(`${pi}|${row}`)!)) return;
+      if (!inView.has(photoOf[pi].get(o.mediaID)!) || !shown[pi].has(row)) return;
       observations.push(safe({ ...o, observationID: id(o.observationID), mediaID: id(o.mediaID), deploymentID: id(o.deploymentID), eventID: o.eventID && id(o.eventID) }));
     });
   });

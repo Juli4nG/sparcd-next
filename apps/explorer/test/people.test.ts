@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { listKeys, locationRows, only, summarize } from '../src/data';
-import { built, cellsOf, person, deployment, filter, media, modelOf, observation } from './support/fixtures';
+import { built, cellsOf, deployment, filter, media, modelOf, observation, person, photosOf } from './support/fixtures';
 
 const A = person('Alpha set', 'aaa').upload('u1', {
   deployments: [deployment('SR07', 'Spring', 12.5, -100.25)],
@@ -23,7 +23,7 @@ describe('several people open together', () => {
 
   it('keep each row’s person', () => {
     expect(model.people.map((c) => c.name)).toEqual(['Alpha set', 'Bravo set']);
-    expect(model.photos.map((p) => [p.fileName, p.person])).toEqual([
+    expect(photosOf(model).map((p) => [p.fileName, p.person])).toEqual([
       ['a1.jpg', 0],
       ['a2.jpg', 0],
       ['b1.jpg', 1],
@@ -48,7 +48,7 @@ describe('several people open together', () => {
 
   it('filter by person and total per person', () => {
     const onlyB = filter(model, { people: only(listKeys(model, 'people'), ['bbb']) });
-    expect(onlyB.photos.map((i) => model.photos[i].fileName)).toEqual(['b1.jpg', 'b2.jpg']);
+    expect(onlyB.photos.map((i) => photosOf(model)[i].fileName)).toEqual(['b1.jpg', 'b2.jpg']);
     expect(summarize(model, result, { separate: false }).byPerson).toEqual([
       { person: 0, photos: 2, tagged: 1, detections: 1 },
       { person: 1, photos: 2, tagged: 0, detections: 0 },

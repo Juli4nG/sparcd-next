@@ -663,6 +663,17 @@ describe('sigv4 header form', () => {
     assert.equal((await verifySignature(input)).error, 'signature mismatch');
   });
 
+  test('a changed password refuses the old one, and more scopes than are kept still verify', async () => {
+    const input = await signed('https://server.example.org/b/k');
+    for (let i = 0; i < 2; i += 1) assert.equal((await verifySignature(input)).error, undefined);
+    assert.equal((await verifySignature({ ...input, lookupSecret: () => 'new-river-stone-cloud' })).error, 'signature mismatch');
+    for (let i = 0; i < 600; i += 1) {
+      const other = await signed('https://server.example.org/b/k', { aws: { region: `r-${i}` } });
+      assert.equal((await verifySignature(other)).error, undefined);
+    }
+    assert.equal((await verifySignature(input)).error, undefined);
+  });
+
   test('an unsigned x-amz header is rejected', async () => {
     const input = await signed('https://server.example.org/b/k');
     input.headers.set('x-amz-acl', 'public-read');

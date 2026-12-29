@@ -25,10 +25,8 @@ export function monthAxis(model: Model): MonthAxis | null {
   return { first, count: monthIndex(model.dateSpan.last) - first + 1 };
 }
 
-const monthOf = (model: Model, i: number): number | null => {
-  const p = model.photos[i];
-  return p.year === null ? null : p.year * 12 + p.month! - 1;
-};
+/** The month of photo `i`, or null when its timestamp doesn't parse. */
+export const monthOf = ({ photos }: Model, i: number): number | null => (photos.month[i] ? photos.year[i] * 12 + photos.month[i] - 1 : null);
 
 /**
  * Camera effort per month: the `effort` photos, tagged and untagged, and how
@@ -42,7 +40,7 @@ export function countByMonth(model: Model, effort: number[], match: number[] = [
     if (m === null) continue;
     const c = counts.get(m) ?? [0, 0, 0];
     c[0]++;
-    if (!model.photos[i].tagged) c[1]++;
+    if (!model.photos.tagged[i]) c[1]++;
     counts.set(m, c);
   }
   for (const i of match) {
@@ -119,7 +117,7 @@ export function datesOffered(model: Model, f: FilterState): DatesOffer {
     if (m === null) continue;
     const c = perYear.get(yearOf(m)) ?? [0, 0];
     c[0]++;
-    if (!model.photos[i].tagged) c[1]++;
+    if (!model.photos.tagged[i]) c[1]++;
     perYear.set(yearOf(m), c);
     first = Math.min(first, m);
     last = Math.max(last, m);

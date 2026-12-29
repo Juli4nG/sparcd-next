@@ -7,6 +7,7 @@ import {
   applyFilters,
   buildModel,
   hexBins,
+  photoAt,
   siteHexes,
   type FilterResult,
   type FilterState,
@@ -105,7 +106,10 @@ export function filter(model: Model, state: Partial<FilterState> = {}) {
   return applyFilters(model, { ...NO_FILTERS, ...state });
 }
 
-export const fileNames = (model: Model, photos: number[]) => photos.map((i) => model.photos[i].fileName).sort();
+/** Every photo of a model, each whole. */
+export const photosOf = (model: Model) => Array.from({ length: model.photos.length }, (_, i) => photoAt(model, i));
+
+export const fileNames = (model: Model, photos: number[]) => photos.map((i) => photoAt(model, i).fileName).sort();
 
 export const siteNamed = (model: Model, name: string) => model.sites.findIndex((s) => s.name === name);
 

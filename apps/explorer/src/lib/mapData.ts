@@ -26,9 +26,10 @@ type SiteTally = { photos: number; detections: number; effort: boolean };
 
 function tallySites(model: Model, result: FilterResult): SiteTally[] {
   const sites = model.sites.map(() => ({ photos: 0, detections: 0, effort: false }));
-  for (const i of result.effort) sites[model.photos[i].site].effort = true;
-  for (const i of result.photos) sites[model.photos[i].site].photos++;
-  for (const d of result.detections) sites[model.photos[model.detections[d].photo].site].detections++;
+  const { photos, detections } = model;
+  for (const i of result.effort) sites[photos.site[i]].effort = true;
+  for (const i of result.photos) sites[photos.site[i]].photos++;
+  for (const d of result.detections) sites[photos.site[detections.photo[d]]].detections++;
   return sites;
 }
 

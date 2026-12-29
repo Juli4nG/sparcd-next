@@ -1,7 +1,7 @@
 // Photos saved together as .zip files. Everything here runs over injected I/O,
 // so tests drive it without a browser or a server.
 
-import { formatTimestamp24, type Model } from '@/data';
+import { formatTimestamp24, photoAt, type Model } from '@/data';
 import { downloadName } from './download';
 
 /** Files fetched at once: few, because storage answers 429 to a burst. */
@@ -29,7 +29,7 @@ export type ZipIo = {
 export function zipItems(model: Model, photos: number[], keyOf: (photo: number) => string): ZipItem[] {
   const used = new Set<string>();
   return photos.map((i) => {
-    const photo = model.photos[i];
+    const photo = photoAt(model, i);
     const site = model.sites[photo.site];
     const time = formatTimestamp24(photo.timestamp);
     const parts = [site.noLocation ? '' : site.locationId, time.replace(' ', '_').replace(/:/g, ''), downloadName(photo)];

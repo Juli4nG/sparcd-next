@@ -1,16 +1,23 @@
 import { unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import type { Model } from '../../src/data';
 import { GIVE_UP, zipItems, zipPhotos, type ZipItem } from '../../src/lib/zipPhotos';
+import { deployment, media, modelOf, person } from '../support/fixtures';
 
-const photo = (site: number, timestamp: string, fileName: string) => ({ site, timestamp, fileName, mediaID: 'f'.repeat(64), original: 'Media/x/a.JPG' });
-const model = (photos: ReturnType<typeof photo>[]) =>
-  ({ photos, sites: [{ locationId: 'WHE19' }, { locationId: '0000', noLocation: true }, { locationId: 'a/b' }] }) as unknown as Model;
+type Taken = { site: string; timestamp: string; fileName: string };
+const photo = (site: string, timestamp: string, fileName: string): Taken => ({ site, timestamp, fileName });
+/** Each photo in an upload of its own, as two cards can hold the same file name. */
+const model = (photos: Taken[]) =>
+  modelOf(
+    photos.reduce(
+      (p, { site, timestamp, fileName }, i) => p.upload(`u${i}`, { deployments: [deployment(site, '', null, null)], media: [media(`u${i}`, fileName, site, timestamp)] }),
+      person(),
+    ),
+  );
 const key = (i: number) => `k${i}`;
 
 describe('zipItems', () => {
   it('names each file by its location, its time on the camera and its name on the card', () => {
-    const m = model([photo(0, '2026-07-06T20:39:03-07:00', 'IMG_0042.JPG'), photo(1, '', 'IMG_1.JPG'), photo(2, '2026-07-06T20:39:03', 'c:d.JPG')]);
+    const m = model([photo('WHE19', '2026-07-06T20:39:03-07:00', 'IMG_0042.JPG'), photo('0000', '', 'IMG_1.JPG'), photo('a/b', '2026-07-06T20:39:03', 'c:d.JPG')]);
     expect(zipItems(m, [2, 0, 1], key)).toEqual([
       { key: 'k2', name: 'a-b_2026-07-06_203903_c-d.JPG', time: '2026-07-06 20:39:03' },
       { key: 'k0', name: 'WHE19_2026-07-06_203903_IMG_0042.JPG', time: '2026-07-06 20:39:03' },
@@ -20,7 +27,7 @@ describe('zipItems', () => {
 
   it('numbers names that are the same, whatever their case', () => {
     const at = '2026-07-06T20:39:03';
-    const names = zipItems(model([photo(0, at, 'A.JPG'), photo(0, at, 'a.jpg'), photo(0, at, 'A.JPG')]), [0, 1, 2], key).map((i) => i.name);
+    const names = zipItems(model([photo('WHE19', at, 'A.JPG'), photo('WHE19', at, 'a.jpg'), photo('WHE19', at, 'A.JPG')]), [0, 1, 2], key).map((i) => i.name);
     expect(names).toEqual(['WHE19_2026-07-06_203903_A.JPG', 'WHE19_2026-07-06_203903_a (2).jpg', 'WHE19_2026-07-06_203903_A (3).JPG']);
   });
 });

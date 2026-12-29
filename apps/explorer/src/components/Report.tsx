@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  NO_FILTERS,
-  applyFilters,
   peopleTable,
   csvFiles,
   exportFileName,
@@ -15,6 +13,7 @@ import {
   speciesTable,
   spreadsheetTables,
   summarize,
+  unfilteredTotals,
   xlsxBlob,
   zipBlob,
   type ExportOptions,
@@ -199,7 +198,7 @@ export function ReportSheet({ onClose }: { onClose: () => void }) {
     coordinates,
   };
   const sum = useMemo(() => summarize(model, result, grouping), [model, result, grouping]);
-  const allLocations = useMemo(() => summarize(model, applyFilters(model, NO_FILTERS), grouping).locations, [model, grouping]);
+  const allLocations = useMemo(() => unfilteredTotals(model, grouping.separate).locations, [model, grouping.separate]);
   const species = useMemo(() => speciesTable(model, result, opts), [model, result, grouping, order]);
   const speciesCol = (name: string) => species.columns.indexOf(name);
   const locations = useMemo(() => orderedLocations(model, result, opts), [model, result, grouping, order]);

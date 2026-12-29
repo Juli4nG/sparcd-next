@@ -17,11 +17,11 @@ export function SpeciesPicker() {
   const counts = useMemo(() => {
     const n = new Map<number, number>();
     for (const d of without.detections) {
-      const s = model.detections[d].species;
+      const s = model.detections.species[d];
       n.set(s, (n.get(s) ?? 0) + 1);
     }
     let untagged = 0;
-    for (const i of without.photos) if (!model.photos[i].tagged) untagged++;
+    for (const i of without.photos) if (!model.photos.tagged[i]) untagged++;
     return { n, untagged };
   }, [model, without]);
   const { hidden, hideUntagged } = filters.species;

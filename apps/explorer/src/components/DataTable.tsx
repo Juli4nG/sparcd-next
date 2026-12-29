@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { getCoreRowModel, useReactTable, type ColumnDef, type SortingState } from '@tanstack/react-table';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { fmtN } from '@/lib/format';
 import { cellText, type Cell, type Col } from '@/lib/tables';
+import { usePageTop } from '@/lib/usePageTop';
 
 export type DataTableProps<R> = {
   cols: Col<R>[];
@@ -76,11 +77,7 @@ export function DataTable<R>({
 
   const tableRef = useRef<HTMLTableElement>(null);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
-  const [margin, setMargin] = useState(0);
-  useLayoutEffect(() => {
-    const top = (bodyRef.current?.getBoundingClientRect().top ?? 0) + scrollY;
-    if (Math.abs(top - margin) > 1) setMargin(top);
-  });
+  const margin = usePageTop(bodyRef, 0, rows, cols);
   const virtualizer = useWindowVirtualizer({
     count: rows.length,
     estimateSize: () => 46,
@@ -103,20 +100,30 @@ export function DataTable<R>({
       const tools = t.closest('#table')?.querySelector('.tbl-head');
       const above = Math.max(bar.getBoundingClientRect().bottom, tools?.getBoundingClientRect().bottom ?? 0);
       const r = t.getBoundingClientRect();
+      const headH = t.tHead.offsetHeight;
       const footH = t.tFoot?.offsetHeight ?? 0;
-      const off = Math.min(Math.max(above - r.top, 0), Math.max(0, r.height - t.tHead.offsetHeight - footH - 80));
+      const off = Math.min(Math.max(above - r.top, 0), Math.max(0, r.height - headH - footH - 80));
       t.style.setProperty('--hy', `${off}px`);
-      if (footH) t.style.setProperty('--fy', `${Math.max(Math.min(innerHeight - r.bottom, 0), t.tHead.offsetHeight + footH - r.height)}px`);
+      if (footH) t.style.setProperty('--fy', `${Math.max(Math.min(innerHeight - r.bottom, 0), headH + footH - r.height)}px`);
+    };
+    // Once a frame, before it paints, however many events ask.
+    let frame = 0;
+    const soon = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        stick();
+      });
     };
     stick();
     const grown = new ResizeObserver(stick);
     grown.observe(tableRef.current!);
-    addEventListener('scroll', stick, { passive: true });
-    addEventListener('resize', stick);
+    addEventListener('scroll', soon, { passive: true });
+    addEventListener('resize', soon);
     return () => {
+      cancelAnimationFrame(frame);
       grown.disconnect();
-      removeEventListener('scroll', stick);
-      removeEventListener('resize', stick);
+      removeEventListener('scroll', soon);
+      removeEventListener('resize', soon);
     };
   }, [rows]);
 

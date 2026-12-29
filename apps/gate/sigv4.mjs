@@ -1,23 +1,12 @@
 // SigV4 verification of the caller's request, against the person's password.
 
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
-const encoder = new TextEncoder();
+// Synchronous on purpose: these inputs are short, and WebCrypto's trip through
+// the thread pool costs more than the hash.
+export const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
 
-export const toHex = (bytes) =>
-  [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-
-export async function hmac(key, data) {
-  const imported = await crypto.subtle.importKey(
-    'raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
-  );
-  return new Uint8Array(await crypto.subtle.sign('HMAC', imported, encoder.encode(data)));
-}
-
-export async function sha256hex(data) {
-  const bytes = typeof data === 'string' ? encoder.encode(data) : data;
-  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
-}
+export const sha256hex = (data) => createHash('sha256').update(data).digest('hex');
 
 export const escapeXml = (s) =>
   String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -107,16 +96,31 @@ function unsignedAmzHeader(headers, signed) {
   return null;
 }
 
-async function signatureFor({ secretAccessKey, scopeParts, amzDate, canonicalRequest }) {
+// A signing key is the same for a password all day, and a page of thumbnails is
+// hundreds of requests. Keyed by the password itself, so a changed password
+// never meets the old key. The scope is the caller's text, hence the bound.
+const MAX_SIGNING_KEYS = 512;
+const signingKeys = new Map();
+
+function signingKey(secretAccessKey, scopeParts) {
+  const id = `${secretAccessKey}\0${scopeParts.join('/')}`;
+  let key = signingKeys.get(id);
+  if (!key) {
+    key = scopeParts.reduce(hmac, `AWS4${secretAccessKey}`);
+    if (signingKeys.size >= MAX_SIGNING_KEYS) signingKeys.delete(signingKeys.keys().next().value);
+    signingKeys.set(id, key);
+  }
+  return key;
+}
+
+function signatureFor({ secretAccessKey, scopeParts, amzDate, canonicalRequest }) {
   const stringToSign = [
     'AWS4-HMAC-SHA256',
     amzDate,
     scopeParts.join('/'),
-    await sha256hex(canonicalRequest),
+    sha256hex(canonicalRequest),
   ].join('\n');
-  let key = encoder.encode(`AWS4${secretAccessKey}`);
-  for (const part of scopeParts) key = await hmac(key, part);
-  return toHex(await hmac(key, stringToSign));
+  return hmac(signingKey(secretAccessKey, scopeParts), stringToSign).toString('hex');
 }
 
 /**
@@ -219,7 +223,7 @@ export async function verifySignature({
     payloadHash,
   ].join('\n');
 
-  const expected = await signatureFor({
+  const expected = signatureFor({
     secretAccessKey,
     scopeParts: [date, region, service, terminator],
     amzDate,

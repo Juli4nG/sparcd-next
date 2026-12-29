@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { NO_FILTERS, applyFilters, summarize, type Summary } from '@/data';
+import { totalsOf, unfilteredTotals, type Totals } from '@/data';
 import { fmtN, monthName } from '@/lib/format';
 import { useView } from '@/lib/useView';
 
@@ -8,9 +8,10 @@ const span = (a: string | null, b: string | null) => (a && b ? (monthName(a) ===
 /** What the filters leave, in four large figures, each "of" the unfiltered total while a filter is on. */
 export function Figures() {
   const { model, result, grouping, active } = useView();
-  const sum = useMemo(() => summarize(model, result, grouping), [model, result, grouping]);
-  const total = useMemo(() => (active ? summarize(model, applyFilters(model, NO_FILTERS), grouping) : null), [model, grouping, active]);
-  const of = (v: (t: Summary) => string) => (total ? `of ${v(total)}` : '');
+  const { separate } = grouping;
+  const sum = useMemo(() => totalsOf(model, result, separate), [model, result, separate]);
+  const total = useMemo(() => (active ? unfilteredTotals(model, separate) : null), [model, separate, active]);
+  const of = (v: (t: Totals) => string) => (total ? `of ${v(total)}` : '');
   const pct = sum.photos ? Math.round((sum.tagged / sum.photos) * 100) : 0;
   const figs: [string, string, string, string][] = [
     ['ph', 'Photos', fmtN(sum.photos), [`${pct}% tagged`, of(() => fmtN(result.total))].filter(Boolean).join(' · ')],

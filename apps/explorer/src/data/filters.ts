@@ -12,8 +12,8 @@
 // location set" is an item of the ranges, with the empty key: the
 // only site without a range is the no-location one.
 
-import { dayNumber } from './time';
-import type { Model, Photo, Site } from './model';
+import { dayNumber, spanOf } from './time';
+import { NO_DAY, type Model, type Site } from './model';
 
 export type PhotoTag = 'all' | 'tagged' | 'untagged';
 
@@ -115,7 +115,7 @@ export function photoSites(model: Model): Site[] {
   let sites = photoSiteCache.get(model);
   if (!sites) {
     const used = new Uint8Array(model.sites.length);
-    for (const p of model.photos) used[p.site] = 1;
+    for (const site of model.photos.site) used[site] = 1;
     sites = model.sites.filter((_, i) => used[i]);
     photoSiteCache.set(model, sites);
   }
@@ -331,23 +331,25 @@ function siteFailures(model: Model, state: FilterState): (site: Site) => number 
   };
 }
 
-function timePasses(state: FilterState): ((photo: Photo) => boolean) | null {
+function timePasses({ photos }: Model, state: FilterState): ((photo: number) => boolean) | null {
   const from = state.dateFrom ? dayNumber(state.dateFrom) : null;
   const to = state.dateTo ? dayNumber(state.dateTo) : null;
   const years = state.years.length ? new Set(state.years) : null;
   const months = state.months.length ? new Set(state.months) : null;
   const { hours } = state;
   if (from === null && to === null && !years && !months && !hours) return null;
-  return (p) => {
-    if (p.day === null) return false;
-    if (from !== null && p.day < from) return false;
-    if (to !== null && p.day > to) return false;
-    if (years && !years.has(p.year!)) return false;
-    if (months && !months.has(p.month!)) return false;
+  return (i) => {
+    const day = photos.day[i];
+    if (day === NO_DAY) return false;
+    if (from !== null && day < from) return false;
+    if (to !== null && day > to) return false;
+    if (years && !years.has(photos.year[i])) return false;
+    if (months && !months.has(photos.month[i])) return false;
     if (hours) {
-      if (p.hour === null) return false;
+      const hour = photos.hour[i];
+      if (hour < 0) return false;
       const [h0, h1] = hours;
-      if (h0 <= h1 ? p.hour < h0 || p.hour > h1 : p.hour < h0 && p.hour > h1) return false;
+      if (h0 <= h1 ? hour < h0 || hour > h1 : hour < h0 && hour > h1) return false;
     }
     return true;
   };
@@ -361,7 +363,7 @@ function timePasses(state: FilterState): ((photo: Photo) => boolean) | null {
 export function applyFilters(model: Model, state: FilterState): FilterResult {
   const fails = siteFailures(model, state);
   const sitePass = model.sites.map((site) => fails(site) === 0);
-  const timeOk = timePasses(state);
+  const timeOk = timePasses(model, state);
   const { hidden, hideUntagged } = state.species;
   const off = new Set(hidden);
   const ticked = hidden.length ? model.species.map((s) => !off.has(s.key)) : null;
@@ -369,26 +371,25 @@ export function applyFilters(model: Model, state: FilterState): FilterResult {
   const photos: number[] = [];
   const detections: number[] = [];
   const effort: number[] = [];
-  let total = 0;
-  const { detections: allDetections } = model;
-  for (let i = 0; i < model.photos.length; i++) {
-    const p = model.photos[i];
-    total++;
-    if (!sitePass[p.site] || (timeOk && !timeOk(p))) continue;
+  const { length, site, own, ownFrom } = model.photos;
+  const { species } = model.detections;
+  for (let i = 0; i < length; i++) {
+    if (!sitePass[site[i]] || (timeOk && !timeOk(i))) continue;
     effort.push(i);
-    const own = p.detections;
-    if (!own.length) {
+    const from = ownFrom[i];
+    const to = ownFrom[i + 1];
+    if (from === to) {
       if (!hideUntagged) photos.push(i);
     } else if (!ticked) {
       photos.push(i);
-      for (const d of own) detections.push(d);
+      for (let k = from; k < to; k++) detections.push(own[k]);
     } else {
       const before = detections.length;
-      for (const d of own) if (ticked[allDetections[d].species]) detections.push(d);
+      for (let k = from; k < to; k++) if (ticked[species[own[k]]]) detections.push(own[k]);
       if (detections.length > before) photos.push(i);
     }
   }
-  return { photos, total, detections, effort, sitePass };
+  return { photos, total: length, detections, effort, sitePass };
 }
 
 /** The filters that test a photo's site. */
@@ -418,54 +419,59 @@ export function inViewWithout(model: Model, state: FilterState): InView {
   const species = new Uint8Array(model.species.length);
   const years = new Set<number>();
   let untagged = false;
-  let first: string | null = null;
-  let last: string | null = null;
+  let first = Infinity;
+  let last = -Infinity;
 
   const fails = siteFailures(model, state);
   const siteFails = model.sites.map((site) => fails(site));
-  const timeOk = timePasses(state);
+  const timeOk = timePasses(model, state);
   const { hidden, hideUntagged } = state.species;
   const off = new Set(hidden);
   const ticked = hidden.length ? model.species.map((s) => !off.has(s.key)) : null;
-  const { detections } = model;
-  const speciesOk = (own: number[]) => {
-    if (!own.length) return !hideUntagged;
+  const { length, site: siteOf, tagged, day, year, own, ownFrom } = model.photos;
+  const { species: speciesOf } = model.detections;
+  const speciesOk = (from: number, to: number) => {
+    if (from === to) return !hideUntagged;
     if (!ticked) return true;
-    for (const d of own) if (ticked[detections[d].species]) return true;
+    for (let k = from; k < to; k++) if (ticked[speciesOf[own[k]]]) return true;
     return false;
   };
 
-  for (const p of model.photos) {
+  for (let i = 0; i < length; i++) {
+    const site = siteOf[i];
     // Two bits or more means two filters or more: `x & (x - 1)` clears the lowest.
-    let fail = siteFails[p.site];
+    let fail = siteFails[site];
     if (fail & (fail - 1)) continue;
-    if (timeOk && !timeOk(p)) fail |= FAILS.dates;
+    if (timeOk && !timeOk(i)) fail |= FAILS.dates;
     if (fail & (fail - 1)) continue;
-    if (!speciesOk(p.detections)) fail |= FAILS.species;
+    const from = ownFrom[i];
+    const to = ownFrom[i + 1];
+    if (!speciesOk(from, to)) fail |= FAILS.species;
     if (fail & (fail - 1)) continue;
 
-    if (!fail || fail === FAILS.people) sites.people[p.site] = 1;
-    if (!fail || fail === FAILS.locations) sites.locations[p.site] = 1;
-    if (!fail || fail === FAILS.area) sites.area[p.site] = 1;
-    if (!fail || fail === FAILS.ranges) sites.ranges[p.site] = 1;
+    if (!fail || fail === FAILS.people) sites.people[site] = 1;
+    if (!fail || fail === FAILS.locations) sites.locations[site] = 1;
+    if (!fail || fail === FAILS.area) sites.area[site] = 1;
+    if (!fail || fail === FAILS.ranges) sites.ranges[site] = 1;
     if (!fail || fail === FAILS.species) {
-      if (!p.tagged) untagged = true;
-      for (const d of p.detections) species[detections[d].species] = 1;
+      if (!tagged[i]) untagged = true;
+      for (let k = from; k < to; k++) species[speciesOf[own[k]]] = 1;
     }
-    if ((!fail || fail === FAILS.dates) && p.date !== null) {
-      if (first === null || p.date < first) first = p.date;
-      if (last === null || p.date > last) last = p.date;
-      years.add(p.year!);
+    if ((!fail || fail === FAILS.dates) && day[i] !== NO_DAY) {
+      if (day[i] < first) first = day[i];
+      if (day[i] > last) last = day[i];
+      years.add(year[i]);
     }
   }
-  return { sites, species, untagged, dates: { first, last, years } };
+  const [firstDate, lastDate] = spanOf(first, last);
+  return { sites, species, untagged, dates: { first: firstDate, last: lastDate, years } };
 }
 
 /** The photos the Photos view lists for its Tagged / Untagged / All switch. */
 export function photosForTag(model: Model, photos: number[], tag: PhotoTag): number[] {
   if (tag === 'all') return photos;
-  const tagged = tag === 'tagged';
-  return photos.filter((i) => model.photos[i].tagged === tagged);
+  const tagged = Number(tag === 'tagged');
+  return photos.filter((i) => model.photos.tagged[i] === tagged);
 }
 
 /**
@@ -475,6 +481,7 @@ export function photosForTag(model: Model, photos: number[], tag: PhotoTag): num
 export function resultForTag(model: Model, result: FilterResult, tag: PhotoTag): FilterResult {
   if (tag === 'all') return result;
   const photos = photosForTag(model, result.photos, tag);
-  const kept = new Set(photos);
-  return { ...result, photos, detections: result.detections.filter((d) => kept.has(model.detections[d].photo)) };
+  const kept = new Uint8Array(model.photos.length);
+  for (const i of photos) kept[i] = 1;
+  return { ...result, photos, detections: result.detections.filter((d) => kept[model.detections.photo[d]]) };
 }
