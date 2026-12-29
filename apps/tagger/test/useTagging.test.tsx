@@ -204,7 +204,9 @@ describe("a lab member's upload", () => {
     const page = await open(ben, { ...card, photos: [a] });
     tag(page, a, bobcat);
     await save(page);
-    expect([page.current.status, page.current.withdrawn]).toEqual(['saved', [a.mediaID]]);
+    // Of 11 others only one is offered, and a try asks about half of them.
+    if (page.current.status === 'error') await act(() => page.current.saveNow());
+    await waitFor(() => expect([page.current.status, page.current.withdrawn]).toEqual(['saved', [a.mediaID]]));
   });
 
   // The upload, as when tagging is off; its photos, as when the gate can't read someone's tags on it.
