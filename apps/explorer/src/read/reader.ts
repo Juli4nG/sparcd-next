@@ -5,11 +5,11 @@ import { sessionFrom, type Session, type SessionParts } from '@sparcd/bucket';
 import type { Display } from '@/data/coords';
 import { camtrapPackage, type CamtrapFacts } from '@/data/exportCamtrap';
 import type { FilterResult } from '@/data/filters';
-import type { Detection, Model, Photo } from '@/data/model';
+import type { Model } from '@/data/model';
 import type { LabSettings } from '@/data/people';
 import type { OldData } from '@/old/combine';
 import { build, type Built } from './build';
-import type { Kept, Pieces, Shown } from './kept';
+import type { Kept, Shown } from './kept';
 import { pathOf, readLists, readWho, refuses, type File, type Lists } from './lists';
 
 export type Ask =
@@ -24,25 +24,16 @@ export type Ask =
 export type Tell =
   /** How much of a check is done, 0 to 1, or null while that isn't known. */
   | { tell: 'progress'; done: number | null }
-  /** The next piece of the model that follows. */
-  | { tell: 'photos'; photos: Photo[] }
-  | { tell: 'detections'; detections: Detection[] }
-  /** The model whose pieces came before. `checking` while more may follow. */
-  | { tell: 'model'; build: number; settings: LabSettings; rest: Pieces['rest']; failed: string[]; checkedAt: number; checking: boolean }
+  /** The model to show. `checking` while more may follow. */
+  | { tell: 'model'; build: number; settings: LabSettings; model: Model; failed: string[]; checkedAt: number; checking: boolean }
   /** What the page shows is all there is. */
   | { tell: 'same'; failed: string[]; checkedAt: number }
   | { tell: 'failed'; refused: boolean }
   | { tell: 'camtrap'; id: number; files: Record<string, string> | null };
 
-/** Rows handed over at once: a few hundredths of a second on a slow laptop. */
-const PIECE = 5000;
 /** How far along a check is once everything is downloaded, and once the model is built. */
 const DOWNLOADED = 0.8;
 const BUILT = 0.95;
-
-const cut = <T>(rows: T[]): T[][] => Array.from({ length: Math.ceil(rows.length / PIECE) }, (_, i) => rows.slice(i * PIECE, (i + 1) * PIECE));
-
-const inPieces = ({ photos, detections, ...rest }: Model): Pieces => ({ rest, photos: cut(photos), detections: cut(detections) });
 
 /** `keep` opens what this computer keeps for a sign-in. */
 export function reader(tell: (message: Tell) => void, keep: (session: Session) => Kept, sessionOf = sessionFrom): (message: Ask) => Promise<void> {
@@ -68,11 +59,9 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
     last = now;
   }
 
-  function show({ settings, pieces, version }: Omit<Shown, 'checkedAt'>, from: OldData | null, failed: string[]) {
+  function show({ settings, model, version }: Omit<Shown, 'checkedAt'>, from: OldData | null, failed: string[]) {
     shown = { version, old: from, build: ++builds };
-    for (const photos of pieces.photos) tell({ tell: 'photos', photos });
-    for (const detections of pieces.detections) tell({ tell: 'detections', detections });
-    tell({ tell: 'model', build: builds, settings, rest: pieces.rest, failed, checkedAt, checking: reading });
+    tell({ tell: 'model', build: builds, settings, model, failed, checkedAt, checking: reading });
   }
 
   /** Brings the page up to date with `lists` and `old`. */
@@ -87,7 +76,7 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
     if (!reading) progress(DOWNLOADED);
     built = await build(lists!, from);
     if (!reading) progress(BUILT);
-    const made = { version, settings: built.settings, pieces: inPieces(built.model) };
+    const made = { version, settings: built.settings, model: built.model };
     show(made, from, built.failed);
     // With old data, or without someone who couldn't be read, it isn't what the next visit starts from. Nor with anyone
     // else's, but for an admin: what a login may see in a package can narrow, and only the gate's answer says so.
@@ -106,7 +95,7 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
         files = before.files;
         // Only while everyone in it may still be read.
         const readable = new Set(lab.members.map((m) => m.code));
-        if (before.shown?.pieces.rest.people.every((p) => readable.has(p.key))) {
+        if (before.shown?.model.people.every((p) => readable.has(p.key))) {
           ({ checkedAt } = before.shown);
           show(before.shown, null, []);
         }

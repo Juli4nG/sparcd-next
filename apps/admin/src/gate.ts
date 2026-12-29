@@ -3,7 +3,7 @@ import type { Session } from '@sparcd/bucket';
 /** What a person may do besides their own uploads (GATE.md, Area access). Dates are `YYYY-MM-DD`, null for no limit. */
 export type Access = { canUpload: boolean; areas: string[]; sites: string[]; areaAccess: 'view' | 'tag'; dataFrom: string | null; dataTo: string | null };
 
-export type Person = { code: string; name: string; status: 'active' | 'paused'; admin: boolean; createdAt: string } & Access;
+export type Person = { code: string; name: string; status: 'active' | 'paused'; admin: boolean; createdAt: string; updatedAt?: string } & Access;
 
 export class GateError extends Error {
   constructor(
@@ -46,7 +46,7 @@ export const addPerson = async (session: Session, code: string, name: string, ac
 export const newPassword = async (session: Session, code: string): Promise<string> =>
   passwordOf(await call(session, `people/${code}/password`, { method: 'POST', once: true }));
 
-export const changePerson = async (session: Session, code: string, change: { name?: string; status?: Person['status'] } & Partial<Access>): Promise<Person> =>
+export const changePerson = async (session: Session, code: string, change: { name?: string; status?: Person['status']; updatedAt?: string } & Partial<Access>): Promise<Person> =>
   (await call(session, `people/${code}`, json(change))).json();
 
 /** Takes an upload out of what everyone sees, or brings it back (GATE.md, Removed uploads). Nothing stored is changed or deleted. */

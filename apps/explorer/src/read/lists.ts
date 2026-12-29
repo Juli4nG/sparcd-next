@@ -9,7 +9,7 @@ export type File = { etag: string; text: string };
 /** One person's files by key: their lists, and helpers' tags. None for someone with no uploads. */
 export type Package = { code: string; name: string; bucket: string; seesAll: boolean; files: Map<string, File> };
 
-export type Lab = { members: LabMember[]; lab: string; species: string };
+export type Lab = { members: LabMember[]; lab: string; species: string; sites: string };
 
 export type Lists = {
   lab: Lab;
@@ -36,8 +36,17 @@ export const pathOf = (bucket: string, key: string) => `${bucket}/${key}`;
 
 /** Whose packages this person may read, theirs first, and the lab's settings. */
 export async function readWho(session: Session): Promise<Lab> {
-  const [others, lab, species] = await Promise.all([readLab(session), session.settings.getText('lab.json'), session.settings.getText('species.json')]);
-  return { members: [{ name: session.name, code: session.code, bucket: session.bucket }, ...others.people], lab: lab!, species: species ?? '[]' };
+  const [others, lab, species, sites] = await Promise.all([
+    readLab(session),
+    session.settings.getText('lab.json'),
+    session.settings.getText('species.json'),
+    // The gate refuses a partner a list it can't filter (GATE.md). Their own uploads still show.
+    session.settings.getText('sites.csv').catch((err) => {
+      if (refuses(err)) return null;
+      throw err;
+    }),
+  ]);
+  return { members: [{ name: session.name, code: session.code, bucket: session.bucket }, ...others.people], lab: lab!, species: species ?? '[]', sites: sites ?? '' };
 }
 
 type Meter = { expect: (bytes: number) => void; got: (bytes: number) => void };
@@ -74,6 +83,7 @@ export async function readLists(session: Session, lab: Lab, had: (path: string) 
   const version = JSON.stringify([
     lab.lab,
     lab.species,
+    lab.sites,
     failed,
     people.map((p) => [p.code, p.name, [...p.files].map(([key, { etag }]) => [key, etag]).sort(([a], [b]) => (a < b ? -1 : 1))]),
   ]);

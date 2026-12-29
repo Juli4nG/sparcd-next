@@ -3,10 +3,10 @@
 
 import type { FilterResult } from './filters';
 import { hexCenter, type SiteHexes } from './hex';
-import { locationIdOf, locationKeyOf, type Model } from './model';
+import { NO_DAY, locationIdOf, locationKeyOf, textAt, type Model } from './model';
 import type { Position } from './coords';
 import { isSpecies } from './species';
-import { formatTimestamp24 } from './time';
+import { dateOf, formatTimestamp24, spanOf } from './time';
 
 /** `interval`: the detection interval in minutes, 60 when not given. */
 type Grouping = { separate: boolean; interval?: number };
@@ -20,22 +20,46 @@ export function countSpecies(model: Model, species: Iterable<number>): number {
   return n;
 }
 
-/**
- * Camera-local dates with at least one photo, per location, over the camera
- * effort population: every photo the filters keep before species.
- */
-function effortDays(model: Model, result: FilterResult, { separate }: Grouping): Map<string, Set<number>> {
-  const days = new Map<string, Set<number>>();
-  for (const i of result.effort) {
-    const p = model.photos[i];
-    if (p.day === null) continue;
-    const key = locationKeyOf(model.sites[p.site], separate);
-    let set = days.get(key);
-    if (!set) days.set(key, (set = new Set()));
-    set.add(p.day);
-  }
-  return days;
+/** What `make` gives, made once per model for locations grouped and once for them separate. */
+function oncePerGrouping<T>(make: (model: Model, separate: boolean) => T) {
+  const made = new WeakMap<Model, { grouped?: T; separate?: T }>();
+  return (model: Model, separate: boolean): T => {
+    let both = made.get(model);
+    if (!both) made.set(model, (both = {}));
+    return (both[separate ? 'separate' : 'grouped'] ??= make(model, separate));
+  };
 }
+
+/** The locations, numbered: each one's key, and each site's location. */
+const locationsOf = oncePerGrouping((model, separate) => {
+  const numbers = new Map<string, number>();
+  const of = Uint32Array.from(model.sites, (site) => {
+    const key = locationKeyOf(site, separate);
+    if (!numbers.has(key)) numbers.set(key, numbers.size);
+    return numbers.get(key)!;
+  });
+  return { keys: [...numbers.keys()], of };
+});
+
+/**
+ * The camera days, numbered: a location's camera-local dates with at least one photo. Each photo's, or -1
+ * for a photo with no readable date, and each one's location.
+ */
+const cameraDays = oncePerGrouping((model, separate) => {
+  const { length, site, day } = model.photos;
+  const locations = locationsOf(model, separate);
+  const numbers = locations.keys.map(() => new Map<number, number>());
+  const of = new Int32Array(length).fill(-1);
+  const location: number[] = [];
+  for (let i = 0; i < length; i++) {
+    if (day[i] === NO_DAY) continue;
+    const l = locations.of[site[i]];
+    let n = numbers[l].get(day[i]);
+    if (n === undefined) numbers[l].set(day[i], (n = location.push(l) - 1));
+    of[i] = n;
+  }
+  return { of, location };
+});
 
 /** Animals and people: a tag that names something in the photo. Nothing, Ghost and Unknown don't. */
 const identifies = (model: Model, species: number) => {
@@ -46,24 +70,10 @@ const identifies = (model: Model, species: number) => {
 /** Per photo, whether a detection in view names an animal or a person. */
 function identifiable(model: Model, result: FilterResult): Uint8Array {
   const marks = new Uint8Array(model.photos.length);
-  for (const d of result.detections) {
-    const det = model.detections[d];
-    if (identifies(model, det.species)) marks[det.photo] = 1;
-  }
+  const { photo, species } = model.detections;
+  const names = model.species.map((_, s) => identifies(model, s));
+  for (const d of result.detections) if (names[species[d]]) marks[photo[d]] = 1;
   return marks;
-}
-
-const timeOrders = new WeakMap<Model, Uint32Array>();
-
-/** Every photo index in camera-clock order, those with no readable time first. Sorted once per model. */
-function photosInTime(model: Model): Uint32Array {
-  let order = timeOrders.get(model);
-  if (!order) {
-    const clocks = Float64Array.from(model.photos, (p) => p.clock ?? -Infinity);
-    order = Uint32Array.from(model.photos.keys()).sort((a, b) => clocks[a] - clocks[b]);
-    timeOrders.set(model, order);
-  }
-  return order;
 }
 
 /** The last answer for each filter result, which the figures, the tables and the report all ask for. */
@@ -79,111 +89,158 @@ function oncePer<T>(make: (model: Model, result: FilterResult, grouping: Groupin
   };
 }
 
+/** Camera days per location (`locationsOf`), over the camera effort population: every photo the filters keep before species. */
+const effortDays = oncePer((model, result, { separate }): Uint32Array => {
+  const { of, location } = cameraDays(model, separate);
+  const days = new Uint32Array(locationsOf(model, separate).keys.length);
+  const seen = new Uint8Array(location.length);
+  for (const i of result.effort) {
+    const n = of[i];
+    if (n < 0 || seen[n]) continue;
+    seen[n] = 1;
+    days[location[n]]++;
+  }
+  return days;
+});
+
 /**
  * Independent detections per location and species. A location's photos of a
  * species, in camera-time order, are one detection while each follows the
  * one before by no more than `interval` minutes; a longer gap starts the next.
  * With 0, every photo counts. A photo whose time can't be read counts alone.
+ * Those of species `s` at location `l` (`locationsOf`) are at `l * species + s`.
  */
-export const independentDetections = oncePer((model, result, { separate, interval = DEFAULT_INTERVAL }): Map<string, Map<number, number>> => {
+const independentCounts = oncePer((model, result, { separate, interval = DEFAULT_INTERVAL }): Uint32Array => {
+  const { site, clock, inTime, own, ownFrom } = model.photos;
+  const { photo, species } = model.detections;
   const shown = new Uint8Array(model.detections.length);
   const inView = new Uint8Array(model.photos.length);
   for (const d of result.detections) {
     shown[d] = 1;
-    inView[model.detections[d].photo] = 1;
+    inView[photo[d]] = 1;
   }
   const gap = interval * 60;
-  const counts = new Map<string, Map<number, number>>();
+  const locations = locationsOf(model, separate);
+  const counts = new Uint32Array(locations.keys.length * model.species.length);
   // Per location and species: the time of its last photo, and that photo.
-  const lastTime = new Map<string, Map<number, number | null>>();
-  const lastPhoto = new Map<string, Map<number, number>>();
-  for (const i of photosInTime(model)) {
+  const lastTime = new Float64Array(counts.length).fill(NaN);
+  const lastPhoto = new Int32Array(counts.length).fill(-1);
+  for (const i of inTime) {
     if (!inView[i]) continue;
-    const p = model.photos[i];
-    const loc = locationKeyOf(model.sites[p.site], separate);
-    let tally = counts.get(loc);
-    if (!tally) {
-      counts.set(loc, (tally = new Map()));
-      lastTime.set(loc, new Map());
-      lastPhoto.set(loc, new Map());
-    }
-    const times = lastTime.get(loc)!;
-    const photos = lastPhoto.get(loc)!;
-    for (const d of p.detections) {
-      if (!shown[d]) continue;
-      const species = model.detections[d].species;
+    const at = locations.of[site[i]] * model.species.length;
+    for (let k = ownFrom[i]; k < ownFrom[i + 1]; k++) {
+      if (!shown[own[k]]) continue;
+      const n = at + species[own[k]];
       // The same species tagged twice on one photo is one photo of it.
-      if (photos.get(species) === i) continue;
-      const before = times.get(species);
-      const starts = interval === 0 || p.clock === null || before == null || p.clock - before > gap;
-      if (starts) tally.set(species, (tally.get(species) ?? 0) + 1);
-      times.set(species, p.clock);
-      photos.set(species, i);
+      if (lastPhoto[n] === i) continue;
+      // Not `> gap`: with no time here or before, it is NaN, which starts a new one too.
+      if (interval === 0 || !(clock[i] - lastTime[n] <= gap)) counts[n]++;
+      lastTime[n] = clock[i];
+      lastPhoto[n] = i;
     }
   }
   return counts;
 });
 
-export type Summary = {
+/** The independent detections by location key, then species. */
+export function independentDetections(model: Model, result: FilterResult, grouping: Grouping): Map<string, Map<number, number>> {
+  const counts = independentCounts(model, result, grouping);
+  const perLocation = new Map<string, Map<number, number>>();
+  locationsOf(model, grouping.separate).keys.forEach((key, l) => {
+    const perSpecies = new Map<number, number>();
+    model.species.forEach((_, s) => {
+      const n = counts[l * model.species.length + s];
+      if (n) perSpecies.set(s, n);
+    });
+    if (perSpecies.size) perLocation.set(key, perSpecies);
+  });
+  return perLocation;
+}
+
+/** Camera-local dates with a photo, added up over the locations, over the camera effort population. */
+export const activeDays = (model: Model, result: FilterResult, grouping: Grouping): number => effortDays(model, result, grouping).reduce((n, days) => n + days, 0);
+
+export type Totals = {
   /** Locations with matching photos. The Locations table also lists the cameras that ran and saw none. */
   locations: number;
+  species: number;
+  firstDate: string | null;
+  lastDate: string | null;
+};
+
+/** The locations of the marked sites, and the named animals among the marked species. */
+function countMarked(model: Model, sites: Uint8Array, species: Uint8Array, separate: boolean): Pick<Totals, 'locations' | 'species'> {
+  const locations = new Set<string>();
+  sites.forEach((on, i) => on && locations.add(locationKeyOf(model.sites[i], separate)));
+  return { locations: locations.size, species: model.species.filter((s, i) => species[i] && isSpecies(s)).length };
+}
+
+/** The counts that need no detection interval or camera effort, in one light pass. */
+export function totalsOf(model: Model, result: FilterResult, separate: boolean): Totals & { photos: number; tagged: number } {
+  const { site, day, tagged: isTagged } = model.photos;
+  const sites = new Uint8Array(model.sites.length);
+  const species = new Uint8Array(model.species.length);
+  let tagged = 0;
+  let first = Infinity;
+  let last = -Infinity;
+  for (const i of result.photos) {
+    sites[site[i]] = 1;
+    tagged += isTagged[i];
+    if (day[i] === NO_DAY) continue;
+    if (day[i] < first) first = day[i];
+    if (day[i] > last) last = day[i];
+  }
+  for (const d of result.detections) species[model.detections.species[d]] = 1;
+  const [firstDate, lastDate] = spanOf(first, last);
+  return { ...countMarked(model, sites, species, separate), photos: result.photos.length, tagged, firstDate, lastDate };
+}
+
+/** The same with nothing filtered, straight from the model. */
+export function unfilteredTotals(model: Model, separate: boolean): Totals {
+  const sites = new Uint8Array(model.sites.length);
+  const species = new Uint8Array(model.species.length);
+  for (const site of model.photos.site) sites[site] = 1;
+  for (const s of model.detections.species) species[s] = 1;
+  return { ...countMarked(model, sites, species, separate), firstDate: model.dateSpan?.first ?? null, lastDate: model.dateSpan?.last ?? null };
+}
+
+export type Summary = Totals & {
   photos: number;
   tagged: number;
   detections: number;
   /** Photos with a tag in view that names an animal or a person. */
   identifiable: number;
   independent: number;
-  species: number;
   animals: number;
   /** Camera effort: counts every photo the filters keep before species. */
   activeDays: number;
-  firstDate: string | null;
-  lastDate: string | null;
   topSpecies: { species: number; detections: number }[];
   byPerson: { person: number; photos: number; tagged: number; detections: number }[];
 };
 
 export const summarize = oncePer((model, result, grouping): Summary => {
-  const locations = new Set<string>();
   const byPerson = model.people.map((_, person) => ({ person, photos: 0, tagged: 0, detections: 0 }));
-  let tagged = 0;
-  let firstDate: string | null = null;
-  let lastDate: string | null = null;
+  const { photos, detections } = model;
   for (const i of result.photos) {
-    const p = model.photos[i];
-    locations.add(locationKeyOf(model.sites[p.site], grouping.separate));
-    byPerson[p.person].photos++;
-    if (p.tagged) {
-      tagged++;
-      byPerson[p.person].tagged++;
-    }
-    if (p.date !== null) {
-      if (firstDate === null || p.date < firstDate) firstDate = p.date;
-      if (lastDate === null || p.date > lastDate) lastDate = p.date;
-    }
+    const of = byPerson[photos.person[i]];
+    of.photos++;
+    of.tagged += photos.tagged[i];
   }
   const perSpecies = new Map<number, number>();
   let animals = 0;
   for (const d of result.detections) {
-    const det = model.detections[d];
-    perSpecies.set(det.species, (perSpecies.get(det.species) ?? 0) + 1);
-    animals += det.animals;
-    byPerson[det.person].detections++;
+    const species = detections.species[d];
+    perSpecies.set(species, (perSpecies.get(species) ?? 0) + 1);
+    animals += detections.animals[d];
+    byPerson[photos.person[detections.photo[d]]].detections++;
   }
-  let independent = 0;
-  for (const perSpecies of independentDetections(model, result, grouping).values()) for (const n of perSpecies.values()) independent += n;
   return {
-    locations: locations.size,
-    photos: result.photos.length,
-    tagged,
+    ...totalsOf(model, result, grouping.separate),
     detections: result.detections.length,
     identifiable: identifiable(model, result).reduce((n, x) => n + x, 0),
-    independent,
-    species: countSpecies(model, perSpecies.keys()),
+    independent: independentCounts(model, result, grouping).reduce((n, x) => n + x, 0),
     animals,
-    activeDays: [...effortDays(model, result, grouping).values()].reduce((n, d) => n + d.size, 0),
-    firstDate,
-    lastDate,
+    activeDays: activeDays(model, result, grouping),
     topSpecies: [...perSpecies]
       .map(([species, detections]) => ({ species, detections }))
       .sort(
@@ -223,80 +280,64 @@ export type LocationRow = {
  * species-dependent columns then read 0.
  */
 export function locationRows(model: Model, result: FilterResult, grouping: Grouping): LocationRow[] {
-  type Tally = {
-    sites: Set<number>;
-    photos: number;
-    tagged: number;
-    detections: number;
-    identifiable: number;
-    species: Set<number>;
-    first: string | null;
-    last: string | null;
-  };
-  const tallies = new Map<string, Tally>();
-  const tallyOf = (site: number) => {
-    const key = locationKeyOf(model.sites[site], grouping.separate);
-    let t = tallies.get(key);
-    if (!t) {
-      t = {
-        sites: new Set(),
-        photos: 0,
-        tagged: 0,
-        detections: 0,
-        identifiable: 0,
-        species: new Set(),
-        first: null,
-        last: null,
-      };
-      tallies.set(key, t);
-    }
-    t.sites.add(site);
-    return t;
-  };
-  for (const i of result.effort) tallyOf(model.photos[i].site);
+  const { photos, detections } = model;
+  const locations = locationsOf(model, grouping.separate);
+  const tallies = locations.keys.map(() => ({ sites: [] as number[], photos: 0, tagged: 0, detections: 0, identifiable: 0, first: Infinity, last: -Infinity }));
+  const species = new Uint8Array(locations.keys.length * model.species.length);
+  // The locations and their sites, in the order their first photo comes.
+  const order: number[] = [];
+  const seen = new Uint8Array(model.sites.length);
+  for (const i of result.effort) {
+    const site = photos.site[i];
+    if (seen[site]) continue;
+    seen[site] = 1;
+    const l = locations.of[site];
+    if (!tallies[l].sites.length) order.push(l);
+    tallies[l].sites.push(site);
+  }
   const named = identifiable(model, result);
   for (const i of result.photos) {
-    const p = model.photos[i];
-    const t = tallyOf(p.site);
+    const t = tallies[locations.of[photos.site[i]]];
     t.photos++;
-    if (p.tagged) t.tagged++;
-    if (named[i]) t.identifiable++;
-    if (p.date !== null) {
-      if (t.first === null || p.date < t.first) t.first = p.date;
-      if (t.last === null || p.date > t.last) t.last = p.date;
-    }
+    t.tagged += photos.tagged[i];
+    t.identifiable += named[i];
+    const day = photos.day[i];
+    if (day === NO_DAY) continue;
+    if (day < t.first) t.first = day;
+    if (day > t.last) t.last = day;
   }
   for (const d of result.detections) {
-    const det = model.detections[d];
-    const t = tallyOf(model.photos[det.photo].site);
-    t.detections++;
-    t.species.add(det.species);
+    const l = locations.of[photos.site[detections.photo[d]]];
+    tallies[l].detections++;
+    species[l * model.species.length + detections.species[d]] = 1;
   }
   const days = effortDays(model, result, grouping);
-  const independent = independentDetections(model, result, grouping);
+  const independent = independentCounts(model, result, grouping);
   const lastDay = (site: number) => model.sites[site].lastDay ?? -Infinity;
-  return [...tallies].map(([key, t]) => {
-    const sites = [...t.sites];
+  return order.map((l) => {
+    const t = tallies[l];
     // A moved camera shows at the position it was photographed from last.
-    const shown = model.sites[sites.reduce((best, s) => (lastDay(s) > lastDay(best) ? s : best))];
+    const shown = model.sites[t.sites.reduce((best, s) => (lastDay(s) > lastDay(best) ? s : best))];
+    const at = l * model.species.length;
+    const [firstDate, lastDate] = spanOf(t.first, t.last);
     return {
-      key,
-      ids: [...new Set(sites.map((s) => locationIdOf(model.sites[s], grouping.separate)))].sort(),
+      key: locations.keys[l],
+      ids: [...new Set(t.sites.map((s) => locationIdOf(model.sites[s], grouping.separate)))].sort(),
       name: shown.name,
       noLocation: shown.noLocation,
-      people: [...new Set(sites.map((s) => model.sites[s].person))],
-      sites,
+      people: [...new Set(t.sites.map((s) => model.sites[s].person))],
+      sites: t.sites,
       position: shown.position,
       range: shown.range,
       photos: t.photos,
       tagged: t.tagged,
       detections: t.detections,
       identifiable: t.identifiable,
-      independent: [...(independent.get(key)?.values() ?? [])].reduce((n, x) => n + x, 0),
-      species: countSpecies(model, t.species),
-      firstDate: t.first,
-      lastDate: t.last,
-      activeDays: days.get(key)?.size ?? 0,
+      independent: independent.subarray(at, at + model.species.length).reduce((n, x) => n + x, 0),
+      species: model.species.filter((s, i) => species[at + i] && isSpecies(s)).length,
+      firstDate,
+      lastDate,
+      activeDays: days[l],
     };
   });
 }
@@ -323,51 +364,54 @@ export type SpeciesRow = {
 };
 
 export function speciesRows(model: Model, result: FilterResult, grouping: Grouping): SpeciesRow[] {
-  const rows = new Map<number, SpeciesRow & { photoSet: Set<number>; locationSet: Set<string> }>();
+  const { photos, detections } = model;
+  const locations = locationsOf(model, grouping.separate);
+  const kinds = model.species.length;
+  const tallies = model.species.map(() => ({ detections: 0, animals: 0, photos: 0, lastPhoto: -1, locations: 0, first: Infinity, last: -Infinity }));
+  const at = new Uint8Array(locations.keys.length * kinds);
+  // The species, in the order their first detection comes.
+  const order: number[] = [];
   for (const d of result.detections) {
-    const det = model.detections[d];
-    let row = rows.get(det.species);
-    if (!row) {
-      row = {
-        species: det.species,
-        detections: 0,
-        independent: 0,
-        independentShare: 0,
-        per100: null,
-        photos: 0,
-        animals: 0,
-        locations: 0,
-        firstDate: null,
-        lastDate: null,
-        photoSet: new Set(),
-        locationSet: new Set(),
-      };
-      rows.set(det.species, row);
-    }
-    const photo = model.photos[det.photo];
-    row.detections++;
-    row.animals += det.animals;
-    row.photoSet.add(det.photo);
-    row.locationSet.add(locationKeyOf(model.sites[photo.site], grouping.separate));
-    if (photo.date !== null) {
-      if (row.firstDate === null || photo.date < row.firstDate) row.firstDate = photo.date;
-      if (row.lastDate === null || photo.date > row.lastDate) row.lastDate = photo.date;
-    }
+    const s = detections.species[d];
+    const photo = detections.photo[d];
+    const t = tallies[s];
+    if (!t.detections) order.push(s);
+    t.detections++;
+    t.animals += detections.animals[d];
+    // A photo's detections come one after the other.
+    if (t.lastPhoto === photo) continue;
+    t.lastPhoto = photo;
+    t.photos++;
+    const place = locations.of[photos.site[photo]] * kinds + s;
+    if (!at[place]) t.locations++;
+    at[place] = 1;
+    const day = photos.day[photo];
+    if (day === NO_DAY) continue;
+    if (day < t.first) t.first = day;
+    if (day > t.last) t.last = day;
   }
-  for (const perSpecies of independentDetections(model, result, grouping).values()) {
-    for (const [species, n] of perSpecies) rows.get(species)!.independent += n;
-  }
-  const total = [...rows.values()].reduce((n, r) => n + r.independent, 0);
-  const days = [...effortDays(model, result, grouping).values()].reduce((n, d) => n + d.size, 0);
+  const independent = new Array<number>(kinds).fill(0);
+  independentCounts(model, result, grouping).forEach((n, i) => (independent[i % kinds] += n));
+  const total = independent.reduce((n, x) => n + x, 0);
+  const days = activeDays(model, result, grouping);
   const tenth = (x: number) => Math.round(x * 10) / 10;
-  return [...rows.values()]
-    .map(({ photoSet, locationSet, ...row }) => ({
-      ...row,
-      independentShare: total ? tenth((row.independent / total) * 100) : 0,
-      per100: days ? tenth((row.independent / days) * 100) : null,
-      photos: photoSet.size,
-      locations: locationSet.size,
-    }))
+  return order
+    .map((s) => {
+      const t = tallies[s];
+      const [firstDate, lastDate] = spanOf(t.first, t.last);
+      return {
+        species: s,
+        detections: t.detections,
+        independent: independent[s],
+        independentShare: total ? tenth((independent[s] / total) * 100) : 0,
+        per100: days ? tenth((independent[s] / days) * 100) : null,
+        photos: t.photos,
+        animals: t.animals,
+        locations: t.locations,
+        firstDate,
+        lastDate,
+      };
+    })
     .sort((a, b) => b.detections - a.detections);
 }
 
@@ -399,33 +443,51 @@ export function photoRows(model: Model, photos: number[], detections?: number[],
     for (const d of detections) shown[d] = 1;
   }
   const people = model.people.map((c) => c.name);
+  const { photos: all, detections: tags } = model;
   return photos.map((i) => {
-    const p = model.photos[i];
-    const site = model.sites[p.site];
-    const names: string[] = [];
-    const scientific: string[] = [];
+    const site = model.sites[all.site[i]];
+    let species = '';
+    let scientificNames = '';
     let count = 0;
-    for (const d of p.detections) {
+    // Lists of the names, made only for a photo with a second detection in view.
+    let names: string[] | null = null;
+    let scientific: string[] = [];
+    let first = true;
+    for (let k = all.ownFrom[i]; k < all.ownFrom[i + 1]; k++) {
+      const d = all.own[k];
       if (shown && !shown[d]) continue;
-      const det = model.detections[d];
-      const sp = model.species[det.species];
+      const sp = model.species[tags.species[d]];
+      count += tags.count[d];
+      if (first) {
+        first = false;
+        species = sp.name;
+        scientificNames = sp.scientificName;
+        continue;
+      }
+      if (!names) {
+        names = [species];
+        scientific = scientificNames ? [scientificNames] : [];
+      }
       if (!names.includes(sp.name)) names.push(sp.name);
       if (sp.scientificName && !scientific.includes(sp.scientificName)) scientific.push(sp.scientificName);
-      count += det.count;
+    }
+    if (names) {
+      species = names.join(', ');
+      scientificNames = scientific.join(', ');
     }
     return {
       photo: i,
-      fileName: p.fileName,
-      time: formatTimestamp24(p.timestamp),
-      date: p.date,
-      species: names.join(', '),
-      scientificNames: scientific.join(', '),
+      fileName: textAt(all.fileName, i),
+      time: formatTimestamp24(textAt(all.timestamp, i)),
+      date: all.day[i] === NO_DAY ? null : dateOf(all.day[i]),
+      species,
+      scientificNames,
       count,
       locationId: locationIdOf(site, grouping.separate),
       locationName: site.name,
-      person: people[p.person],
-      tagged: p.tagged,
-      video: p.video,
+      person: people[all.person[i]],
+      tagged: all.tagged[i] === 1,
+      video: all.video[i] === 1,
     };
   });
 }
@@ -447,23 +509,23 @@ export type DetectionRow = {
 
 /** One row per species tag. */
 export function detectionRows(model: Model, detections: number[], grouping: Grouping = { separate: false }): DetectionRow[] {
+  const { photos, detections: tags } = model;
   return detections.map((d) => {
-    const det = model.detections[d];
-    const p = model.photos[det.photo];
-    const site = model.sites[p.site];
-    const species = model.species[det.species];
+    const i = tags.photo[d];
+    const site = model.sites[photos.site[i]];
+    const species = model.species[tags.species[d]];
     return {
       detection: d,
-      photo: det.photo,
-      fileName: p.fileName,
-      time: formatTimestamp24(p.timestamp),
-      date: p.date,
+      photo: i,
+      fileName: textAt(photos.fileName, i),
+      time: formatTimestamp24(textAt(photos.timestamp, i)),
+      date: photos.day[i] === NO_DAY ? null : dateOf(photos.day[i]),
       species: species.name,
       scientificName: species.scientificName,
-      count: det.count,
+      count: tags.count[d],
       locationId: locationIdOf(site, grouping.separate),
       locationName: site.name,
-      person: model.people[p.person].name,
+      person: model.people[photos.person[i]].name,
     };
   });
 }
@@ -509,16 +571,13 @@ export function hexBins(model: Model, result: FilterResult, hexes: SiteHexes): H
     }
     return bin;
   };
+  const { photos, detections } = model;
   for (const i of result.photos) {
-    const p = model.photos[i];
-    const bin = binOf(p.site);
+    const bin = binOf(photos.site[i]);
     if (!bin) continue;
     bin.photos++;
-    if (p.tagged) bin.tagged++;
+    bin.tagged += photos.tagged[i];
   }
-  for (const d of result.detections) {
-    const det = model.detections[d];
-    binOf(model.photos[det.photo].site)?.speciesSet.add(det.species);
-  }
+  for (const d of result.detections) binOf(photos.site[detections.photo[d]])?.speciesSet.add(detections.species[d]);
   return [...bins.values()].map(({ speciesSet, ...bin }) => ({ ...bin, richness: countSpecies(model, speciesSet) }));
 }

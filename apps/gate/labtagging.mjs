@@ -9,11 +9,12 @@
 // reader of lab.json, so share links follow its `shareLinks`.
 
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 
-import { LAB_TAGS_KEY, LAB_TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
+import { LAB_TAGS_KEY, TAGS_MAX_BYTES, refuseTagsFile } from './dropbox.mjs';
 import { csvLine, csvParser, csvRows, toCsv } from './csv.mjs';
 import { buildListing } from './listing.mjs';
-import { isDay } from './people.mjs';
+import { isDay, refusal } from './people.mjs';
 import { NOT_YOURS, SITES, bucketOwner, deny, mayUpload, ownBucket } from './rules.mjs';
 import { readRemovals, removedOf } from './removals.mjs';
 import { checkLab, isPosition, roundedPosition } from './settings.mjs';
@@ -36,6 +37,9 @@ const TTL_MS = 30_000;
 const STRICT = { strict: true };
 // How old a cached copy must be before a photo missing from it is looked for again.
 const REREAD_MS = 2000;
+// Tries of a read that decides whose uploads someone sees, and how many owners' lists are read at once: storage answers 429 to bursts.
+const READS = 5;
+const OWNERS_AT_ONCE = 8;
 // FORMAT.md's deployments.csv. Others get these columns and no more.
 const DEPLOYMENT_COLUMNS = ('deploymentID,locationID,locationName,latitude,longitude,coordinateUncertainty,'
   + 'deploymentStart,deploymentEnd,setupBy,cameraID,cameraModel,cameraDelay,cameraHeight,cameraDepth,cameraTilt,'
@@ -149,13 +153,26 @@ function csvFile(name, body) {
   return { body, contentType: 'text/csv; charset=utf-8', etag: `"${etag}"` };
 }
 
-export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now, tableBytes = TABLE_BYTES }) {
+export function makeLabTagging({ upstream, people, settingsBucket, log = () => {}, now = Date.now, tableBytes = TABLE_BYTES, retryMs = 200 }) {
   let lab = null;
 
+  /** `read` again after a passing failure. One that timed out has had its minute. */
+  async function persist(read) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await read();
+      } catch (err) {
+        if (attempt === READS || err.name === 'TimeoutError') throw err;
+        await delay((0.5 + Math.random() / 2) * retryMs * 2 ** (attempt - 1));
+      }
+    }
+  }
+
   /**
-   * `{ tagging, decimals, sites, shareLinks }`, with `sites` each exact site's
-   * area by locationID, or null while area access is shut: the list or
-   * lab.json can't be read or checked.
+   * `{ tagging, decimals, sites, shareLinks, unread }`, with `sites` each exact
+   * site's area by locationID, or null while area access is shut: the list or
+   * lab.json can't be read or checked. `unread` names the one storage
+   * didn't give, if any.
    */
   function settings() {
     if (!lab || now() - lab.at >= TTL_MS) {
@@ -165,9 +182,9 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         if (lab === entry) lab = null;
         log(`${what} could not be read`, err);
       };
-      entry.read = readLab(upstream, settingsBucket, unread('the site list')).catch((err) => {
+      entry.read = readLab(upstream, settingsBucket, persist, unread('the site list')).catch((err) => {
         unread('lab.json')(err);
-        return OFF;
+        return { ...OFF, unread: 'lab.json' };
       });
       lab = entry;
     }
@@ -245,7 +262,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     tables.delete(bucket);
     tables.set(bucket, own);
     if (!entry) {
-      entry = { at: now(), size: 0, read: (name === DEPLOYMENTS ? readDeployments : readRows)(upstream, bucket, name) };
+      entry = { at: now(), size: 0, read: name === DEPLOYMENTS ? persist(() => readDeployments(upstream, bucket, name)) : readRows(upstream, bucket, name) };
       own.set(name, entry);
       const kept = () => tables.get(bucket) === own && own.get(name) === entry;
       entry.read.then((got) => {
@@ -277,6 +294,12 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     return entry.read;
   }
 
+  const unanswered = () => refusal(503, "the list of uploads couldn't be read just now");
+  /** Refuses to answer from settings that weren't read. With lab.json unread, whether lab tagging would show everyone's isn't known either. */
+  function sureOf(person, lab) {
+    if (lab.unread && (granted(grantOf(person, lab)) || (lab.unread === 'lab.json' && mayUpload(person)))) throw unanswered();
+  }
+
   return {
     /** The lab's areas, every `area:` group in its exact site list, and its sites by locationID. None while it can't be read. */
     async known() {
@@ -288,12 +311,13 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
      * Whether this person may tag other people's uploads: an admin always,
      * everyone who uploads while lab.json turns lab tagging on, and a person who
      * tags the areas or sites they were given, a Tagger too. A partner tags
-     * nothing.
+     * nothing. A 503 when storage won't say.
      */
     async mayTag(person) {
       if (person.admin === true) return true;
       const lab = await settings();
       if (lab.tagging && mayUpload(person)) return true;
+      sureOf(person, lab);
       return person.areaAccess === 'tag' && lab.sites !== null && granted(grantOf(person, lab));
     },
 
@@ -323,7 +347,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     /**
      * The other people whose uploads `person` may read: everyone for an admin,
      * every active person while lab tagging is on for someone who uploads, and
-     * otherwise the active people with an upload in what they were given.
+     * otherwise the active people with an upload in what they were given. A 503
+     * when storage won't say: a shorter list would pass for the whole one.
      */
     async readable(person) {
       const lab = await settings();
@@ -332,9 +357,15 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       const active = others.filter((p) => p.status === 'active');
       const grant = grantOf(person, lab);
       if (!grant) return active;
+      sureOf(person, lab);
       if (!granted(grant) || !lab.sites) return [];
-      const seen = await Promise.all(active.map((p) => table(ownBucket(p.code), DEPLOYMENTS)
-        .then((stored) => uploadsIn(stored, grant, lab.sites)?.size > 0, (err) => { log(`deployments of ${p.code} could not be read`, err); return false; })));
+      const seen = await mapLimited(active, OWNERS_AT_ONCE, async (p) => {
+        const stored = await table(ownBucket(p.code), DEPLOYMENTS).catch((err) => {
+          log(`deployments of ${p.code} could not be read`, err);
+          throw unanswered();
+        });
+        return uploadsIn(stored, grant, lab.sites)?.size > 0;
+      });
       return active.filter((_, i) => seen[i]);
     },
 
@@ -363,7 +394,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (want.kind === 'write') {
         if (grant && person.areaAccess !== 'tag') return deny('you may see these uploads, not tag them');
         if (want.code !== person.code) return deny('lab tagging takes only your own tags');
-        const refusal = refuseTagsFile(request, ['if-match', 'if-none-match'], LAB_TAGS_MAX_BYTES) ?? refuseUnguarded(request);
+        const refusal = refuseTagsFile(request, ['if-match', 'if-none-match']) ?? refuseUnguarded(request);
         if (refusal) return deny(refusal);
       }
       if (want.kind === 'deployments' && request.presigned) return deny('deployments.csv takes no signed link');
@@ -522,17 +553,19 @@ async function readObject(upstream, bucket, key, max) {
 }
 
 /** A site list that can't be read leaves lab.json's settings as they are, and `unread` hears why. */
-async function readLab(upstream, settingsBucket, unread) {
+async function readLab(upstream, settingsBucket, persist, unread) {
+  let missing;
   const [bytes, sites] = await Promise.all([
-    readObject(upstream, settingsBucket, 'lab.json', SETTINGS_MAX_BYTES),
-    readSites(upstream, settingsBucket).catch((err) => {
+    persist(() => readObject(upstream, settingsBucket, 'lab.json', SETTINGS_MAX_BYTES)),
+    persist(() => readSites(upstream, settingsBucket)).catch((err) => {
+      missing = 'sites.csv';
       unread(err);
       return null;
     }),
   ]);
   try {
     const { labTagging, sitePositionDecimals, shareLinks = 'everyone' } = bytes === undefined ? {} : checkLab(bytes ?? Buffer.alloc(0));
-    return { tagging: labTagging === true, decimals: sitePositionDecimals, sites, shareLinks };
+    return { tagging: labTagging === true, decimals: sitePositionDecimals, sites, shareLinks, unread: missing };
   } catch {
     return OFF;
   }
@@ -622,7 +655,7 @@ async function getTags(upstream, bucket, key) {
     throw new Error(`GET ${bucket}/${key} → ${res.status}`);
   }
   const etag = entityTag(res.headers.get('etag'));
-  const bytes = await readCapped(res, LAB_TAGS_MAX_BYTES);
+  const bytes = await readCapped(res, TAGS_MAX_BYTES);
   return { file: bytes && parseTags(bytes), etag };
 }
 

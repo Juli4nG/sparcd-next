@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@sparcd/bucket';
 import { labSites } from '../src/access';
 import type { Access, Person } from '../src/gate';
-import { AccessDialog, PeopleView } from '../src/People';
+import { AccessDialog, People, PeopleView } from '../src/People';
 import { Sites } from '../src/Sites';
 import { SpeciesList } from '../src/SpeciesList';
 
@@ -129,6 +129,39 @@ describe('the Access dialog', () => {
     save();
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
     expect(onSave.mock.calls[0][0]).toMatchObject({ canUpload: true, areaAccess: 'tag', areas: ['Area 2', 'Area 1'] });
+  });
+});
+
+describe('access another admin changed since', () => {
+  it('is not overwritten: the dialog says so, and saves once the latest is loaded', async () => {
+    let stored = person({ sites: ['north-wash', 'south-mesa'], updatedAt: 'one' });
+    const sent: (Partial<Access> & { updatedAt?: string })[] = [];
+    const gate = async (path: string, options?: { body?: Uint8Array }) => {
+      if (path.endsWith('sites.csv')) return new Response(SITES);
+      if (path.endsWith('lab.json')) return new Response('{}');
+      if (!options) return Response.json([stored]);
+      const change = JSON.parse(Buffer.from(options.body!).toString());
+      sent.push(change);
+      if (change.updatedAt !== stored.updatedAt) return Response.json({ error: 'pia was changed by someone else' }, { status: 412 });
+      stored = { ...stored, ...change, updatedAt: 'three' };
+      return Response.json(stored);
+    };
+    render(<People session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Access' }));
+    stored = { ...stored, sites: ['south-mesa'], updatedAt: 'two' };
+    fireEvent.click(kind('Tagger'));
+    save();
+    expect(await screen.findByText(/^Someone else saved changes to Pia since you opened this page/)).toBeTruthy();
+    expect(stored.sites).toEqual(['south-mesa']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load the latest' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Access' }));
+    fireEvent.click(kind('Tagger'));
+    save();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent.map((s) => s.updatedAt)).toEqual(['one', 'two']);
+    expect(stored).toMatchObject({ canUpload: false, areaAccess: 'tag', sites: ['south-mesa'] });
   });
 });
 

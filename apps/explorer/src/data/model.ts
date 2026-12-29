@@ -14,7 +14,7 @@ import { digitsWithin, sitePosition, type Position } from './coords';
 import { isNoLocation } from './locationIds';
 import type { LoadedPerson } from './people';
 import { speciesNamer, type SpeciesName } from './species';
-import { parseLocalTimestamp, type LocalTime } from './time';
+import { dateOf, parseLocalTimestamp } from './time';
 
 export const NO_LOCATION_NAME = 'No location set';
 export const NO_LOCATION_KEY = 'none';
@@ -43,43 +43,76 @@ export type Site = {
   lastDay: number | null;
 };
 
-export type Photo = {
-  person: number;
-  upload: number;
-  site: number;
-  mediaID: string;
+/**
+ * A text per photo, all in one string cut where each ends. Copying a list of half a million texts to the
+ * page, or in and out of this computer's storage, takes them one by one; this goes in one piece.
+ */
+export type Texts = { all: string; ends: Uint32Array };
+
+export const textAt = ({ all, ends }: Texts, i: number): string => all.slice(i && ends[i - 1], ends[i]);
+
+/** The `day` of a photo whose timestamp doesn't parse. */
+export const NO_DAY = -(2 ** 31);
+
+/**
+ * Every photo, a column per field: photo `i` is entry `i` of each. Walked and copied in a fraction of the
+ * time an object per photo takes. `photoAt` gives one photo whole.
+ */
+export type Photos = {
+  length: number;
+  person: Uint32Array;
+  upload: Uint32Array;
+  site: Uint32Array;
+  /** 1 for a video. */
+  video: Uint8Array;
+  /** 1 for a photo with a tag. */
+  tagged: Uint8Array;
+  /** Camera-local date as days since 1970-01-01 (`dateOf`), or `NO_DAY`. */
+  day: Int32Array;
+  /** Camera-local year, or 0 when the timestamp doesn't parse. */
+  year: Uint16Array;
+  /** 1-12, or 0 when the timestamp doesn't parse. */
+  month: Uint8Array;
+  /** 0-23, or -1 when the timestamp has no time. */
+  hour: Int8Array;
+  /** Sort key in camera-clock order, or NaN when the timestamp doesn't parse. */
+  timeKey: Float64Array;
+  /** Seconds on the camera's wall clock, or NaN when the timestamp doesn't parse. */
+  clock: Float64Array;
+  /** Every photo in camera-clock order, those with no readable time first. */
+  inTime: Uint32Array;
+  /** Photo `i`'s detections are `own[ownFrom[i]]` up to, and without, `own[ownFrom[i + 1]]`. */
+  ownFrom: Uint32Array;
+  own: Uint32Array;
+  mediaID: Texts;
   /** The stored original's key in its owner's bucket. */
-  original: string;
-  fileName: string;
-  mimeType: string;
-  video: boolean;
-  timestamp: string;
-  /** Sort key in camera-clock order, or null when the timestamp doesn't parse. */
-  timeKey: number | null;
-  /** Seconds on the camera's wall clock, or null when the timestamp doesn't parse. */
-  clock: number | null;
-  /** Camera-local date, or null when the timestamp doesn't parse. */
-  date: string | null;
-  day: number | null;
-  year: number | null;
-  month: number | null;
-  hour: number | null;
-  tagged: boolean;
-  detections: number[];
+  original: Texts;
+  fileName: Texts;
+  mimeType: Texts;
+  timestamp: Texts;
   /** What people wrote on the photo and its tags, each once. */
-  comments: string;
+  comments: Texts;
 };
 
-/** One tag on one photo. `animals` is its count, people left out. `row` is its line in its person's observations. */
-export type Detection = { person: number; photo: number; species: number; count: number; animals: number; row: number };
+/** Every tag on every photo, a column per field. */
+export type Detections = {
+  length: number;
+  photo: Uint32Array;
+  species: Uint32Array;
+  count: Float64Array;
+  /** Its count, people left out. */
+  animals: Float64Array;
+  /** Its line in its person's observations. */
+  row: Uint32Array;
+};
 
 export type Model = {
   people: PersonInfo[];
   uploads: Upload[];
   sites: Site[];
   species: SpeciesName[];
-  photos: Photo[];
-  detections: Detection[];
+  photos: Photos;
+  detections: Detections;
   dateSpan: { first: string; last: string } | null;
   old: OldCounts;
 };
@@ -113,31 +146,71 @@ export function locationIdOf(site: Site, separate: boolean): string {
   return separate ? site.locationId : site.displayId;
 }
 
-const NO_DETECTIONS: number[] = [];
+/** One photo, for what shows or saves a few of them. */
+export function photoAt({ photos }: Model, i: number) {
+  return {
+    person: photos.person[i],
+    upload: photos.upload[i],
+    site: photos.site[i],
+    mediaID: textAt(photos.mediaID, i),
+    original: textAt(photos.original, i),
+    fileName: textAt(photos.fileName, i),
+    mimeType: textAt(photos.mimeType, i),
+    video: photos.video[i] === 1,
+    timestamp: textAt(photos.timestamp, i),
+    /** Camera-local date, or null when the timestamp doesn't parse. */
+    date: photos.day[i] === NO_DAY ? null : dateOf(photos.day[i]),
+    tagged: photos.tagged[i] === 1,
+    detections: [...photos.own.subarray(photos.ownFrom[i], photos.ownFrom[i + 1])],
+    comments: textAt(photos.comments, i),
+  };
+}
+export type Photo = ReturnType<typeof photoAt>;
 
-const addComment = (photo: Photo, text = '') => {
-  if (text && !photo.comments.split(' · ').includes(text)) photo.comments = photo.comments ? `${photo.comments} · ${text}` : text;
-};
+function textsOf(texts: string[]): Texts {
+  const ends = new Uint32Array(texts.length);
+  let at = 0;
+  for (let i = 0; i < texts.length; i++) ends[i] = at += texts[i].length;
+  return { all: texts.join(''), ends };
+}
 
-const timeFields = (t: LocalTime | null) => ({
-  date: t?.date ?? null,
-  day: t?.day ?? null,
-  year: t?.year ?? null,
-  month: t?.month ?? null,
-  hour: t?.hour ?? null,
-  timeKey: t?.key ?? null,
-  clock: t?.clock ?? null,
-});
+const withComment = (comments: string, text = '') => (!text || comments.split(' · ').includes(text) ? comments : comments ? `${comments} · ${text}` : text);
 
-/** The value of `area:` in a `key:value | key:value` list. */
-const areaOf = (groups = '') => /(?:^|\|)\s*area:\s*([^|]*)/.exec(groups)?.[1].trim() ?? '';
+/** The value of `area:`, in any case, in a `key:value | key:value` list. */
+export const areaOf = (groups = '') => /(?:^|\|)\s*area:\s*([^|]*)/i.exec(groups)?.[1].trim() ?? '';
 
-export function buildModel(people: LoadedPerson[], species: Species[], old: OldCounts = NO_OLD): Model {
+/**
+ * `areas` has the area of each site on the lab's list, by locationID: every upload there counts in it, whenever it was
+ * made. One at any other site counts in the area it was made with (GATE.md, Area access).
+ */
+export function buildModel(people: LoadedPerson[], species: Species[], old: OldCounts = NO_OLD, areas = new Map<string, string>()): Model {
   const nameSpecies = speciesNamer(species);
   const sites: Site[] = [];
   const siteIndex = new Map<string, number>();
   const speciesIndex = new Map<string, number>();
-  const m: Omit<Model, 'dateSpan' | 'old'> = { people: [], uploads: [], sites, species: [], photos: [], detections: [] };
+  const m: Pick<Model, 'people' | 'uploads' | 'species'> = { people: [], uploads: [], species: [] };
+  const length = people.reduce((n, { rows }) => n + rows.media.length, 0);
+  const photos = {
+    length,
+    person: new Uint32Array(length),
+    upload: new Uint32Array(length),
+    site: new Uint32Array(length),
+    video: new Uint8Array(length),
+    tagged: new Uint8Array(length),
+    day: new Int32Array(length).fill(NO_DAY),
+    year: new Uint16Array(length),
+    month: new Uint8Array(length),
+    hour: new Int8Array(length).fill(-1),
+    timeKey: new Float64Array(length).fill(NaN),
+    clock: new Float64Array(length).fill(NaN),
+    ownFrom: new Uint32Array(length + 1),
+  };
+  const texts = { mediaID: [] as string[], original: [] as string[], fileName: [] as string[], mimeType: [] as string[], timestamp: [] as string[], comments: [] as string[] };
+  // As many as there can be: a tag of a photo that isn't there is left out.
+  const tags = people.reduce((n, { rows }) => n + rows.observations.length, 0);
+  const detections = { photo: new Uint32Array(tags), species: new Uint32Array(tags), count: new Float64Array(tags), animals: new Float64Array(tags), row: new Uint32Array(tags) };
+  let i = 0;
+  let d = 0;
 
   const addSite = (site: Omit<Site, 'displayId' | 'deployments' | 'lastDay'>): number => {
     let i = siteIndex.get(site.key);
@@ -170,14 +243,15 @@ export function buildModel(people: LoadedPerson[], species: Species[], old: OldC
     const digits = digitsWithin(d.coordinateUncertainty);
     const position = at && (digits === null ? at : { ...at, digits });
     const name = (d.locationName ?? '').trim();
+    const range = areas.get(id) ?? areaOf(d.deploymentGroups);
     return addSite({
-      key: `${owner}|${id}|${name}|${position ? `${position.lat},${position.lon}` : ''}`,
+      key: `${owner}|${id}|${name}|${position ? `${position.lat},${position.lon}` : ''}|${range}`,
       person: pi,
       locationId: id,
       noLocation: false,
       name,
       position,
-      range: areaOf(d.deploymentGroups),
+      range,
       groupKey: locationGroupKey(id),
     });
   };
@@ -185,65 +259,102 @@ export function buildModel(people: LoadedPerson[], species: Species[], old: OldC
   people.forEach(({ code, name, bucket, rows, old }, pi) => {
     m.people.push({ key: code, name, bucket, old: old !== undefined });
     const uploadOf = new Map<string, { upload: number; site: number }>();
-    for (const d of rows.deployments) {
-      const site = deploymentSite(pi, d);
+    for (const deployment of rows.deployments) {
+      const site = deploymentSite(pi, deployment);
       sites[site].deployments++;
-      uploadOf.set(d.deploymentID, { upload: m.uploads.push({ person: pi, id: d.deploymentID, site }) - 1, site });
+      uploadOf.set(deployment.deploymentID, { upload: m.uploads.push({ person: pi, id: deployment.deploymentID, site }) - 1, site });
     }
     const photoOf = new Map<string, number>();
     for (const media of rows.media) {
-      const at = uploadOf.get(media.deploymentID)!;
-      photoOf.set(
-        media.mediaID,
-        m.photos.push({
-          person: pi,
-          ...at,
-          mediaID: media.mediaID,
-          original: media.filePath,
-          fileName: media.fileName ?? '',
-          mimeType: media.fileMediatype,
-          video: media.fileMediatype.startsWith('video/'),
-          timestamp: media.timestamp,
-          ...timeFields(parseLocalTimestamp(media.timestamp)),
-          tagged: false,
-          detections: NO_DETECTIONS,
-          comments: media.mediaComments ?? '',
-        }) - 1,
-      );
+      const { upload, site } = uploadOf.get(media.deploymentID)!;
+      photoOf.set(media.mediaID, i);
+      photos.person[i] = pi;
+      photos.upload[i] = upload;
+      photos.site[i] = site;
+      photos.video[i] = Number(media.fileMediatype.startsWith('video/'));
+      const time = parseLocalTimestamp(media.timestamp);
+      if (time) {
+        photos.day[i] = time.day;
+        photos.year[i] = time.year;
+        photos.month[i] = time.month;
+        photos.hour[i] = time.hour ?? -1;
+        photos.timeKey[i] = time.key;
+        photos.clock[i] = time.clock;
+      }
+      texts.mediaID.push(media.mediaID);
+      texts.original.push(media.filePath);
+      texts.fileName.push(media.fileName ?? '');
+      texts.mimeType.push(media.fileMediatype);
+      texts.timestamp.push(media.timestamp);
+      texts.comments.push(media.mediaComments ?? '');
+      i++;
     }
     rows.observations.forEach((o, row) => {
       const photo = photoOf.get(o.mediaID);
       if (photo === undefined) return;
-      const p = m.photos[photo];
-      p.tagged = true;
-      addComment(p, o.observationComments);
+      photos.tagged[photo] = 1;
+      photos.ownFrom[photo + 1]++;
+      texts.comments[photo] = withComment(texts.comments[photo], o.observationComments);
       const named = nameSpecies(o);
       let si = speciesIndex.get(named.key);
       if (si === undefined) {
         si = m.species.push(named) - 1;
         speciesIndex.set(named.key, si);
       }
-      const count = Number(o.count);
-      const animals = named.observationType === 'human' ? 0 : count;
-      const di = m.detections.push({ person: pi, photo, species: si, count, animals, row }) - 1;
-      if (p.detections === NO_DETECTIONS) p.detections = [];
-      p.detections.push(di);
+      detections.photo[d] = photo;
+      detections.species[d] = si;
+      detections.count[d] = Number(o.count);
+      detections.animals[d] = named.observationType === 'human' ? 0 : detections.count[d];
+      detections.row[d] = row;
+      d++;
     });
   });
 
-  let first: string | null = null;
-  let last: string | null = null;
+  // Each photo's detections side by side, in their own order.
+  for (let p = 0; p < length; p++) photos.ownFrom[p + 1] += photos.ownFrom[p];
+  const own = new Uint32Array(d);
+  const next = photos.ownFrom.slice();
+  for (let k = 0; k < d; k++) own[next[detections.photo[k]]++] = k;
+
+  let first = Infinity;
+  let last = -Infinity;
   const sitePhotos = new Uint32Array(sites.length);
-  for (const p of m.photos) {
-    sitePhotos[p.site]++;
-    if (p.date === null) continue;
-    if (first === null || p.date < first) first = p.date;
-    if (last === null || p.date > last) last = p.date;
-    const site = sites[p.site];
-    if (site.lastDay === null || p.day! > site.lastDay) site.lastDay = p.day;
+  for (let p = 0; p < length; p++) {
+    const site = sites[photos.site[p]];
+    sitePhotos[photos.site[p]]++;
+    const day = photos.day[p];
+    if (day === NO_DAY) continue;
+    if (day < first) first = day;
+    if (day > last) last = day;
+    if (site.lastDay === null || day > site.lastDay) site.lastDay = day;
   }
   showSpellings(sites, sitePhotos);
-  return { ...m, dateSpan: first && last ? { first, last } : null, old };
+  const clocks = photos.clock.map((clock) => (Number.isNaN(clock) ? -Infinity : clock));
+  return {
+    ...m,
+    sites,
+    photos: {
+      ...photos,
+      own,
+      inTime: new Uint32Array(length).map((_, p) => p).sort((a, b) => clocks[a] - clocks[b]),
+      mediaID: textsOf(texts.mediaID),
+      original: textsOf(texts.original),
+      fileName: textsOf(texts.fileName),
+      mimeType: textsOf(texts.mimeType),
+      timestamp: textsOf(texts.timestamp),
+      comments: textsOf(texts.comments),
+    },
+    detections: {
+      length: d,
+      photo: detections.photo.slice(0, d),
+      species: detections.species.slice(0, d),
+      count: detections.count.slice(0, d),
+      animals: detections.animals.slice(0, d),
+      row: detections.row.slice(0, d),
+    },
+    dateSpan: first <= last ? { first: dateOf(first), last: dateOf(last) } : null,
+    old,
+  };
 }
 
 /** Each location's ID as the spelling with the most photos; the uppercase one wins a tie. */

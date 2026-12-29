@@ -117,22 +117,36 @@ export function toCsv(columns: readonly string[], rows: Partial<Record<string, s
 export const parseTable = <T extends Table>(table: T, text: string): PackageRows[T] => keyed(text, COLUMNS[table]) as PackageRows[T];
 
 const byText = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0);
-const byTime = (a: string, b: string) => instant(a) - instant(b);
 
-const ORDER: { [T in Table]: (a: PackageRows[T][number], b: PackageRows[T][number]) => number } = {
+/** The time each table is sorted by, if any. */
+const TIME: { [T in Table]: (row: PackageRows[T][number]) => number } = {
+  deployments: () => 0,
+  media: (r) => instant(r.timestamp),
+  observations: (r) => instant(r.eventStart),
+};
+
+/** `time` is the difference between the two rows' `TIME`. */
+const ORDER: { [T in Table]: (a: PackageRows[T][number], b: PackageRows[T][number], time: number) => number } = {
   deployments: (a, b) => byText(a.deploymentID, b.deploymentID),
-  media: (a, b) =>
-    byText(a.deploymentID, b.deploymentID) || byTime(a.timestamp, b.timestamp) || byText(a.mediaID, b.mediaID),
-  observations: (a, b) =>
+  media: (a, b, time) =>
+    byText(a.deploymentID, b.deploymentID) || time || byText(a.mediaID, b.mediaID),
+  observations: (a, b, time) =>
     byText(a.deploymentID, b.deploymentID) ||
-    byTime(a.eventStart, b.eventStart) ||
+    time ||
     byText(a.mediaID, b.mediaID) ||
     byText(a.observationID, b.observationID),
 };
 
-/** The rows in FORMAT.md row order, as a new array. */
-export const sortTable = <T extends Table>(table: T, rows: PackageRows[T]): PackageRows[T] =>
-  [...rows].sort(ORDER[table] as (a: unknown, b: unknown) => number) as PackageRows[T];
+/** The rows in FORMAT.md row order, as a new array. Each time is parsed once: parsing in the comparison made a save of 60,000 rows sort for most of a second. */
+export function sortTable<T extends Table>(table: T, rows: PackageRows[T]): PackageRows[T] {
+  const all: PackageRows[T][number][] = rows;
+  const order = ORDER[table];
+  const times = Float64Array.from(all, TIME[table]);
+  return all
+    .map((_, i) => i)
+    .sort((i, j) => order(all[i], all[j], times[i] - times[j]))
+    .map((i) => all[i]) as PackageRows[T];
+}
 
 /** The whole file: standard columns, FORMAT.md row order. */
 export function serializeTable<T extends Table>(table: T, rows: PackageRows[T]): string {

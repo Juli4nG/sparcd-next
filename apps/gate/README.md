@@ -237,7 +237,8 @@ sudo node --env-file=/etc/sparcd-next/gate.env /opt/sparcd-next/gate/cli.mjs add
   served and `releases/<commit>/SOURCE` names the `main` commit.
 - Each build also keeps the previous build's hashed files, so a tab opened
   before the switch can still load its worker. App pages are sent with
-  `Cache-Control: no-cache`, so the next load picks up a new build.
+  `Cache-Control: no-cache`, so the next load picks up a new build; the hashed
+  files under `assets/` are kept for a year.
 - **The gate is deployed by hand**, because a restart cuts off requests in
   flight. When only `*.mjs` files changed, from the checkout on the VM:
   `sudo install -m 0644 apps/gate/*.mjs apps/gate/package.json /opt/sparcd-next/gate/`

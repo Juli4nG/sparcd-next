@@ -104,8 +104,8 @@ export function refusal(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
-const record = ({ code, name, status, admin, createdAt, ...rest }) => ({
-  code, name, status, admin: admin === true, ...access({ admin, ...rest }), createdAt,
+const record = ({ code, name, status, admin, createdAt, updatedAt, ...rest }) => ({
+  code, name, status, admin: admin === true, ...access({ admin, ...rest }), createdAt, updatedAt,
 });
 
 /** What a person record says about their access, with the defaults filled in. */
@@ -187,11 +187,12 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
     return out;
   }
 
-  /** `allow` may refuse the person as stored. */
-  async function update(code, change, allow = () => {}) {
+  /** `allow` may refuse the person as stored, and `seen` is the `updatedAt` of the record the change was made from. */
+  async function update(code, change, allow = () => {}, seen = undefined) {
     const got = await upstream.getJson(guarded(settingsBucket), personKey(checkCode(code)));
     if (got.status === 404) throw refusal(404, `no person ${code}`);
     allow(got.value);
+    if (seen !== undefined && seen !== got.value.updatedAt) throw refusal(412, `${code} was changed by someone else since you opened this page`);
     const next = { ...got.value, ...change, updatedAt: new Date().toISOString() };
     checkDates(next);
     if (!await upstream.put(settingsBucket, personKey(code), JSON.stringify(next), { ifMatch: got.etag })) {
@@ -237,8 +238,8 @@ export function makeRegistry({ upstream, settingsBucket, inNamespace, wrap }) {
       return password;
     },
 
-    /** `fields` is any of name, status, admin, canUpload, areas, sites, areaAccess, dataFrom and dataTo. */
-    edit: async (code, fields, allow) => update(code, checkFields(fields), allow),
+    /** `fields` is any of name, status, admin, canUpload, areas, sites, areaAccess, dataFrom and dataTo, and `updatedAt` to refuse a record changed since. */
+    edit: async (code, { updatedAt, ...fields }, allow) => update(code, checkFields(fields), allow, updatedAt),
 
     async list() {
       const keys = (await upstream.listAll(guarded(settingsBucket), PEOPLE_PREFIX))

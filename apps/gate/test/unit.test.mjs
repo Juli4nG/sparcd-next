@@ -27,6 +27,7 @@ import { WORDS } from '../words.mjs';
 import { normalizeIfMatch, withoutEncoding, entityTag, bucketKeyHeaders, makeUpstream } from '../upstream.mjs';
 import { createGate } from '../server.mjs';
 import { openAdmin } from '../cli.mjs';
+import { makeSettings } from '../settings.mjs';
 
 const KEY = { accessKeyId: 'ana', secretAccessKey: 'maple-river-stone-cloud' };
 const lookup = (id) => (id === KEY.accessKeyId ? KEY.secretAccessKey : null);
@@ -662,6 +663,17 @@ describe('sigv4 header form', () => {
     assert.equal((await verifySignature(input)).error, 'signature mismatch');
   });
 
+  test('a changed password refuses the old one, and more scopes than are kept still verify', async () => {
+    const input = await signed('https://server.example.org/b/k');
+    for (let i = 0; i < 2; i += 1) assert.equal((await verifySignature(input)).error, undefined);
+    assert.equal((await verifySignature({ ...input, lookupSecret: () => 'new-river-stone-cloud' })).error, 'signature mismatch');
+    for (let i = 0; i < 600; i += 1) {
+      const other = await signed('https://server.example.org/b/k', { aws: { region: `r-${i}` } });
+      assert.equal((await verifySignature(other)).error, undefined);
+    }
+    assert.equal((await verifySignature(input)).error, undefined);
+  });
+
   test('an unsigned x-amz header is rejected', async () => {
     const input = await signed('https://server.example.org/b/k');
     input.headers.set('x-amz-acl', 'public-read');
@@ -1128,5 +1140,35 @@ describe('settings put', () => {
       : new Response('', { status: 404 })));
     await assert.rejects(put({ 'sites.csv': EXACT }), /refused access\/sites\.csv/);
     assert.equal(store.has('sites.csv'), false);
+  });
+
+  test('a site list whose published copy failed is published when the same save is sent again', async () => {
+    const store = new Map([['access/sites.csv', { text: EXACT, etag: '"1"' }], ['sites.csv', { text: EXACT, etag: '"1"' }]]);
+    let fails = 1;
+    const settings = makeSettings({
+      settingsBucket: 'sparcd-next-settings',
+      upstream: {
+        url: (_, key) => key,
+        async send(key) {
+          const got = store.get(key);
+          return got ? new Response(got.text, { headers: { etag: got.etag } }) : new Response('', { status: 404 });
+        },
+        async put(_, key, bytes, { ifMatch }) {
+          if (key === 'sites.csv' && fails-- > 0) throw new Error('storage hung up');
+          if (ifMatch && store.get(key)?.etag !== ifMatch) return false;
+          const etag = `"${bytes.length}"`;
+          store.set(key, { text: bytes.toString(), etag });
+          return etag;
+        },
+      },
+    });
+    const save = (text) => settings.put(new Map([['sites.csv', Buffer.from(text)]]), { 'sites.csv': { ifMatch: '"1"' } });
+    const changed = `${EXACT}agave-tank,Agave Tank,31.7,-110.5,\r\n`;
+    await assert.rejects(save(changed), /hung up/);
+    assert.deepEqual(await save(changed), { 'sites.csv': store.get('access/sites.csv').etag });
+    assert.equal(store.get('sites.csv').text, changed);
+    // Anything else sent with the old tag is still someone overwriting a list they haven't seen.
+    await assert.rejects(save(EXACT.replace('Cholla', 'Choya')), { status: 412 });
+    assert.equal(store.get('access/sites.csv').text, changed);
   });
 });

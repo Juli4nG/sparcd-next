@@ -27,7 +27,7 @@ export function BigPhoto({ card, photo, alt, filter, player, onShown }: {
   onShown: () => void;
 }) {
   // A failed load signs a fresh link once by itself; after that the person asks for it.
-  const { url, failed, retry, onError } = useImageUrl(card, photo.mediaID, 'view');
+  const { url, load, failed, retry, onError } = useImageUrl(card, photo.mediaID, 'view');
   const video = isVideo(photo);
   // A share copies only the still, so a shared video has nothing to play.
   const [cantPlay, setCantPlay] = useState(!card.own && !card.lab);
@@ -154,6 +154,7 @@ export function BigPhoto({ card, photo, alt, filter, player, onShown }: {
         >
           {url && (
             <img
+              key={load}
               src={url}
               alt={alt}
               draggable={false}
@@ -207,11 +208,12 @@ function Playback({ card, mediaID, poster, alt, filter, player, onError }: {
 
 /** The full-size photo, shown over view.jpg once it has loaded. */
 function Original({ card, mediaID, aspect }: { card: Card; mediaID: string; aspect: number }) {
-  const { url, onError } = useImageUrl(card, mediaID, 'original');
+  const { url, load, onError } = useImageUrl(card, mediaID, 'original');
   const [shown, setShown] = useState(false);
   if (!url) return null;
   return (
     <img
+      key={load}
       src={url}
       alt=""
       draggable={false}

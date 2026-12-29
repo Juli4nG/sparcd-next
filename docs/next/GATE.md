@@ -50,6 +50,10 @@ people store and CLI.
   Anything else finds nothing and clears it. A refusal clears it too.
 - A Logout in any app deletes the database, and so does signing in as someone
   else or with the box unticked.
+- A Logout in any app also takes out the Explorer's old SPARC'd login, kept
+  for the browser tab, and empties what it read, in the IndexedDB database
+  `sparcd-explorer-old-sparcd`. The old login is kept with the logout revision
+  too, so a tab that was on another website then drops it when it comes back.
 - Nothing is saved from kept lists: the apps that write read the list again
   first.
 
@@ -114,6 +118,8 @@ for a GET). A wrong password returns 403. Errors are `{ "error": "…" }`.
     whatever `labTagging` says, gets the active people with at least one
     upload in what they were given (Area access), and anyone else an empty
     list.
+  - A read this depends on is tried again a few times. If storage still
+    doesn't give it, the answer is a 503, never a shorter list.
 
   `tagging` says whether this person may tag what they read: they are an
   admin, or `labTagging` is on and they can upload, or they were given areas
@@ -123,9 +129,9 @@ Admin only; anyone else gets 403:
 
 | endpoint | does |
 | --- | --- |
-| `GET /-/admin/people` | `[{ code, name, status, admin, canUpload, areas, sites, areaAccess, dataFrom, dataTo, createdAt }]`, by code, defaults filled in |
+| `GET /-/admin/people` | `[{ code, name, status, admin, canUpload, areas, sites, areaAccess, dataFrom, dataTo, createdAt, updatedAt }]`, by code, defaults filled in |
 | `POST /-/admin/people` `{ code, name, canUpload?, areas?, sites?, areaAccess?, dataFrom?, dataTo? }` | creates the bucket and the person as the CLI's `add` does, and returns `{ password }`, shown once. 409 if the code or its bucket exists |
-| `POST /-/admin/people/<code>` `{ name?, status?, canUpload?, areas?, sites?, areaAccess?, dataFrom?, dataTo? }` | changes those fields and returns the person. `status` is `active` or `paused`; an admin can't pause themselves (400) |
+| `POST /-/admin/people/<code>` `{ name?, status?, canUpload?, areas?, sites?, areaAccess?, dataFrom?, dataTo?, updatedAt? }` | changes those fields and returns the person. 412 when `updatedAt` is sent and the person was changed since. `status` is `active` or `paused`; an admin can't pause themselves (400) |
 | `POST /-/admin/people/<code>/password` | sets a new password and returns `{ password }`, shown once |
 | `GET /-/admin/settings/<file>` | `lab.json`, `species.json` or `sites.csv` as stored, with its `ETag`; 404 when there is none. `sites.csv` is the exact list, `access/sites.csv` |
 | `PUT /-/admin/settings/<file>` | checks and stores that file as the CLI's `settings put` does, and returns `{}` with the new `ETag`. 412 when someone else saved since; 400 with the reason when the file is refused |
@@ -183,8 +189,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   `sparcd-next-<code>`, never the settings bucket, when all of these hold:
   - The key is exactly `shared/<share id>/tags/<their own code>.csv`, with a
     share id of 26 lowercase base32 characters.
-  - The body is at most 5 MiB, counted in bytes, and its signed content type
-    is `text/csv; charset=utf-8`. A Content-Length over 5 MiB is refused
+  - The body is at most 20 MiB, counted in bytes, and its signed content type
+    is `text/csv; charset=utf-8`. A Content-Length over 20 MiB is refused
     before the body is read.
   - There is no query, and the only signed header that would go upstream is
     the content type: Content-Encoding, Content-Disposition, Cache-Control,
@@ -466,6 +472,9 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     The suffix must be invalid as a person code or reserved (`settings`,
     `gate`, `admin` or `backups`).
   - A response naming any other bucket is a 502.
+- A header-signed request dated more than 15 minutes from the gate's own time
+  is a 403 whose text says `x-amz-date outside the window`. The apps read that
+  as a wrong clock, not a wrong password, and keep the saved sign-in.
 - **Payload hashing:**
   - UNSIGNED-PAYLOAD is refused on header-signed requests. Clients send the
     real body hash. For a photo or video PUT that is the hash of the stored
@@ -574,6 +583,9 @@ CLI (`node apps/gate/cli.mjs …`, run where the gate's env file is):
 - Putting `lab.json` re-publishes `sites.csv` from `access/sites.csv` under
   the new setting, so the two never disagree. A lab whose `sites.csv` predates
   `access/sites.csv` has it exact, so that copy is taken as the exact list.
+- When publishing fails after the exact list is stored, the same `sites.csv`
+  sent again with its old tag is published, not a 412. Any other list sent
+  with that tag is a 412.
 - The CLI refuses any bucket name outside `sparcd-next-`, using the same
   namespace guard.
 - It never deletes a bucket or an object.

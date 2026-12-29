@@ -107,7 +107,7 @@ function sentence(model: Model, check: DataCheck): CheckLine {
     case 'bad-timestamps': {
       const n = check.photos.length;
       const upload = model.uploads[check.upload];
-      const sites = [...new Set(check.photos.map((p) => model.sites[model.photos[p].site].key))];
+      const sites = [...new Set(check.photos.map((p) => model.sites[model.photos.site[p]].key))];
       return {
         text: `${n === 1 ? '1 photo' : `${fmtN(n)} photos`} in upload ${upload.id} ${n === 1 ? 'has a date' : 'have dates'} that can't be read, so ${n === 1 ? 'it is' : 'they are'} left out of dates and activity.`,
         action: {

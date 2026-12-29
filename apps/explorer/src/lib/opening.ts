@@ -2,7 +2,7 @@
 // when they ask, and when they come back to the tab.
 
 import { savedSignIn, type Session } from '@sparcd/bucket';
-import type { CamtrapFacts, Detection, Display, FilterResult, Photo } from '@/data';
+import type { CamtrapFacts, Display, FilterResult } from '@/data';
 import type { Ask, Tell } from '@/read/reader';
 import { useStore } from '@/store';
 
@@ -13,9 +13,6 @@ type Reading = {
   ask: (message: Ask) => void;
   /** The worker couldn't be loaded, so it answers nothing. */
   dead: boolean;
-  /** The pieces so far of the model on its way. */
-  photos: Photo[];
-  detections: Detection[];
   /** Downloads being made, by number. */
   files: Map<number, (files: Record<string, string> | null) => void>;
 };
@@ -31,17 +28,8 @@ function hear(r: Reading, message: Tell): void {
   switch (message.tell) {
     case 'progress':
       return useStore.setState({ checking: true, progress: message.done });
-    case 'photos':
-      for (const p of message.photos) r.photos.push(p);
-      return;
-    case 'detections':
-      for (const d of message.detections) r.detections.push(d);
-      return;
     case 'model': {
-      const { build, settings, rest, failed, checkedAt, checking } = message;
-      const model = { ...rest, photos: r.photos, detections: r.detections };
-      r.photos = [];
-      r.detections = [];
+      const { build, settings, model, failed, checkedAt, checking } = message;
       return useStore.getState().applyRead({ build, settings, model, failed, checkedAt, checking });
     }
     case 'same':
@@ -62,7 +50,7 @@ function hear(r: Reading, message: Tell): void {
 /** Reads everyone's packages for `session`, and again whenever asked. Returns how to stop, after which nothing more lands. */
 export function startReading(session: Session): () => void {
   const worker = new Worker(new URL('../read/worker.ts', import.meta.url), { type: 'module' });
-  const r: Reading = { ask: (message) => worker.postMessage(message), dead: false, photos: [], detections: [], files: new Map() };
+  const r: Reading = { ask: (message) => worker.postMessage(message), dead: false, files: new Map() };
   reading = r;
   useStore.setState({ checking: true });
   worker.onmessage = ({ data }: MessageEvent<Tell>) => reading === r && hear(r, data);

@@ -56,7 +56,7 @@ function ShareDialog({ session, about, deployment, onClose }: { session: Session
           Anyone with this link can see these photos for 7 days, without signing in. To tag them, a helper signs in with their own login.
         </p>
         <p className="text-body font-[600] text-ink">
-          Only photos you've tagged Human are left out. Before you create a link, tag every photo with people in it as Human.
+          Only photos you or a helper tagged Human are left out. Before you create a link, tag every photo with people in it as Human.
         </p>
         <p className="text-detail text-inkSoft">
           {range ? `Helpers see the area, ${range}, but not the site's name, and the site's position is rounded.` : "Helpers don't see the site's name, and its position is rounded."}

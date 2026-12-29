@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { S3Error, serializeTable, type Bucket, type PackageRows, type Session, type SessionParts } from '@sparcd/bucket';
-import type { Detection, Photo } from '../src/data';
+import type { Detections, Photo } from '../src/data';
 import type { OldData } from '../src/old/combine';
 import type { Kept, Shown } from '../src/read/kept';
 import type { File } from '../src/read/lists';
 import { reader, type Tell } from '../src/read/reader';
-import { deployment, media, observation } from './support/fixtures';
+import { deployment, media, observation, photosOf } from './support/fixtures';
 
 const hex = (n: number) => String(n).padStart(64, '0');
 const photo = (n: number, upload: string) => ({ ...media('u', `${n}.jpg`, upload, '2024-01-01T10:00:00-07:00'), mediaID: hex(n), filePath: `Media/${hex(n)}/${n}.jpg` });
@@ -106,23 +106,18 @@ function computer(): Computer {
   return c;
 }
 
-type Told = { build: number; people: string[]; photos: Photo[]; detections: Detection[]; failed: string[]; checking: boolean };
+type Told = { build: number; people: string[]; photos: Photo[]; detections: Detections; failed: string[]; checking: boolean };
 
 /** A visit to the Explorer, with all the page is told. */
 function visit(s: Storage, kept: Kept = computer()) {
   const told: Tell[] = [];
   const models: Told[] = [];
-  let photos: Photo[] = [];
-  let detections: Detection[] = [];
   const ask = reader(
     (message) => {
       told.push(message);
-      if (message.tell === 'photos') photos.push(...message.photos);
-      if (message.tell === 'detections') detections.push(...message.detections);
       if (message.tell !== 'model') return;
-      models.push({ build: message.build, people: message.rest.people.map((p) => p.key), photos, detections, failed: message.failed, checking: message.checking });
-      photos = [];
-      detections = [];
+      const { build, model, failed, checking } = message;
+      models.push({ build, people: model.people.map((p) => p.key), photos: photosOf(model), detections: model.detections, failed, checking });
     },
     () => kept,
     () => sessionOn(s),
@@ -215,12 +210,14 @@ describe('reading the lab', () => {
     expect(v.told).toHaveLength(length);
   });
 
-  it('hands a big lab over in pieces', async () => {
+  it('hands a big lab over at once, with no object per photo to copy', async () => {
     const many = Array.from({ length: 12_000 }, (_, i) => i + 1);
     const v = visit(storage({ ana: packageOf(upload('AA01', ...many)) }));
     await v.open();
-    expect(v.told.filter((m) => m.tell === 'photos')).toHaveLength(3);
     expect(v.shown().photos).toHaveLength(12_000);
+    const [model] = v.told.flatMap((m) => (m.tell === 'model' ? [m.model] : []));
+    const columns = [...Object.values(model.photos), ...Object.values(model.detections)];
+    expect(columns.filter((c) => !(typeof c === 'number' || ArrayBuffer.isView(c) || typeof c.all === 'string'))).toEqual([]);
   });
 });
 

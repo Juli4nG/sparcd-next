@@ -26,7 +26,7 @@ import type { KeptUpload } from '../src/old/cache';
 import { datePresets, reachesPast } from '../src/old/dates';
 import { assemble, converter, loadCollections, readUpload, uploadId } from '../src/old/load';
 import { OldError, OldServer } from '../src/old/server';
-import { deployment, media, observation, person } from './support/fixtures';
+import { deployment, media, observation, person, photosOf } from './support/fixtures';
 
 const UUID = '0c0ffee0-0000-4000-8000-00000000abcd';
 const UPLOAD = `Collections/${UUID}/Uploads/2024.02.01.09.00.00_oldtagger/`;
@@ -124,19 +124,19 @@ describe('an old upload as Next rows', () => {
   const model = combined([], oldData([collection(rows)], ctx.species.extra()));
 
   it('keeps the photos in the dates, with IDs from the collection and the upload', () => {
-    expect(model.photos.map((p) => p.fileName)).toEqual(['IMG001.JPG', 'IMG002.JPG', 'IMG003.JPG', 'IMG004.JPG', 'IMG006.JPG']);
-    expect(model.photos[0].mediaID).toBe(key('IMG001.JPG'));
-    expect(model.photos[0].original).toBe(key('IMG001.JPG'));
+    expect(photosOf(model).map((p) => p.fileName)).toEqual(['IMG001.JPG', 'IMG002.JPG', 'IMG003.JPG', 'IMG004.JPG', 'IMG006.JPG']);
+    expect(photosOf(model)[0].mediaID).toBe(key('IMG001.JPG'));
+    expect(photosOf(model)[0].original).toBe(key('IMG001.JPG'));
     expect(model.uploads.map((u) => u.id)).toEqual([`${UUID}/2024.02.01.09.00.00_oldtagger/ABQ15`]);
     expect(model.people).toEqual([{ key: `old-${UUID}`, name: 'Canyon Cameras', bucket: `sparcd-${UUID}`, old: true }]);
   });
 
   it("names tags by the lab's list, Casper as Ghost, and others by their old common name", () => {
     const named = (file: string) => {
-      const p = model.photos.find((x) => x.fileName === file)!;
+      const p = photosOf(model).find((x) => x.fileName === file)!;
       return p.detections.map((d) => {
-        const s = model.species[model.detections[d].species];
-        return [s.name, s.scientificName, s.observationType, model.detections[d].count];
+        const s = model.species[model.detections.species[d]];
+        return [s.name, s.scientificName, s.observationType, model.detections.count[d]];
       });
     };
     expect(named('IMG001.JPG')).toEqual([['Mule Deer', 'Odocoileus hemionus', 'animal', 2]]);
@@ -144,7 +144,7 @@ describe('an old upload as Next rows', () => {
     expect(named('IMG003.JPG')).toEqual([['Ghost', '', 'blank', 0]]);
     expect(named('IMG004.JPG')).toEqual([['House Cat', 'Felis catus', 'animal', 1]]);
     expect(named('IMG006.JPG')).toEqual([['Person', 'Homo sapiens', 'human', 1]]);
-    expect(model.photos.find((p) => p.fileName === 'IMG002.JPG')!.tagged).toBe(false);
+    expect(photosOf(model).find((p) => p.fileName === 'IMG002.JPG')!.tagged).toBe(false);
   });
 
   it('rounds an unknown site as the lab rounds, with its uncertainty, and takes its range from the code', () => {
@@ -338,7 +338,7 @@ describe('a photo in both old SPARC\'d and Next', () => {
       .build();
   const sources = (next: boolean, old: boolean) => {
     const model = combined([nextPerson(next)], oldData([oldCollection(old)]));
-    const one = model.photos.filter((p) => p.fileName.toLowerCase() === 'img001.jpg');
+    const one = photosOf(model).filter((p) => p.fileName.toLowerCase() === 'img001.jpg');
     return { model, kept: one.map((p) => (model.people[p.person].old ? 'old' : 'next')) };
   };
 
@@ -353,7 +353,7 @@ describe('a photo in both old SPARC\'d and Next', () => {
   it('counts once when two people in Next have it too: the tagged copy, Next first, else the first Next copy', () => {
     const kept = (next: LoadedPerson[], oldTagged: boolean) => {
       const model = combined(next, oldData([oldCollection(oldTagged)]));
-      const one = model.photos.filter((p) => p.fileName.toLowerCase() === 'img001.jpg');
+      const one = photosOf(model).filter((p) => p.fileName.toLowerCase() === 'img001.jpg');
       return { model, by: one.map((p) => model.people[p.person].name) };
     };
     expect(kept([nextCopy('Ana', false), nextCopy('Ben', false)], true).by).toEqual(['Canyon Cameras']);
@@ -369,7 +369,7 @@ describe('a photo in both old SPARC\'d and Next', () => {
       convert({ deployments: oldDeployment('ABQ15', 'Arroyo 15', 31.5, -110.2), media: oldMedia('ABQ15', [['IMG009.JPG', '2024-01-10T08:00:00']]), observations: '' }),
     );
     const model = combined([nextCopy('Ana', false), nextCopy('Ben', false)], oldData([other]));
-    expect(model.photos.map((p) => p.fileName).sort()).toEqual(['IMG009.JPG', 'img001.jpg', 'img001.jpg']);
+    expect(photosOf(model).map((p) => p.fileName).sort()).toEqual(['IMG009.JPG', 'img001.jpg', 'img001.jpg']);
     expect(model.old.inBoth).toBe(0);
   });
 

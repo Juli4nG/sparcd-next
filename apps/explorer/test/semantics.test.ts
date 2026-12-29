@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { NO_LOCATION_NAME, locationRows, onlyLocations, onlySpecies, summarize } from '../src/data';
-import { binsOf, person, deployment, fileNames, filter, media, modelOf, observation } from './support/fixtures';
+import { binsOf, deployment, fileNames, filter, media, modelOf, observation, person, photosOf } from './support/fixtures';
 
 const TS = '2024-01-01T10:00:00';
 const grouped = { separate: false };
@@ -56,7 +56,7 @@ describe('years and dates', () => {
   });
 
   it('use the camera-local date with no UTC conversion', () => {
-    expect(model.photos.map((p) => [p.date, p.year, p.hour])).toEqual([
+    expect(photosOf(model).map((p, i) => [p.date, model.photos.year[i], model.photos.hour[i]])).toEqual([
       ['2023-12-31', 2023, 23],
       ['2025-01-01', 2025, 0],
     ]);

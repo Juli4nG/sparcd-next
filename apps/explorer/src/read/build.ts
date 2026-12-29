@@ -15,6 +15,7 @@ import {
 } from '@sparcd/bucket';
 import { buildModel, type Model } from '@/data/model';
 import { countedRows, type LabSettings, type LoadedPerson } from '@/data/people';
+import { labAreas } from '@/data/areas';
 import { withOld, type OldData } from '@/old/combine';
 import type { File, Lists, Package } from './lists';
 
@@ -66,5 +67,5 @@ export async function build(lists: Lists, old: OldData | null): Promise<Built> {
     }
   }
   const { counted, species, old: counts } = withOld(loaded, old, settings.species);
-  return { settings, model: buildModel(counted, species, counts), counted, failed };
+  return { settings, model: buildModel(counted, species, counts, labAreas(lists.lab.sites)), counted, failed };
 }

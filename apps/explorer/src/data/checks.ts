@@ -4,7 +4,8 @@
 
 import { normalizeLocationId } from './locationIds';
 import type { Position } from './coords';
-import type { Model } from './model';
+import { NO_DAY, type Model } from './model';
+import { spanOf } from './time';
 
 export type NoLocationCheck = { kind: 'no-location'; photos: number; untagged: number; years: number[] };
 export type MovedCheck = { kind: 'moved'; locationId: string; pairs: number; sites: number[] };
@@ -31,14 +32,15 @@ export type DataCheck =
 
 /** Photos whose location is 0000, empty or missing: kept in every count, never on the map. */
 export function checkNoLocation(model: Model): NoLocationCheck[] {
+  const { length, site, tagged, day, year } = model.photos;
   let photos = 0;
   let untagged = 0;
   const years = new Set<number>();
-  for (const p of model.photos) {
-    if (!model.sites[p.site].noLocation) continue;
+  for (let i = 0; i < length; i++) {
+    if (!model.sites[site[i]].noLocation) continue;
     photos++;
-    if (!p.tagged) untagged++;
-    if (p.year !== null) years.add(p.year);
+    if (!tagged[i]) untagged++;
+    if (day[i] !== NO_DAY) years.add(year[i]);
   }
   return photos ? [{ kind: 'no-location', photos, untagged, years: [...years].sort() }] : [];
 }
@@ -95,38 +97,44 @@ export function checkNoCoordinates(model: Model): NoCoordinatesCheck[] {
  * a location whose photos seem to stop early in one person.
  */
 export function checkSharedLocations(model: Model): SharedLocationCheck[] {
-  const byKey = new Map<string, { ids: Set<string>; spans: Map<number, { first: string | null; last: string | null }> }>();
-  model.sites.forEach((s) => {
+  const byKey = new Map<string, { ids: Set<string>; spans: Map<number, { first: number; last: number }> }>();
+  const spans = model.sites.map((s) => {
     if (s.noLocation) return;
     let entry = byKey.get(s.groupKey);
     if (!entry) byKey.set(s.groupKey, (entry = { ids: new Set(), spans: new Map() }));
     entry.ids.add(s.displayId);
-    if (!entry.spans.has(s.person)) entry.spans.set(s.person, { first: null, last: null });
+    let span = entry.spans.get(s.person);
+    if (!span) entry.spans.set(s.person, (span = { first: Infinity, last: -Infinity }));
+    return span;
   });
-  for (const p of model.photos) {
-    const s = model.sites[p.site];
-    const span = byKey.get(s.groupKey)?.spans.get(s.person);
-    if (!span || p.date === null) continue;
-    if (span.first === null || p.date < span.first) span.first = p.date;
-    if (span.last === null || p.date > span.last) span.last = p.date;
+  const { length, site, day } = model.photos;
+  for (let i = 0; i < length; i++) {
+    const span = spans[site[i]];
+    if (!span || day[i] === NO_DAY) continue;
+    if (day[i] < span.first) span.first = day[i];
+    if (day[i] > span.last) span.last = day[i];
   }
   return [...byKey.values()]
     .filter((e) => e.spans.size > 1)
     .map((e) => ({
       kind: 'shared-location',
       ids: [...e.ids].sort(),
-      spans: [...e.spans].map(([person, span]) => ({ person, ...span })),
+      spans: [...e.spans].map(([person, days]) => {
+        const [first, last] = spanOf(days.first, days.last);
+        return { person, first, last };
+      }),
     }));
 }
 
 /** Photos whose timestamp has no readable date, per upload. */
 export function checkBadTimestamps(model: Model): BadTimestampsCheck[] {
+  const { length, upload, day } = model.photos;
   const byUpload = new Map<number, number[]>();
-  model.photos.forEach((p, i) => {
-    if (p.date !== null) return;
-    if (!byUpload.has(p.upload)) byUpload.set(p.upload, []);
-    byUpload.get(p.upload)!.push(i);
-  });
+  for (let i = 0; i < length; i++) {
+    if (day[i] !== NO_DAY) continue;
+    if (!byUpload.has(upload[i])) byUpload.set(upload[i], []);
+    byUpload.get(upload[i])!.push(i);
+  }
   return [...byUpload].map(([upload, photos]) => ({ kind: 'bad-timestamps', upload, photos }));
 }
 
