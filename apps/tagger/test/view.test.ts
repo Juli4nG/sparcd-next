@@ -173,6 +173,10 @@ describe('photos loaded ahead', () => {
     expect(photosAhead(photos, new Map(), 2, true, 4)).toEqual([3, 4, 5, 6]);
   });
 
+  it('are none in an upload with no photos, as from a share whose photos are all tagged Human', () => {
+    expect(photosAhead([], new Map(), 0, true, 4)).toEqual([]);
+  });
+
   it('go the way moving on goes through photos marked blank, one after another, and past those with a species', () => {
     // 1 to 3 marked blank at once, 5 and 6 with a species, 0, 4 and 7 left to tag.
     const checking = new Map<string, PhotoTag[]>([
