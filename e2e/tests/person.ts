@@ -17,9 +17,9 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * `dater` types the day of an upload, and `burster` uploads photos taken in one second.
  * `answerer` answers the Uploader's questions.
  * `manager`, an admin, changes `dated`, and `relogger`, one too, makes herself a new password.
- * `twoPages` tags one upload from two tabs and two computers.
  * `twoPages` tags one upload from two tabs and two computers, and `hurried`
  * closes the page while it saves. `filmer` has uploads of photos and videos.
+ * `sharer` shares uploads of different days with `sharee`.
  */
 export const PEOPLE = {
   tester: ['e2e', 'E2E Tester'],
@@ -58,6 +58,8 @@ export const PEOPLE = {
   filmer: ['flm', 'Fay'],
   tagger: ['tam', 'Tam', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
   partner: ['pat', 'Pat', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
+  sharer: ['sia', 'Sia'],
+  sharee: ['sam', 'Sam'],
 } as const satisfies Record<string, readonly [string, string, Grant?]>;
 
 export type Role = keyof typeof PEOPLE;

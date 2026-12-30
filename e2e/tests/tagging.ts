@@ -37,3 +37,18 @@ export async function uploadFolder(page: Page, role: Role, folder: Folder, site 
   await page.getByRole('link', { name: 'Tag them now' }).click();
   await photoShown(page, 1);
 }
+
+/** Makes a share link for the open upload. */
+export async function makeLink(page: Page): Promise<string> {
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Share for tagging' });
+  await dialog.getByRole('button', { name: 'Create link' }).click();
+  await expect(dialog).toContainText('New link. Works until');
+  const link = await dialog.getByRole('textbox', { name: 'Share link' }).inputValue();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  return link;
+}
+
+/** Waits until everything tagged is stored. */
+export const saved = (page: Page) => expect(page.locator('[data-save-status]')).toHaveText('Saved ✓');

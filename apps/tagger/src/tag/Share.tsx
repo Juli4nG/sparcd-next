@@ -3,6 +3,7 @@ import { createShare, type About, type Deployment, type Session } from '@sparcd/
 import { Dialog, DialogHeader, bigPrimary, focusRing } from '@sparcd/auth-ui';
 import { rangeOf, shortLine } from '../cardLine';
 import { liveLinks } from '../data/share';
+import { saveEverything } from '../data/useTagging';
 
 type Link = { id: string; link: string; ends: number };
 
@@ -27,7 +28,7 @@ export function ShareButton({ session, about, deployment }: { session: Session; 
 
 function ShareDialog({ session, about, deployment, onClose }: { session: Session; about: About; deployment: Deployment; onClose: () => void }) {
   const [links, setLinks] = useState<Link[] | 'failed' | null>(null);
-  const [making, setMaking] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [making, setMaking] = useState<'idle' | 'busy' | 'unsaved' | 'failed'>('idle');
   const [made, setMade] = useState<string>();
   const id = deployment.deploymentID;
   const range = rangeOf(deployment.deploymentGroups);
@@ -38,6 +39,10 @@ function ShareDialog({ session, about, deployment, onClose }: { session: Session
   const make = async () => {
     setMaking('busy');
     try {
+      // The link shows what's stored, and a Human tag may still be waiting to be.
+      const end = await saveEverything();
+      // On 'asking', which tags are right is asked on top of this dialog.
+      if (end !== 'saved') return setMaking(end === 'failed' ? 'unsaved' : 'idle');
       await createShare(session.bucket, id, about);
       const next = await liveLinks(session.bucket, id);
       setLinks(next);
@@ -66,6 +71,11 @@ function ShareDialog({ session, about, deployment, onClose }: { session: Session
           <button onClick={make} disabled={making === 'busy'} className={bigPrimary}>
             {making === 'busy' ? 'Creating…' : 'Create link'}
           </button>
+          {making === 'unsaved' && (
+            <p role="alert" className="text-body text-warn">
+              We couldn't save your latest tags yet, so we didn't create a link. Try again once they're saved.
+            </p>
+          )}
           {making === 'failed' && (
             <p role="alert" className="text-body text-warn">
               We couldn't create a link. Check your internet connection, then try again.
