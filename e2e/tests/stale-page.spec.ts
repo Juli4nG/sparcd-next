@@ -114,3 +114,106 @@ test("a page left open while a photo's time was corrected saves its tag at the c
   const rows = (await storedTable(who, 'observations.csv')).filter((o) => o.deploymentID === upload);
   expect(rows.map((o) => [o.eventStart, o.eventEnd])).toEqual([[time, time]]);
 });
+
+/** Opens the queue at this upload in a tab of its own, tags photo 1 in the first tab, and leaves the queue's tab in front. */
+async function older(first: Page, href: string): Promise<Page> {
+  const queue = await first.context().newPage();
+  await queue.goto('/tag/');
+  await queue.getByRole('link', { name: 'Tag photos' }).click();
+  await photoShown(queue, 1);
+  await first.bringToFront();
+  await first.goto(href);
+  await photoShown(first, 1);
+  await first.keyboard.press('y');
+  await photoShown(first, 2);
+  await saved(first);
+  await queue.bringToFront();
+  return queue;
+}
+const focused = (page: Page) => page.evaluate(() => document.activeElement?.textContent);
+
+test('Enter on Next, then again as the question opens, does not go on without an answer', async ({ browser }) => {
+  test.setTimeout(90_000);
+  // The queue opens the newest upload first, then this one.
+  await start(browser, 75);
+  const { page: first, href, tags } = await start(browser, 5);
+  const queue = await older(first, href);
+  for (const n of [2, 3]) {
+    await queue.keyboard.press('ArrowRight');
+    await photoShown(queue, n);
+    await queue.keyboard.press('l');
+  }
+  await photoShown(queue, 1);
+  await saved(queue);
+  await queue.keyboard.press('p');
+  await expect(queue.getByRole('button', { name: /^Next:/ })).toBeFocused();
+  await queue.keyboard.press('Enter');
+  await expect(asks(queue)).toBeVisible();
+  await expect(queue.getByRole('dialog', { name: 'Saving' })).toHaveCount(0);
+  expect(await focused(queue)).toBe('Which tags are right?');
+  await queue.keyboard.press('Enter');
+  await queue.keyboard.press('Shift+Tab');
+  expect(await focused(queue)).toBe("Use this computer's");
+  await queue.keyboard.press('Enter');
+  await expect(asks(queue)).toHaveCount(0);
+  await expect(queue.getByText('Upload 2 of')).toBeVisible();
+  expect(await tags(1)).toBe('Puma concolor 1');
+});
+
+test("the browser's Back waits for the answer, and goes only where it was last asked to", async ({ browser }) => {
+  const { page: first, href, tags } = await start(browser, 10);
+  const second = await first.context().newPage();
+  await second.goto('/tag/');
+  await second.evaluate((h) => void (location.hash = h), href.slice(href.indexOf('#')));
+  await photoShown(second, 1);
+  await first.bringToFront();
+  await first.keyboard.press('y');
+  await photoShown(first, 2);
+  await saved(first);
+  await second.bringToFront();
+  await second.keyboard.press('p');
+  await expect(asks(second)).toBeVisible();
+  const home = second.getByRole('link', { name: 'Tag photos' });
+  await second.goBack();
+  await expect(second).not.toHaveURL(/#card=/);
+  await expect(asks(second)).toBeVisible();
+  await expect(home).toHaveCount(0);
+  // Forward again: the upload stays, whatever Back asked before.
+  await second.goForward();
+  await expect(second).toHaveURL(/#card=/);
+  await asks(second).getByRole('button', { name: 'Keep the saved tags' }).click();
+  await expect(asks(second)).toHaveCount(0);
+  await expect(second.getByRole('region', { name: 'Photo' })).toBeVisible();
+  await second.goBack();
+  await expect(home).toBeVisible();
+  expect(await tags(1)).toBe('Canis latrans 1');
+});
+
+test('the question opens over the Share dialog, and Esc or an answer leaves that open', async ({ browser }) => {
+  const { page: first, href } = await start(browser, 15);
+  const second = await first.context().newPage();
+  await second.goto(href);
+  await photoShown(second, 1);
+  await first.bringToFront();
+  await first.keyboard.press('y');
+  await photoShown(first, 2);
+  await saved(first);
+  await second.bringToFront();
+  await second.keyboard.press('p');
+  await second.getByRole('button', { name: 'Share', exact: true }).click();
+  const share = second.getByRole('dialog', { name: 'Share for tagging' });
+  await share.getByRole('button', { name: 'Create link' }).click();
+  await expect(asks(second)).toBeVisible();
+  expect(await focused(second)).toBe('Which tags are right?');
+  await second.keyboard.press('Escape');
+  await expect(share).toBeVisible();
+  await expect(asks(second)).toBeVisible();
+  await asks(second).getByRole('button', { name: "Use this computer's" }).click();
+  await expect(asks(second)).toHaveCount(0);
+  expect(await share.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await share.getByRole('button', { name: 'Create link' }).click();
+  await expect(share.getByLabel('Share link')).toHaveCount(1);
+  await second.keyboard.press('Escape');
+  await expect(share).toHaveCount(0);
+  await expect(second.getByRole('button', { name: 'Share', exact: true })).toBeFocused();
+});

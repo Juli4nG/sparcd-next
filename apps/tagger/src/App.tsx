@@ -5,7 +5,7 @@ import { loadCard, loadSettings, type Card, type CardSummary } from './data/card
 import { readHelpers, type Helper } from './data/helpers';
 import { loadLabCard, readQueue } from './data/lab';
 import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, sendTags, useShareState } from './data/share';
-import { answered, saveEverything, unsavedEdits, useTagging } from './data/useTagging';
+import { answered, asking, saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
@@ -23,23 +23,25 @@ export function App() {
   const [route, setRoute] = useState(() => routeOf(location.hash));
   const [leaving, setLeaving] = useState<{ go: () => void; failed: boolean } | null>(null);
 
-  /** Leaving an upload waits for its tags to save; if they can't, the person decides. */
+  const leaves = useRef(0);
+
+  /** Leaving an upload waits for its tags to save; if they can't, the person decides. Asked to leave twice, it goes where the last one says. */
   const leave = async (go: () => void) => {
-    if (!unsavedEdits()) {
-      // A Not saved prompt from an earlier try, whose edits have saved since, goes too.
-      setLeaving(null);
-      return go();
+    const me = ++leaves.current;
+    while (asking() || unsavedEdits()) {
+      let failed = false;
+      if (asking()) {
+        // Which tags are right is asked on the upload, so it stays open until then.
+        setLeaving(null);
+        await answered();
+      } else {
+        setLeaving({ go, failed: false });
+        failed = (await saveEverything()) === 'failed';
+      }
+      if (me !== leaves.current) return;
+      if (failed) return setLeaving({ go, failed });
     }
-    setLeaving({ go, failed: false });
-    let end = await saveEverything();
-    while (end === 'asking') {
-      // Which tags are right is asked on the upload, so it stays open until then.
-      setLeaving(null);
-      await answered();
-      setLeaving({ go, failed: false });
-      end = await saveEverything();
-    }
-    if (end === 'failed') return setLeaving({ go, failed: true });
+    // A Not saved prompt from an earlier try, whose edits have saved since, goes too.
     setLeaving(null);
     go();
   };

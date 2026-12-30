@@ -11,21 +11,24 @@ const UNDO_LIMIT = 50;
 /** The tags one change replaced, and the photo to go back to with them. */
 type Step = { before: Map<string, PhotoTag[]>; place: number };
 
-/** `asking` while the person has yet to say which tags are right. */
 type Open = { saver: Saver; asking: boolean };
 const open = new Set<Open>();
 const answers: (() => void)[] = [];
 
 export const unsavedEdits = (): boolean => [...open].some((o) => o.saver.busy);
 
+/** The person has yet to say which tags are right. */
+export const asking = (): boolean => [...open].some((o) => o.asking);
+
 /** Before leaving a card or signing out: saves every open card's edits. `asking` when a save found newer tags on a photo. */
 export async function saveEverything(): Promise<'saved' | 'failed' | 'asking'> {
   if (!(await Promise.all([...open].map((o) => o.saver.drain()))).every(Boolean)) return 'failed';
-  return [...open].some((o) => o.asking) ? 'asking' : 'saved';
+  return asking() ? 'asking' : 'saved';
 }
 
-/** The next answer to which tags are right. */
+/** The next answer to which tags are right, or the upload it was asked on closed, as when another tab logs out. */
 export const answered = (): Promise<void> => new Promise((resolve) => answers.push(resolve));
+const release = () => answers.splice(0).forEach((go) => go());
 
 /**
  * A card's tags in memory, with undo and autosave. The page that opens a card
@@ -175,7 +178,7 @@ export function useTagging(session: Session, about: About, card: Card) {
     if (keep === 'here') edit([...here.keys()], (_, id) => here.get(id)!, card.photos.findIndex((p) => here.has(p.mediaID)));
     else clearDraft(key, Object.fromEntries(conflicts.map((c) => [c.id, { tags: c.here, at: c.at }])));
     page.current.asking = false;
-    answers.splice(0).forEach((go) => go());
+    release();
   };
 
   useEffect(() => {
@@ -199,6 +202,7 @@ export function useTagging(session: Session, about: About, card: Card) {
       window.removeEventListener('pagehide', flush);
       window.removeEventListener('beforeunload', onBeforeUnload);
       open.delete(here);
+      if (here.asking) release();
       flush();
       saver.dispose();
     };
