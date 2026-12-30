@@ -77,14 +77,16 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
       <Screen back="#" question="Choose the folder of photos">
         <CardPicker
           card={card}
-          onCard={setCard}
-          onNext={() => {
-            const guess = guessFromFolder(folderOf(card), [...settings.sites, ...settings.own]);
+          onCard={(files) => {
+            const guess = guessFromFolder(folderOf(files), [...settings.sites, ...settings.own]);
+            setCard(files);
             // A new folder starts from its own guesses, not the last folder's answers.
             setSite(guess.site);
             setGuessDate(guess.date);
             setDate(guess.date ?? daysAgo(0));
             setNotes('');
+          }}
+          onNext={() => {
             setDetails(deferred());
             setStarted(true);
             setStep('site');

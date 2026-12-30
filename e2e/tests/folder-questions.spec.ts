@@ -41,3 +41,32 @@ test('a double-click answers only the question it was made on', async () => {
   await page.getByRole('button', { name: /^Yesterday/ }).click();
   await expect(question('Anything to add?')).toBeVisible();
 });
+
+test('Back to the folder and Next again keeps the answers, and choosing a folder starts them afresh', async () => {
+  await choose();
+  const next = page.getByRole('button', { name: 'Next' });
+  await next.click();
+  await site('Mesquite Tank').click();
+  await page.getByLabel('Another day:').fill('2025-11-17');
+  await next.click();
+  const notes = page.getByRole('textbox', { name: /^Notes/ });
+  await notes.fill('strap was broken');
+  const back = async () => {
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '← Back' }).click();
+  };
+  await back();
+  await next.click();
+  await expect(page.getByRole('list', { name: 'Sites' }).getByRole('button').first()).toContainText('Mesquite Tank');
+  await site('Mesquite Tank').click();
+  await expect(page.getByLabel('Another day:')).toHaveValue('2025-11-17');
+  await next.click();
+  await expect(notes).toHaveValue('strap was broken');
+
+  await back();
+  await choose();
+  await next.click();
+  await site('Mesquite Tank').click();
+  await expect(page.getByLabel('Another day:')).toHaveValue('');
+  await page.getByRole('button', { name: /^Yesterday/ }).click();
+  await expect(notes).toHaveValue('');
+});
