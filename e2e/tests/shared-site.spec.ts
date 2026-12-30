@@ -1,11 +1,20 @@
 import { rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { AwsClient } from 'aws4fetch';
 import { openAdmin } from '../../apps/gate/cli.mjs';
-import { localGateEnv } from '../../apps/gate/local/up.mjs';
+import { ORIGIN, localGateEnv } from '../../apps/gate/local/up.mjs';
 import { makeFolder } from './photos';
 import { person } from './person';
 import { signIn, uploadFolder } from './tagging';
+
+const EMPTY_SHA = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+async function isAdmin(role: 'overseer'): Promise<boolean> {
+  const { code, password } = person(role);
+  const aws = new AwsClient({ accessKeyId: code, secretAccessKey: password, service: 's3', region: 'us-east-1' });
+  return (await (await aws.fetch(`${ORIGIN}/-/whoami`, { headers: { 'x-amz-content-sha256': EMPTY_SHA } })).json()).admin;
+}
 
 // Neil has photos at Mesquite Tank. Stan's upload there has begun, and none of its photos has arrived.
 test("the report's data checks leave out someone with no photos at a site", async ({ browser }) => {
@@ -30,6 +39,8 @@ test("the report's data checks leave out someone with no photos at a site", asyn
     await saved;
     await stan.context().close();
 
+    // The gate re-reads people every 5 s.
+    await expect.poll(() => isAdmin('overseer'), { timeout: 20_000 }).toBe(true);
     await olive.goto('/explore/');
     await signIn(olive, 'overseer');
     await olive.getByRole('button', { name: 'Report & export' }).click();
