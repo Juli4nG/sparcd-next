@@ -68,3 +68,28 @@ test('Shift+click after Select whole burst or Select all adds to it', async () =
   await page.keyboard.press('Escape');
   await showing('Photo 1 of 6');
 });
+
+test('Ctrl+Shift+Z, Redo elsewhere, does not undo another tag', async () => {
+  const progress = page.getByTestId('progress');
+  await page.keyboard.press('y');
+  await showing('Photo 2 of 6');
+  await page.keyboard.press('p');
+  await showing('Video 3 of 6');
+  await page.keyboard.press('Control+z');
+  await showing('Photo 2 of 6');
+  await expect(progress).toContainText('1 / 6 tagged');
+  await page.keyboard.press('Control+Shift+Z');
+  await page.keyboard.press('p');
+  await showing('Video 3 of 6');
+  await expect(progress).toContainText('2 / 6 tagged');
+
+  // In All photos too, where Ctrl+Z works on a selection's tags.
+  await page.getByRole('button', { name: 'All photos', exact: true }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.keyboard.press('Control+Shift+Z');
+  await expect(progress).toContainText('2 / 6 tagged');
+  await page.keyboard.press('Control+z');
+  await expect(progress).toContainText('1 / 6 tagged');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+});

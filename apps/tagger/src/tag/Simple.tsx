@@ -77,6 +77,9 @@ export function SimpleTag(props: Props) {
   return <Screen {...props} keys={keys} />;
 }
 
+/** Ctrl+Z, but not with Shift: that is Redo elsewhere, which there is none of here. */
+const undoes = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
+
 /** "Next photo after tagging", remembered on this computer. */
 function useMoveOn(): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(() => {
@@ -317,7 +320,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       if (e.key === 'Escape') {
         if (selected) setSelected(null);
         else setGrid(false);
-      } else if ((selected || receipt) && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+      } else if ((selected || receipt) && undoes(e)) {
         e.preventDefault();
         undo();
       }
@@ -336,7 +339,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
       e.preventDefault();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+    if (undoes(e)) {
       e.preventDefault();
       return undo();
     }
