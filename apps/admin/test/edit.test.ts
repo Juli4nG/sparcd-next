@@ -37,6 +37,19 @@ describe('species', () => {
     expect(speciesProblem(entries, { ...puma, scientificName: '' })).toMatch('scientific name');
   });
 
+  it('takes one species of type Unknown and one of Nothing in the photo, whose tags carry no name', () => {
+    const unknown = { name: 'Unknown', scientificName: 'Incognita', keyBinding: null, observationType: 'unknown' };
+    const list = [...entries, unknown];
+    const bat: Species = { ...puma, name: 'Unidentified bat', scientificName: 'Chiroptera sp.', observationType: 'unknown' };
+    expect(speciesProblem(entries, bat)).toBeNull();
+    expect(speciesProblem(list, bat)).toBe('Only one species can have the type Unknown, and Unknown has it. Rename that one, or choose another type.');
+    expect(speciesProblem([...entries, { ...unknown, expired: true }], bat)).toMatch('and Unknown, archived, has it');
+    expect(speciesProblem(list, { ...bobcat, observationType: 'blank' }, 0)).toMatch('and Ghost has it');
+    // Tags of people keep the scientific name, and a list that has two already can still be edited.
+    expect(speciesProblem([...list, { ...unknown, name: 'Human', scientificName: 'Homo sapiens', observationType: 'human' }], { ...bat, observationType: 'human' })).toBeNull();
+    expect(speciesProblem([...list, { ...unknown, ...bat }], { ...bat, keyBinding: 'B' }, 3)).toBeNull();
+  });
+
   it('lets an old value that breaks a rule stay while something else is edited', () => {
     expect(speciesProblem(entries, { ...speciesOf(entries[1]), name: 'False trigger' }, 1)).toBeNull();
   });

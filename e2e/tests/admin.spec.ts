@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { AwsClient } from 'aws4fetch';
@@ -27,6 +26,10 @@ async function openAs(browser: Browser, role: Role, tab: string): Promise<Page> 
   await signIn(page, role);
   return page;
 }
+
+test.afterAll(async () => {
+  await openAdmin(localGateEnv()).putSettings([join(import.meta.dirname, '..', '..', 'apps', 'gate', 'settings-example', 'species.json')]);
+});
 
 const row = (page: Page, role: Role) => page.locator('main:not([hidden])').getByTestId('person-row').filter({ hasText: person(role).code });
 
@@ -114,5 +117,20 @@ test("a new password isn't lost to Back without asking, and its own buttons ask 
   await page.getByRole('button', { name: 'Connect' }).click();
   await expect(page.getByRole('link', { name: 'People' })).toBeVisible();
   expect(asked).toHaveLength(1);
+  await page.context().close();
+});
+
+test('a second species of type Unknown is refused, as its tags would read as the first’s', async ({ browser }) => {
+  const page = await openAs(browser, 'manager', 'species');
+  const dialog = page.getByRole('dialog');
+  const stored = () => gateAs('manager', '/-/admin/settings/species.json');
+  const before = await stored();
+  await page.getByRole('button', { name: 'Add a species' }).click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Unidentified bat');
+  await dialog.getByLabel('Scientific name').fill('Chiroptera sp.');
+  await dialog.getByLabel('Type').selectOption({ label: 'Unknown' });
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Only one species can have the type Unknown, and Unknown has it. Rename that one, or choose another type.');
+  expect(await stored()).toEqual(before);
   await page.context().close();
 });

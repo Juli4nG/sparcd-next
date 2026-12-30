@@ -47,6 +47,12 @@ export function speciesProblem(entries: Entry[], next: Species, index?: number):
   if (next.name !== before?.name && others.some((s) => same(s.name, next.name))) return `${next.name} is already on the list.`;
   const twin = next.scientificName !== before?.scientificName && others.find((s) => same(s.scientificName, next.scientificName));
   if (twin) return `${next.scientificName} is already on the list, as ${twin.name}.`;
+  // Tags of these two types carry no name, so a second entry's would read as the first's.
+  if (next.observationType !== before?.observationType && (next.observationType === 'unknown' || next.observationType === 'blank')) {
+    const holder = others.find((s) => s.observationType === next.observationType);
+    const label = TYPES.find(([type]) => type === next.observationType)![1];
+    if (holder) return `Only one species can have the type ${label}, and ${holder.name}${holder.expired ? ', archived,' : ''} has it. Rename that one, or choose another type.`;
+  }
   if (next.keyBinding && next.keyBinding !== before?.keyBinding) {
     if (next.keyBinding !== SHIFT && !/^\p{L}$/u.test(next.keyBinding)) return 'The key is one letter or Shift.';
     // An expired species is on no key in the Tagger, whatever its entry says.

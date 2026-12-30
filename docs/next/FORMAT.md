@@ -168,7 +168,8 @@ A volunteer can also add a site of their own in the Uploader:
 
 - `observationType` is optional and defaults to `animal`. `Homo sapiens` is
   `human`, the "Unknown" entry is `unknown`, and "Ghost" (a false trigger) is
-  `blank`.
+  `blank`. At most one entry is `unknown` and one `blank`, expired ones
+  included, since their tags carry no name; Admin refuses a second.
 - `scientificName` is the species key. Values are trimmed. Tags name a species
   by it, so Admin doesn't change it once the species is on the list.
 - `keyBinding` is one character, `Shift` or null. The Tagger takes a letter, in
