@@ -5,7 +5,7 @@ import type { Conflict } from '../data/draft';
 import { speciesKey, type PhotoTag } from '../data/tags';
 import { Thumb } from './Photo';
 
-/** Asked as an upload opens, when photos tagged here but never saved have been tagged elsewhere since. One answer for all of them. */
+/** Asked as an upload opens or saves, when photos with unsaved tags have been tagged elsewhere since. One answer for all of them. */
 export function PickTags({ card, species, conflicts, onPick }: { card: Card; species: Species[]; conflicts: Conflict[]; onPick: (keep: 'saved' | 'here') => void }) {
   const names = new Map(species.map((s) => [speciesKey(s), s.name]));
   const list = (tags: PhotoTag[]) =>
@@ -14,10 +14,11 @@ export function PickTags({ card, species, conflicts, onPick }: { card: Card; spe
   const title = 'Which tags are right?';
   return (
     <Dialog label={title} onClose={() => {}}>
-      <h2 className="border-b border-rule px-5 py-4 font-display text-body font-[600] text-ink">{title}</h2>
+      {/* Not a button: this can open while someone is tagging by keys, and Enter must not answer it. */}
+      <h2 data-autofocus tabIndex={-1} className="outline-none border-b border-rule px-5 py-4 font-display text-body font-[600] text-ink">{title}</h2>
       <div className="flex flex-col gap-5 px-5 py-5">
         <p className="text-body text-ink">
-          {n === 1 ? 'A photo you tagged on this computer never saved, and its tags have' : `${n.toLocaleString()} photos you tagged on this computer never saved, and their tags have`} been changed somewhere else since.
+          {n === 1 ? "Your tags on a photo aren't saved: its tags have" : `Your tags on ${n.toLocaleString()} photos aren't saved: their tags have`} been changed since, in another tab or on another computer.
         </p>
         <ul className="max-h-[40dvh] overflow-y-auto border border-rule bg-panel divide-y divide-ruleSoft">
           {conflicts.map((c) => {
@@ -38,7 +39,7 @@ export function PickTags({ card, species, conflicts, onPick }: { card: Card; spe
           })}
         </ul>
         <div className="flex flex-wrap items-center gap-3">
-          <button data-autofocus onClick={() => onPick('saved')} className={bigPrimary}>
+          <button onClick={() => onPick('saved')} className={bigPrimary}>
             Keep the saved tags
           </button>
           <button onClick={() => onPick('here')} className={bigSecondary}>

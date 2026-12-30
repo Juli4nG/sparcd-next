@@ -159,6 +159,15 @@ describe('a sample package', () => {
     await edit('');
   });
 
+  it('gives the media change the stored tags, before either file is written', async () => {
+    const { observations } = await readPackage(session.bucket);
+    const from = s3.requests.length;
+    let seen: string[] = [];
+    await savePackage(session.bucket, { media: (rows, stored) => ((seen = stored.map((o) => o.observationID)), rows) }, about);
+    expect(seen).toEqual(observations.map((o) => o.observationID));
+    expect(s3.requests.slice(from).filter((r) => r.url.pathname.endsWith('/observations.csv')).map((r) => r.method)).toEqual(['GET']);
+  });
+
   it('a file another device wrote since is read anew, and its rows are kept', async () => {
     const key = 'sparcd-next-ana/observations.csv';
     const stored = s3.text(key);

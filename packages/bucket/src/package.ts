@@ -57,7 +57,8 @@ type Change<T extends Table> = (current: PackageRows[T]) => PackageRows[T];
 export type Changes = {
   /** `media` is media.csv as read under the lock, before this save's own media change. */
   deployments?: (current: PackageRows['deployments'], media: PackageRows['media']) => PackageRows['deployments'];
-  media?: Change<'media'>;
+  /** `observations` is observations.csv as read under the lock: the same rows this save's own observations change gets. */
+  media?: (current: PackageRows['media'], observations: PackageRows['observations']) => PackageRows['media'];
   observations?: Change<'observations'>;
 };
 
@@ -88,7 +89,7 @@ async function saveTable<T extends Table>(bucket: Bucket, table: T, change?: Cha
 
 /**
  * The one write path for package files: deployments, media, observations
- * (each re-read just before its merge), then datapackage.json. Photo files
+ * (each re-read under the lock before its merge), then datapackage.json. Photo files
  * must already be stored. Returns the rows as written.
  */
 export function savePackage(bucket: Bucket, changes: Changes, about: About): Promise<PackageRows> {
@@ -97,8 +98,11 @@ export function savePackage(bucket: Bucket, changes: Changes, about: About): Pro
     const before = await storedTable(bucket, 'media');
     const change = changes.deployments;
     const deployments = await saveTable(bucket, 'deployments', change && ((d) => change(d, detach(before ?? []))));
-    const media = await saveTable(bucket, 'media', changes.media, Promise.resolve(before));
-    const observations = await saveTable(bucket, 'observations', changes.observations);
+    // One read for both changes: a photo whose tags a save leaves as stored must keep its filePublic too.
+    const tagged = await storedTable(bucket, 'observations');
+    const changeMedia = changes.media;
+    const media = await saveTable(bucket, 'media', changeMedia && ((m) => changeMedia(m, detach(tagged ?? []))), Promise.resolve(before));
+    const observations = await saveTable(bucket, 'observations', changes.observations, Promise.resolve(tagged));
     const datapackage = buildDatapackage({ name: bucket.name, ...about, deployments, observations });
     await bucket.putText('datapackage.json', json(datapackage));
     return { deployments, media, observations };

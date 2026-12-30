@@ -217,14 +217,25 @@ const SAVE_ATTEMPTS = 5;
  * Replaces one person's tags on the photos in `mediaIDs`, in their own tags
  * file in the owner's bucket. Their rows on other photos are kept as stored, so
  * two tabs or computers don't undo each other: a save that lost the race reads
- * the file again.
+ * the file again. `leave` gets the stored rows at each try, and names the photos to leave as they are.
  */
-export function saveLabTags(bucket: Bucket, deploymentID: string, code: string, mediaIDs: string[], rows: Observation[]): Promise<void> {
+export function saveLabTags(
+  bucket: Bucket,
+  deploymentID: string,
+  code: string,
+  mediaIDs: string[],
+  rows: Observation[],
+  leave: (stored: Observation[]) => Set<string> = () => new Set(),
+): Promise<void> {
   const key = labTagsKey(deploymentID, code);
   return exclusive(bucket, async () => {
     for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt++) {
       const stored = await bucket.getTagged(key);
-      const merged = replaceObservations(stored ? parseTable('observations', stored.text) : [], mediaIDs, rows);
+      const current = stored ? parseTable('observations', stored.text) : [];
+      const left = leave(current);
+      const ids = mediaIDs.filter((id) => !left.has(id));
+      if (!ids.length) return;
+      const merged = replaceObservations(current, ids, rows.filter((r) => !left.has(r.mediaID)));
       if (await bucket.putTextIf(key, serializeTable('observations', merged), stored?.etag ?? null)) return;
     }
     throw new S3Error(412, `${key} kept changing`);

@@ -85,5 +85,9 @@ export function tagState(tags: PhotoTag[] | undefined): TagState {
   return tags.every((t) => t.observationType === 'blank') ? 'nothing' : 'tagged';
 }
 
+/** The same species and counts, in any order. */
+export const sameSpecies = (a: PhotoTag[], b: PhotoTag[]): boolean =>
+  a.length === b.length && a.every((t) => b.some((u) => u.key === t.key && u.count === t.count));
+
 export const sameTags = (a: PhotoTag[] = [], b: PhotoTag[] = []): boolean =>
   a.length === b.length && a.every((t, i) => t.key === b[i].key && t.count === b[i].count && t.eventID === b[i].eventID);

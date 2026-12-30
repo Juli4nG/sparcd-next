@@ -17,6 +17,7 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * `dater` types the day of an upload.
  * `dater` types the day of an upload, and `burster` uploads photos taken in one second.
  * `manager`, an admin, changes `dated`, and `relogger`, one too, makes herself a new password.
+ * `twoPages` tags one upload from two tabs and two computers.
  */
 export const PEOPLE = {
   tester: ['e2e', 'E2E Tester'],
@@ -48,6 +49,7 @@ export const PEOPLE = {
   manager: ['mia', 'Mia'],
   relogger: ['lou', 'Lou'],
   dated: ['dot', 'Dot', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
+  twoPages: ['two', 'Tova'],
   tagger: ['tam', 'Tam', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
   partner: ['pat', 'Pat', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
 } as const satisfies Record<string, readonly [string, string, Grant?]>;

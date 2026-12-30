@@ -26,7 +26,6 @@ import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
 
 const STRIP = 9;
-const UNDO_LIMIT = 50;
 const NONE: PhotoTag[] = [];
 const NO_HELPERS: Helper[] = [];
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
@@ -159,7 +158,6 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
-  const undoFocus = useRef<number[]>([]);
   /** The button last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
   const clicked = useRef<Element | null>(null);
   /** The open video's player; null on a photo, or on a video that can't play. */
@@ -225,12 +223,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
   const record = (ids: string[], fn: (list: PhotoTag[], id: string) => PhotoTag[], note: string, on?: string) => {
     const before = latest.current;
-    const after = tagging.edit(ids, fn);
+    const after = tagging.edit(ids, fn, focus);
     if (after === before) return null;
     latest.current = after;
     // The Count box is for one answer; left up, it would go unseen onto the next species.
     setCount(1);
-    undoFocus.current = [...undoFocus.current.slice(1 - UNDO_LIMIT), focus];
     setReceipt(note, 'done', on);
     return after;
   };
@@ -297,11 +294,10 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   };
 
   const undo = () => {
-    if (!tagging.canUndo) return;
-    tagging.undo();
-    const back = undoFocus.current.pop();
-    if (back !== undefined) moveTo(back);
-    setReceipt('Undone', 'undone', back === undefined ? undefined : photos[back].mediaID);
+    const back = tagging.undo();
+    if (back === undefined) return;
+    moveTo(back);
+    setReceipt('Undone', 'undone', photos[back].mediaID);
   };
 
   /** Keys pressed in the header, like the app menu, or in a dialog, aren't meant for the photo. */

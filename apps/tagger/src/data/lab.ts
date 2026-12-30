@@ -129,6 +129,7 @@ export async function loadLabCard(session: Session, owner: string, deploymentID:
     deployment,
     photos,
     tags: new Map(photos.flatMap((m) => (tags.has(m.mediaID) ? [[m.mediaID, tags.get(m.mediaID)!]] : []))),
+    stored: saved,
     own: false,
     imageUrl: bucketImages(lab.bucket, new Map(photos.map((m) => [m.mediaID, m.filePath]))),
     observations: withHelperTags(rows, helpers),

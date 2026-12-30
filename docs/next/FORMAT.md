@@ -557,7 +557,12 @@ other Camtrap DP readers still see every upload.
   - `media.csv` is keyed by `mediaID`. It's insert-only, except for the owner's
     `filePublic` rule above.
   - `observations.csv`: saving a photo's tags replaces every row with that
-    `mediaID`.
+    `mediaID`. A page may be older than the file, in another tab or on another
+    computer, so the Tagger first compares the stored tags with the ones each
+    edit was made on. Where they differ, the photo's rows and `filePublic` stay
+    as stored, and the person picks which tags are right. The other photos in
+    the save are written. A save of a helper's tags file (Lab tagging) does the
+    same, at each try.
 - **Row order on write:**
   - Deployments by `deploymentID`.
   - Media by `deploymentID`, then `timestamp`, then `mediaID`.

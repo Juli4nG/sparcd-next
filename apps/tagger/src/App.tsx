@@ -5,7 +5,7 @@ import { loadCard, loadSettings, type Card, type CardSummary } from './data/card
 import { readHelpers, type Helper } from './data/helpers';
 import { loadLabCard, readQueue } from './data/lab';
 import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareState } from './data/share';
-import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
+import { answered, saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
@@ -31,10 +31,17 @@ export function App() {
       return go();
     }
     setLeaving({ go, failed: false });
-    if (await saveEverything()) {
+    let end = await saveEverything();
+    while (end === 'asking') {
+      // Which tags are right is asked on the upload, so it stays open until then.
       setLeaving(null);
-      go();
-    } else setLeaving({ go, failed: true });
+      await answered();
+      setLeaving({ go, failed: false });
+      end = await saveEverything();
+    }
+    if (end === 'failed') return setLeaving({ go, failed: true });
+    setLeaving(null);
+    go();
   };
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
