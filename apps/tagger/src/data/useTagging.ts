@@ -44,6 +44,9 @@ export function useTagging(session: Session, about: About, card: Card) {
     const draft = Object.fromEntries(Object.entries(readDraft(key)).filter(([id]) => shown.has(id))) as Draft;
     const stored = card.stored ?? card.tags;
     const { tags, unsaved, conflicts } = restoreDraft(stored, draft, card.tags);
+    const waiting = new Set([...unsaved, ...conflicts.map((c) => c.id)]);
+    // Already stored: left here, one would count as unsaved again once someone takes its tags off elsewhere.
+    clearDraft(key, Object.fromEntries(Object.entries(draft).filter(([id]) => !waiting.has(id))));
     const edits = Object.fromEntries(unsaved.map((id) => [id, { ...draft[id], base: stored.get(id) ?? NONE }])) as Draft;
     return { tags, conflicts, draft: edits };
   });

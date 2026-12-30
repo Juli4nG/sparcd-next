@@ -177,7 +177,7 @@ async function humanNow(bucket: Bucket, deploymentID: string, code: string, some
 export type Guard = {
   /** Given the stored tags of every photo about to be saved, under the lock and before any write, names those to leave as stored. */
   check: (now: Map<string, PhotoTag[]>) => Set<string>;
-  /** The tags are stored, but for those of the photos in `refused`. */
+  /** The tags are stored, but for those of the photos in `refused`. The save may still fail on datapackage.json. */
   landed: (refused: string[]) => void;
 };
 
@@ -283,10 +283,13 @@ export async function saveTags(
   };
   await savePackage(
     session.bucket,
-    { ...rowChanges, observations: (o) => replaceObservations(o, saving, rows.filter((r) => saving.has(r.mediaID))) },
+    {
+      ...rowChanges,
+      observations: (o) => replaceObservations(o, saving, rows.filter((r) => saving.has(r.mediaID))),
+      stored: () => guard.landed([...theirs]),
+    },
     about,
   );
-  guard.landed([...theirs]);
   // Not awaited: the owner's copy never holds up or fails the helper's own save.
   if (card.share)
     void sendTags(session.bucket, session.code, card.share, (o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID));

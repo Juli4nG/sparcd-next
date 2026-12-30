@@ -60,6 +60,8 @@ export type Changes = {
   /** `observations` is observations.csv as read under the lock: the same rows this save's own observations change gets. */
   media?: (current: PackageRows['media'], observations: PackageRows['observations']) => PackageRows['media'];
   observations?: Change<'observations'>;
+  /** Called once the tables are stored, with only datapackage.json left to write. */
+  stored?: () => void;
 };
 
 /**
@@ -103,6 +105,7 @@ export function savePackage(bucket: Bucket, changes: Changes, about: About): Pro
     const changeMedia = changes.media;
     const media = await saveTable(bucket, 'media', changeMedia && ((m) => changeMedia(m, detach(tagged ?? []))), Promise.resolve(before));
     const observations = await saveTable(bucket, 'observations', changes.observations, Promise.resolve(tagged));
+    changes.stored?.();
     const datapackage = buildDatapackage({ name: bucket.name, ...about, deployments, observations });
     await bucket.putText('datapackage.json', json(datapackage));
     return { deployments, media, observations };

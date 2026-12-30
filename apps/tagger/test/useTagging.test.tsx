@@ -66,6 +66,37 @@ describe('an unsaved draft from an earlier visit', () => {
   const draft = (m: Media, entry: object) => localStorage.setItem(KEY, JSON.stringify({ [m.mediaID]: { at: AT, ...entry } }));
   const savedElsewhere = async (m: Media, ...tags: PhotoTag[]) => saveTags(ana, about, (await loadCard(ana, id))!, [m.mediaID], () => tags, () => '2026-11-20T09:00:00-07:00');
 
+  it('is gone once its tags are stored, though the save was cut short before datapackage.json', async () => {
+    const through = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
+      const req = new Request(input, init);
+      return req.method === 'PUT' && req.url.includes('datapackage.json') ? new Promise(() => {}) : through(req);
+    });
+    const page = await open();
+    tag(page, a, bobcat);
+    act(() => page.current.saveNow());
+    await waitFor(() => expect(readDraft(KEY)).toEqual({}));
+    expect([await stored(a), page.current.status]).toEqual([['Lynx rufus'], 'saving']);
+    tag(page, a, bobcat, coyote);
+    expect(readDraft(KEY)[a.mediaID].base).toEqual([bobcat]);
+  });
+
+  it('is dropped when an upload opens and its tags are stored already', async () => {
+    draft(a, { tags: [bobcat], base: [] });
+    await savedElsewhere(a, bobcat);
+    await open();
+    expect(readDraft(KEY)).toEqual({});
+  });
+
+  it('is no conflict when storage has what this browser was saving as it closed', async () => {
+    draft(a, { tags: [bobcat, coyote], base: [], sent: [bobcat] });
+    await savedElsewhere(a, bobcat);
+    const page = await open();
+    expect([page.current.conflicts, page.current.tags.get(a.mediaID)]).toEqual([[], [bobcat, coyote]]);
+    await save(page);
+    expect(await stored(a)).toEqual(['Lynx rufus', 'Canis latrans']);
+  });
+
   it('leaves a tag saved since on another computer as it is, until the person picks', async () => {
     // From before drafts kept what they were based on.
     draft(a, { tags: [coyote] });
