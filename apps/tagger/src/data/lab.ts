@@ -75,7 +75,7 @@ export async function readLabCards(session: Session, species: Species[]): Promis
   const cards = await limited(people, PEOPLE, async (by) => {
     try {
       const rows = await readPackageShown(by.bucket, session.admin);
-      const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin);
+      const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin, session.code);
       const left = new Map(labUploads(rows, helpers, session.code).map((u) => [u.deployment.deploymentID, summaryOf(u.deployment, u.photos, u.tags)]));
       return cardSummaries(rows)
         .filter((c) => c.photos > 0)
@@ -116,7 +116,7 @@ export async function loadLabCard(session: Session, owner: string, deploymentID:
   if (!lab) return null;
   const rows = await readPackageShown(lab.bucket, session.admin);
   const [helpers, saved] = await Promise.all([
-    helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID, session.admin),
+    helperObservations(lab.bucket, rows.media, species, rows.observations, deploymentID, session.admin, session.code),
     ownLabTags(lab, deploymentID, session.code),
   ]);
   const unsaved = new Set(Object.keys(readDraft(draftKey(session.code, deploymentID, owner))));
@@ -129,6 +129,7 @@ export async function loadLabCard(session: Session, owner: string, deploymentID:
     deployment,
     photos,
     tags: new Map(photos.flatMap((m) => (tags.has(m.mediaID) ? [[m.mediaID, tags.get(m.mediaID)!]] : []))),
+    stored: saved,
     own: false,
     imageUrl: bucketImages(lab.bucket, new Map(photos.map((m) => [m.mediaID, m.filePath]))),
     observations: withHelperTags(rows, helpers),

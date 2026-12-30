@@ -3,10 +3,13 @@ import { createPortal } from 'react-dom';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-let openDialogs = 0;
+/** The open dialogs, the one on top last. `back` is what had focus on the page before. */
+const open: { box: HTMLElement; back: HTMLElement | null }[] = [];
+
+const focusIn = (box: HTMLElement) => (box.querySelector<HTMLElement>('[data-autofocus]') ?? box.querySelector<HTMLElement>(FOCUSABLE))?.focus();
 
 /** True while any Dialog is open, wherever it was opened: a screen's shortcuts wait for it. */
-export const dialogOpen = () => openDialogs > 0;
+export const dialogOpen = () => open.length > 0;
 
 /** A modal card: keeps Tab inside, closes on Escape or a click outside, and gives focus back. Starts on `data-autofocus`, else the first control. */
 export function Dialog({ label, onClose, children, wide }: { label: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
@@ -14,31 +17,38 @@ export function Dialog({ label, onClose, children, wide }: { label: string; onCl
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    openDialogs++;
-    const previous = document.activeElement as HTMLElement | null;
-    (ref.current?.querySelector<HTMLElement>('[data-autofocus]') ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    const box = ref.current!;
+    const me = { box, back: document.activeElement as HTMLElement | null };
+    open.push(me);
+    focusIn(box);
     const onKey = (e: KeyboardEvent) => {
+      // Keys are for the dialog on top.
+      if (open[open.length - 1] !== me) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         close.current();
       }
-      if (e.key !== 'Tab' || !ref.current) return;
-      const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      if (e.key !== 'Tab') return;
+      const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)];
       const [first, last] = [items[0], items[items.length - 1]];
-      if (e.shiftKey && document.activeElement === first) {
+      const at = document.activeElement as HTMLElement;
+      // Focus on a heading, or on nothing here, counts as before the first control.
+      if (e.shiftKey ? at === first || !items.includes(at) : at === last || !box.contains(at)) {
         e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
+        (e.shiftKey ? last : first)?.focus();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
-      openDialogs--;
       window.removeEventListener('keydown', onKey, true);
-      previous?.focus();
+      const at = open.indexOf(me);
+      open.splice(at, 1);
+      const [above, below] = [open[at], open[at - 1]];
+      // One still open on top keeps focus, and gives it back to the page in this one's place.
+      if (above) above.back = me.back;
+      else if (below && !below.box.contains(me.back)) focusIn(below.box);
+      else me.back?.focus();
     };
   }, []);
   return createPortal(

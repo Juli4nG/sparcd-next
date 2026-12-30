@@ -219,16 +219,16 @@ describe('list filter labels', () => {
 });
 
 describe('date and elevation labels', () => {
-  it('name the photos with no location "No location set" among ranges', () => {
+  it('name sites with no range "No range", the photos with no location among them', () => {
     const f = (ranges: FilterState['ranges']) => ({ ...NO_FILTERS, ranges });
     expect(listKeys(both, 'ranges')).toEqual(['AA0', '']);
     expect(labels({ ranges: { hidden: [''] } }, both)[4]).toBe('Range: AA0');
-    expect(labels({ ranges: { hidden: ['AA0'] } }, both)[4]).toBe('Range: No location set');
+    expect(labels({ ranges: { hidden: ['AA0'] } }, both)[4]).toBe('Range: No range');
     expect(filterWords(both, f({ hidden: [''] }))).toBe('Range: AA0');
-    expect(filterWords(both, f({ hidden: ['AA0'] }))).toBe('Range: No location set');
+    expect(filterWords(both, f({ hidden: ['AA0'] }))).toBe('Range: No range');
   });
 
-  it('count ranges without "No location set"', () => {
+  it('count ranges without "No range"', () => {
     expect(section(both, NO_FILTERS, 'ranges')).toBe('All 1 range');
     const onlyBravo = modelOf(bravo);
     expect(listKeys(onlyBravo, 'ranges')).toEqual(['']);

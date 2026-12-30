@@ -13,6 +13,8 @@ export type Lab = { members: LabMember[]; lab: string; species: string; sites: s
 
 export type Lists = {
   lab: Lab;
+  /** Who reads, by person code. */
+  reader: string;
   people: Package[];
   /** Names of the people whose files couldn't be read. */
   failed: string[];
@@ -87,7 +89,7 @@ export async function readLists(session: Session, lab: Lab, had: (path: string) 
     failed,
     people.map((p) => [p.code, p.name, [...p.files].map(([key, { etag }]) => [key, etag]).sort(([a], [b]) => (a < b ? -1 : 1))]),
   ]);
-  return { lab, people, failed, unreached, version };
+  return { lab, reader: session.code, people, failed, unreached, version };
 }
 
 type Had = (path: string) => File | undefined;

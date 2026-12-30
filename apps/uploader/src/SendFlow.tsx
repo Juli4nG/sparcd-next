@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { S3Error, deploymentId, parseLab, parseSites, readRemovals, readTable, removedUploads, type Lab, type Session, type Site } from '@sparcd/bucket';
 import { Message, PawTrail, TAG_URL, useOnline, bigPrimary, bigSecondary, focusRing, quietLink } from '@sparcd/auth-ui';
 import { cardLine, rangeOf } from './cardLine';
@@ -77,14 +77,16 @@ export function SendFlow({ session, onSending, onSignIn }: { session: Session; o
       <Screen back="#" question="Choose the folder of photos">
         <CardPicker
           card={card}
-          onCard={setCard}
-          onNext={() => {
-            const guess = guessFromFolder(folderOf(card), [...settings.sites, ...settings.own]);
+          onCard={(files) => {
+            const guess = guessFromFolder(folderOf(files), [...settings.sites, ...settings.own]);
+            setCard(files);
             // A new folder starts from its own guesses, not the last folder's answers.
             setSite(guess.site);
             setGuessDate(guess.date);
             setDate(guess.date ?? daysAgo(0));
             setNotes('');
+          }}
+          onNext={() => {
             setDetails(deferred());
             setStarted(true);
             setStep('site');
@@ -233,6 +235,9 @@ function Screen({ question, back, onBack, folder, bar, children }: { question: s
   );
 }
 
+/** A double-click's second click lands on the next question, and isn't an answer to it. A key press counts no clicks. */
+const firstClick = (e: MouseEvent) => e.detail < 2;
+
 function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own: Site[]; chosen?: Site; onPick: (s: Site) => void; onAdd?: () => void }) {
   const [query, setQuery] = useState('');
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -258,7 +263,7 @@ function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own:
         {shown.map((s) => (
           <li key={s.locationID} className="border-b border-ruleSoft last:border-b-0">
             <button
-              onClick={() => onPick(s)}
+              onClick={(e) => firstClick(e) && onPick(s)}
               className={`w-full min-h-14 px-4 py-2 flex items-center gap-3 text-left text-lead ${
                 s.locationID === chosen?.locationID ? 'bg-mark text-ink' : 'text-ink hover:bg-paperHover'
               } ${focusRing} -outline-offset-[3px]`}
@@ -364,9 +369,12 @@ function NewSiteForm({ code, taken, onPick, onAdd }: { code: string; taken: Site
 
 function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onPick: (d: string) => void }) {
   const [other, setOther] = useState(date !== daysAgo(0) && date !== daysAgo(1) && date !== guess ? date : '');
-  const ok = /^\d{4}-\d{2}-\d{2}$/.test(other) && other <= daysAgo(0);
+  const [left, setLeft] = useState(false);
+  // A date field takes "26" as the year 0026. Typing 2026 passes through 0002 and 0020, so nothing is said until the field is left.
+  const early = !!other && other < '2000-01-01';
+  const ok = /^\d{4}-\d{2}-\d{2}$/.test(other) && !early && other <= daysAgo(0);
   const choice = (iso: string, label: string) => (
-    <button onClick={() => onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
+    <button onClick={(e) => firstClick(e) && onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
       <span>{label}</span>
       <span className="text-body font-[400] text-inkSoft">{longDay(iso)}</span>
     </button>
@@ -386,13 +394,19 @@ function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onP
           value={other}
           max={daysAgo(0)}
           onChange={(e) => setOther(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && ok && onPick(other)}
+          onBlur={() => setLeft(true)}
+          onKeyDown={(e) => e.key === 'Enter' && (ok ? onPick(other) : setLeft(true))}
+          aria-invalid={left && early}
+          aria-describedby="other-day-problem"
           className={`h-12 px-3 border border-rule bg-panel text-body text-ink ${focusRing}`}
         />
         <button disabled={!ok} onClick={() => onPick(other)} className={bigPrimary}>
           Next
         </button>
       </div>
+      <p id="other-day-problem" role="alert" className="text-body text-warn">
+        {left && early && `Type all four digits of the year, such as ${daysAgo(0).slice(0, 4)}.`}
+      </p>
     </div>
   );
 }

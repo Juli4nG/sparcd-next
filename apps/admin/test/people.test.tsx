@@ -17,6 +17,7 @@ const page = (loaded: { groups?: SiteGroup[] | null; labTagging?: boolean | null
       labTagging={loaded.labTagging === undefined ? false : loaded.labTagging}
       failed={loaded.failed ?? null}
       reload={async () => {}}
+      onChange={() => {}}
     />,
   );
 const button = (html: string, label: string) => new RegExp(`<button[^>]*>${label}</button>`).exec(html)?.[0] ?? '';

@@ -137,6 +137,11 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
     anchor.current ??= { at: from, base: new Set(selected) };
     onSelect(withRange(anchor.current.base, shown, anchor.current.at, to));
   };
+  /** Whole bursts, or everything: a Shift range after it adds to this, from where it started. */
+  const select = (next: Set<number>) => {
+    if (anchor.current) anchor.current.base = next;
+    onSelect(next);
+  };
   const press = (i: number, shift: boolean) => {
     if (!selected) return onPick(i);
     if (shift) return range(i, i);
@@ -301,14 +306,14 @@ export function PhotoGrid({ card, photos, tags, focus, filter, onFilter, nameOf,
             )}
           </span>
           <button
-            onClick={() => onSelect(withBursts(selected, starts, shown))}
+            onClick={() => select(withBursts(selected, starts, shown))}
             disabled={!selected.size}
             title="Adds the rest of each chosen photo's burst: the photos taken one after another, each within a minute of the one before"
             className={tool(false)}
           >
             Select whole burst
           </button>
-          <button onClick={() => onSelect(new Set(shown))} disabled={!shown.length} className={tool(false)}>
+          <button onClick={() => select(new Set(shown))} disabled={!shown.length} className={tool(false)}>
             Select all {shown.length.toLocaleString()}
           </button>
           <button onClick={() => onSelect(new Set())} disabled={!selected.size} className={tool(false)}>

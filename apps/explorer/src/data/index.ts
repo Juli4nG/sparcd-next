@@ -5,6 +5,7 @@ export { isSpecies, speciesNamer, type SpeciesName } from './species';
 export {
   NO_LOCATION_KEY,
   NO_LOCATION_NAME,
+  NO_RANGE_NAME,
   buildModel,
   NO_OLD,
   type OldCounts,

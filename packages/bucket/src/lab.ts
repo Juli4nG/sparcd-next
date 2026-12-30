@@ -123,7 +123,9 @@ async function dropBoxes(bucket: Reads, deploymentID?: string): Promise<TagsFile
  * rest is rebuilt from the owner's photo. For a photo one helper tagged in
  * several files, the later share wins, and lab tagging wins over a share unless
  * the share's tags are newer. Helpers come by code. Only the owner and an admin
- * may read shares; anyone else passes `shares` false.
+ * may read shares; anyone else passes `shares` false. `reader` is the code of
+ * whoever reads: the gate gives them their own lab tags whole even where they
+ * now see fewer of the photos, so that file has no limit on rows.
  */
 export async function helperObservations(
   bucket: Reads,
@@ -132,6 +134,7 @@ export async function helperObservations(
   observations: Observation[],
   deploymentID?: string,
   shares = true,
+  reader?: string,
 ): Promise<HelperTags[]> {
   if (!media.length) return [];
   const [shared, lab] = await Promise.all([shares ? dropBoxes(bucket, deploymentID) : [], labFiles(bucket, deploymentID)]);
@@ -155,7 +158,7 @@ export async function helperObservations(
     }
     const size = file.uploads.reduce((n, id) => n + (photosIn.get(id) ?? 0), 0);
     // Lines are counted before parsing: 5 MiB of tiny rows would otherwise build millions of row objects.
-    if (lines(text) > MAX_ROWS_PER_PHOTO * size + 1) return { file, rows: [] };
+    if (!(file.lab && file.code === reader) && lines(text) > MAX_ROWS_PER_PHOTO * size + 1) return { file, rows: [] };
     try {
       const rows = parseTable('observations', text).map((o) => ({
         ...o,
@@ -217,14 +220,25 @@ const SAVE_ATTEMPTS = 5;
  * Replaces one person's tags on the photos in `mediaIDs`, in their own tags
  * file in the owner's bucket. Their rows on other photos are kept as stored, so
  * two tabs or computers don't undo each other: a save that lost the race reads
- * the file again.
+ * the file again. `leave` gets the stored rows at each try, and names the photos to leave as they are.
  */
-export function saveLabTags(bucket: Bucket, deploymentID: string, code: string, mediaIDs: string[], rows: Observation[]): Promise<void> {
+export function saveLabTags(
+  bucket: Bucket,
+  deploymentID: string,
+  code: string,
+  mediaIDs: string[],
+  rows: Observation[],
+  leave: (stored: Observation[]) => Set<string> = () => new Set(),
+): Promise<void> {
   const key = labTagsKey(deploymentID, code);
   return exclusive(bucket, async () => {
     for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt++) {
       const stored = await bucket.getTagged(key);
-      const merged = replaceObservations(stored ? parseTable('observations', stored.text) : [], mediaIDs, rows);
+      const current = stored ? parseTable('observations', stored.text) : [];
+      const left = leave(current);
+      const ids = mediaIDs.filter((id) => !left.has(id));
+      if (!ids.length) return;
+      const merged = replaceObservations(current, ids, rows.filter((r) => !left.has(r.mediaID)));
       if (await bucket.putTextIf(key, serializeTable('observations', merged), stored?.etag ?? null)) return;
     }
     throw new S3Error(412, `${key} kept changing`);

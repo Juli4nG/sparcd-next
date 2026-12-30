@@ -23,6 +23,8 @@ import { discardBody, entityTag, readCapped } from './upstream.mjs';
 const ADMIN_OPS = new Set(['GetObject', 'HeadObject', 'ListObjectsV2', 'HeadBucket']);
 const DEPLOYMENTS = 'deployments.csv';
 const TABLES = new Set(['media.csv', 'observations.csv']);
+// What `table` keeps media.csv under with the rows that authorize no photo too.
+const WHOLE_MEDIA = 'media.csv, every row';
 const MEDIA_KEY = /^Media\/([0-9a-f]{64})\/([^/]+)$/;
 const MEDIA_ID = /^[0-9a-f]{64}$/;
 const DERIVED = new Set(['thumb.jpg', 'view.jpg']);
@@ -262,7 +264,8 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     tables.delete(bucket);
     tables.set(bucket, own);
     if (!entry) {
-      entry = { at: now(), size: 0, read: name === DEPLOYMENTS ? persist(() => readDeployments(upstream, bucket, name)) : readRows(upstream, bucket, name) };
+      entry = { at: now(), size: 0, read: name === DEPLOYMENTS ? persist(() => readDeployments(upstream, bucket, name))
+        : name === WHOLE_MEDIA ? readRows(upstream, bucket, 'media.csv', { whole: true }) : readRows(upstream, bucket, name) };
       own.set(name, entry);
       const kept = () => tables.get(bucket) === own && own.get(name) === entry;
       entry.read.then((got) => {
@@ -338,7 +341,10 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
     },
     /** The gate just saw this bucket's `key` written. */
     forget(bucket, key) {
-      if (key === 'media.csv') media.delete(bucket);
+      if (key === 'media.csv') {
+        media.delete(bucket);
+        drop(bucket, WHOLE_MEDIA);
+      }
       // Kept, so the next read skips the files that didn't change.
       if (LAB_TAGS_KEY.test(key) && helpers.has(bucket)) helpers.get(bucket).at = -Infinity;
       drop(bucket, key);
@@ -436,6 +442,7 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
       if (want.kind === 'deployments') return { allow: true, rebuilt: DEPLOYMENTS, uploads, deployments };
       if (want.kind === 'list') return { allow: true, rebuilt: TAGS_PREFIX, ...view, media };
       if (uploads && want.kind === 'table') return { allow: true, rebuilt: request.key, ...view, media };
+      if (request.key === 'media.csv' && withdrawsAny(helpers, person.code)) return { allow: true, rebuilt: request.key, ...view };
       return { allow: true };
     },
 
@@ -486,6 +493,11 @@ export function makeLabTagging({ upstream, people, settingsBucket, log = () => {
         // With none of its rows to show, to this caller there is no such file.
         return shown.length ? csvFile(rebuilt, toCsv([header, ...shown])) : undefined;
       }
+      if (rebuilt === 'media.csv' && !uploads) {
+        const stored = await table(bucket, WHOLE_MEDIA);
+        const body = stored && withheld(stored, (i) => withdrawn(helpers, code, stored.media[i], stored.deployments[i]));
+        return body && csvFile(rebuilt, body);
+      }
       const stored = rebuilt === DEPLOYMENTS && deployments !== undefined ? deployments : await table(bucket, rebuilt);
       if (!stored) return stored;
       const { tagging, decimals, sites } = await settings();
@@ -529,6 +541,25 @@ function sees({ uploads, range, helpers, code }, photos, id) {
  */
 const withdrawn = ({ humans, unread }, code, id, deploymentID) => others(humans.get(deploymentID)?.get(id), code) || others(unread.get(deploymentID), code);
 const others = (codes, code) => codes !== undefined && (codes.size > 1 || !codes.has(code));
+
+/** Whether helpers' tags files withdraw any photo from `code`. */
+const withdrawsAny = ({ humans, unread }, code) =>
+  some(unread.values(), (codes) => others(codes, code)) || some(humans.values(), (photos) => some(photos.values(), (codes) => others(codes, code)));
+
+/**
+ * media.csv with the rows `hides` is true of marked not public, as the owner's own Human tag marks them, so the photos
+ * still count in their upload but nobody is asked to tag them. Null for a file without `filePublic`.
+ */
+function withheld({ header, lines }, hides) {
+  const at = csvRows(header)[0].indexOf('filePublic');
+  if (at < 0) return null;
+  return header + lines.map((line, i) => {
+    if (!hides(i)) return line;
+    const [row] = csvRows(line);
+    row[at] = 'false';
+    return csvLine(row);
+  }).join('');
+}
 
 function some(values, test) {
   for (const value of values) if (test(value)) return true;
@@ -844,19 +875,19 @@ const isPublic = (row, at, mediaID) => row[at.filePublic] === 'true' && MEDIA_KE
  * media, size }`, with each line's deploymentID, day (dayOf) and photo at the
  * same place: the day of a photo's `timestamp` or an observation's
  * `eventStart`, the photo as packed, or '' for an observation on none.
- * media.csv keeps only the rows that authorize a photo (readMedia). Null for a
- * file over the cap, one that does not parse or lacks a column this depends
- * on, or a media.csv with a photo in two public rows; undefined when there is
- * none.
+ * media.csv keeps only the rows that authorize a photo (readMedia), or with
+ * `whole` every row, without their days. Null for a file over the cap, one that
+ * does not parse or lacks a column this depends on, or, but for `whole`, a
+ * media.csv with a photo in two public rows; undefined when there is none.
  */
-async function readRows(upstream, bucket, name) {
+async function readRows(upstream, bucket, name, { whole = false } = {}) {
   const res = await upstream.send(upstream.url(bucket, name));
   if (!res.ok) {
     await discardBody(res);
     if (res.status === 404) return undefined;
     throw new Error(`GET ${bucket}/${name} → ${res.status}`);
   }
-  const isMedia = name === 'media.csv';
+  const isMedia = name === 'media.csv' && !whole;
   const needed = isMedia ? ['mediaID', 'deploymentID', 'filePath', 'filePublic'] : ['deploymentID', 'mediaID'];
   let header = null;
   let at = null;

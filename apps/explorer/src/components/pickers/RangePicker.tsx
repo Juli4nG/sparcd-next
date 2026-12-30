@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { NO_LOCATION_NAME, listKeys, locationKeyOf, only, tick } from '@/data';
+import { NO_RANGE_NAME, listKeys, locationKeyOf, only, tick } from '@/data';
 import { useView } from '@/lib/useView';
 import { useStore } from '@/store';
 import { ListPicker, useWithout } from './shared';
@@ -27,8 +27,8 @@ export function RangePicker() {
         const n = locations.get(range)?.size ?? 0;
         return {
           key: range,
-          name: range || NO_LOCATION_NAME,
-          title: range || NO_LOCATION_NAME,
+          name: range || NO_RANGE_NAME,
+          title: range || NO_RANGE_NAME,
           count: `${n} loc.`,
           zero: n === 0,
           ticked: !off.has(range),

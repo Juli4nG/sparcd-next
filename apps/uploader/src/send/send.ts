@@ -1,5 +1,6 @@
 import {
   S3Error,
+  isShared,
   mergeMedia,
   readRemovals,
   readTable,
@@ -80,9 +81,9 @@ export type Outcome = {
   total: number;
   /**
    * Photos whose row is in another upload, or was in this one before; `site` is its location name, and `removed` is set when
-   * an admin removed that upload. They keep that upload.
+   * an admin removed that upload, `shared` when it is a copy from a share link. They keep that upload.
    */
-  alreadySaved: { deploymentID: string; site: string; names: string[]; removed?: boolean }[];
+  alreadySaved: { deploymentID: string; site: string; names: string[]; removed?: boolean; shared?: boolean }[];
   /** Second copies of a photo on this card; the first copy is the one stored. */
   copies: string[];
   /** Files that didn't upload. A photo's copies share its reason. */
@@ -198,6 +199,10 @@ export async function sendCard(job: Job): Promise<Outcome> {
   const shards = await openShards(session);
   const pool = createPool();
   job.signal.addEventListener('abort', pool.close);
+  /** How often the internet has gone during this run. */
+  let outages = 0;
+  const lost = () => void outages++;
+  window.addEventListener('offline', lost);
   const t0 = performance.now();
   try {
     const failed: Failure[] = [];
@@ -290,6 +295,8 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const notTried: Photo[] = [];
     /** Uploads one photo, or says why it can't go while the rest still can. */
     const tryPhoto = async (photo: Photo, missing: (keyof PhotoKeys)[]): Promise<'stored' | Reason> => {
+      const online = navigator.onLine;
+      const before = outages;
       try {
         await putPhoto(shards, photo, missing, pool);
         return 'stored';
@@ -301,8 +308,9 @@ export async function sendCard(job: Job): Promise<Outcome> {
         if (unanswered(err) && (await isStored(photo)) === true) return 'stored';
         halted = true;
         // Otherwise starting the run again carries on sooner: before the answers are in, finishing would
-        // wait for them, and offline, uploading starts again by itself once the internet is back.
-        if (unanswered(err) && details && navigator.onLine) return 'connection';
+        // wait for them, and after an outage, uploading starts again by itself once the internet is back.
+        // It may be back already: the photo's tries and the look in storage can outlast the outage.
+        if (unanswered(err) && details && online && navigator.onLine && outages === before) return 'connection';
         throw new PhotoError(photo.path, err);
       }
     };
@@ -388,6 +396,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
     // Only for what the Done screen says: the photos are saved whether or not this can be read.
     const removed = removedUploads(await readRemovals(session.bucket).catch(() => []));
+    const shared = new Set(saved?.deployments.filter(isShared).map((d) => d.deploymentID));
     const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));
     const alreadySaved = new Map<string, string[]>();
     const copies: string[] = [];
@@ -400,7 +409,13 @@ export async function sendCard(job: Job): Promise<Outcome> {
     }
     return {
       total,
-      alreadySaved: [...alreadySaved].map(([id, names]) => ({ deploymentID: id, site: siteOf.get(id) ?? id, names, ...(removed.has(id) && { removed: true }) })),
+      alreadySaved: [...alreadySaved].map(([id, names]) => ({
+        deploymentID: id,
+        site: siteOf.get(id) ?? id,
+        names,
+        ...(removed.has(id) && { removed: true }),
+        ...(shared.has(id) && { shared: true }),
+      })),
       copies,
       failed,
       deploymentID,
@@ -410,6 +425,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
     };
   } finally {
     early = false;
+    window.removeEventListener('offline', lost);
     pool.close();
   }
 }

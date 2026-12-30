@@ -13,6 +13,10 @@
 - A view-only login's settings listing names `sites.csv` even while `access/sites.csv` can't be read and its GET is refused; leave it out then.
 - A listing of one's own bucket goes upstream as asked, so it can list or group keys the gate's path guard refuses to GET; drop them from it.
 
+## Deferred from share links
+
+- A photo tagged through a share link can't be uploaded by the helper later: its row keeps it out (FORMAT.md, Resume), and the Done screen says it is in an upload someone shared. Undecided: moving it to their own upload would send no tags of theirs back to the owner any more, would count the photo in two packages, and could make public one the owner has since tagged Human.
+
 ## Deferred from Taggers, site grants and dates
 
 - The Explorer and the Tagger don't say that a person with dates sees only photos taken in them; show the range where the data is.

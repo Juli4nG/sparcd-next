@@ -97,9 +97,13 @@ export function checkNoCoordinates(model: Model): NoCoordinatesCheck[] {
  * a location whose photos seem to stop early in one person.
  */
 export function checkSharedLocations(model: Model): SharedLocationCheck[] {
+  const { length, site, day } = model.photos;
+  // An upload whose photos haven't arrived has a site here already.
+  const withPhotos = new Uint8Array(model.sites.length);
+  for (let i = 0; i < length; i++) withPhotos[site[i]] = 1;
   const byKey = new Map<string, { ids: Set<string>; spans: Map<number, { first: number; last: number }> }>();
-  const spans = model.sites.map((s) => {
-    if (s.noLocation) return;
+  const spans = model.sites.map((s, i) => {
+    if (s.noLocation || !withPhotos[i]) return;
     let entry = byKey.get(s.groupKey);
     if (!entry) byKey.set(s.groupKey, (entry = { ids: new Set(), spans: new Map() }));
     entry.ids.add(s.displayId);
@@ -107,7 +111,6 @@ export function checkSharedLocations(model: Model): SharedLocationCheck[] {
     if (!span) entry.spans.set(s.person, (span = { first: Infinity, last: -Infinity }));
     return span;
   });
-  const { length, site, day } = model.photos;
   for (let i = 0; i < length; i++) {
     const span = spans[site[i]];
     if (!span || day[i] === NO_DAY) continue;

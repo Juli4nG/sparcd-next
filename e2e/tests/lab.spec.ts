@@ -124,6 +124,46 @@ test("a photo Lea tags Human leaves Gus's Home by itself", async () => {
   await expect(leasRow().filter({ hasText: 'You tagged 2 here' })).toContainText('Done');
 });
 
+test("a photo one helper tagged Human isn't left for the next, whose counts leave it out, and is still its finder's to undo", async ({ browser }) => {
+  test.setTimeout(2 * SETTLES);
+  const pages = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
+  const [hoa, fin, tess] = pages;
+  for (const page of pages) await page.context().route(SPECIES_PICTURES, (route) => route.abort());
+  const theirs = await makeFolder(hoa, 'owl-canyon', 3, 12);
+  const list = `/tag/#list=everyone&by=${person('humanOwner').code}`;
+  try {
+    await uploadFolder(hoa, 'humanOwner', theirs);
+    await fin.goto(list);
+    await signIn(fin, 'finder');
+    await fin.getByTestId('lab-row').getByRole('link').click();
+    await tagFromFilter(fin, 1, 'Human');
+    await expect(fin.locator('[data-save-status]')).toHaveText('Saved ✓');
+
+    await tess.goto(list);
+    await signIn(tess, 'nextHelper');
+    const row = tess.getByTestId('lab-row');
+    await expect(row).toContainText('2 left');
+    await row.getByRole('link').click();
+    await expect(tess.getByTestId('progress')).toContainText('0 / 2 tagged');
+    await tagFromFilter(tess, 1, 'Bobcat');
+    await tagFromFilter(tess, 2, 'Bobcat');
+    await expect(tess.locator('[data-save-status]')).toHaveText('Saved ✓');
+    await tess.goto(list);
+    await tess.reload();
+    await expect(tess.getByText('All photos are tagged.')).toBeVisible();
+
+    // The finder takes the tag back, and the next helper gets the photo.
+    await fin.keyboard.press('Control+z');
+    await expect(fin.getByTestId('progress')).toContainText('0 / 3 tagged');
+    await expect(fin.locator('[data-save-status]')).toHaveText('Saved ✓');
+    await tess.reload();
+    await expect(row).toContainText('1 left');
+  } finally {
+    for (const page of pages) await page.context().close();
+    rmSync(dirname(theirs.dir), { recursive: true, force: true });
+  }
+});
+
 test("with lab tagging off, an admin still tags in Lea's new upload", async ({ browser }) => {
   test.setTimeout(3 * SETTLES);
   await labTagging(false);

@@ -120,6 +120,19 @@ describe('data checks', () => {
     expect(checkSharedLocations(modelOf(a))).toEqual([]);
   });
 
+  it('leave a person with no photos at a location out of its check, and keep one with no dated photos', () => {
+    const at = (name: string, code: string, ...taken: string[]) =>
+      person(name, code).upload('u1', {
+        deployments: [deployment('SR07', 'Spring', 12.5, -100.25)],
+        media: taken.map((t, i) => media('u1', `${i}.jpg`, 'SR07', t)),
+      });
+    const a = at('A', 'aaa', '2023-01-05T10:00:00');
+    expect(checkSharedLocations(modelOf([a, at('B', 'bbb')]))).toEqual([]);
+    expect(checkSharedLocations(modelOf([a, at('B', 'bbb'), at('C', 'ccc', '')]))).toMatchObject([
+      { spans: [{ person: 0, first: '2023-01-05' }, { person: 2, first: null, last: null }] },
+    ]);
+  });
+
   it('find timestamps that do not parse, per upload', () => {
     const model = modelOf(
       clean().upload('u2', {

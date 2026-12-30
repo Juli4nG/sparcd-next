@@ -311,6 +311,23 @@ describe('a share that ends', () => {
     expect(shareState(card.share)).toBe('live');
   });
 
+  it('sends the tags once more after a refusal, with no other save, and once only', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { drops } = await refusedWith('ned', refusal(), 1);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await vi.waitFor(async () => expect((await readHelpers(ana.bucket, [a, b], [], [], id)).get(id)!.find((h) => h.code === 'ned')?.tags.size).toBe(1));
+      const never = await refusedWith('ola', new TypeError('Failed to fetch'));
+      await vi.advanceTimersByTimeAsync(31_000);
+      await vi.waitFor(() => expect(never.drops).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(never.drops).toHaveBeenCalledTimes(2);
+      expect(drops).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("isn't over when the gate finds the helper's tags too big: it says so, until a later save gets through", async () => {
     // The gate's words now, and before it took 20 MiB from a share.
     for (const text of ['a tags file is at most 20 MiB', 'a tags file is at most 5 MiB for a share, 20 MiB for lab tagging']) {

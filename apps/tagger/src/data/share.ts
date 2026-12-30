@@ -13,7 +13,6 @@ import {
   type Bucket,
   type Deployment,
   type Media,
-  type Observation,
   type PackageRows,
   type Session,
 } from '@sparcd/bucket';
@@ -200,25 +199,33 @@ const refusals = new Map<string, { first: number; last: number }>();
 /** Shares whose last file of this helper's tags the gate found too big. */
 const tooBig = new Set<string>();
 const listeners = new Set<() => void>();
+/** The second try waiting for each share whose last send failed. */
+const retries = new Map<string, ReturnType<typeof setTimeout>>();
 
 /**
- * Sends the helper's rows for a share's photos to the owner, one file at a time
- * across this browser's tabs. The rows are read as each send starts, so the last
- * file sent has every tab's tags; `ofShare` picks them out of the helper's own. A failure is dropped: every save sends the whole file again.
+ * Sends the helper's rows for a share to the owner, one file at a time across
+ * this browser's tabs. The rows are read as each send starts, so the last file
+ * sent has every tab's tags. A send that fails goes once more, past the gate's
+ * cache; after that, the next save or opening of the link sends the whole file.
  */
-export function sendTags(bucket: Bucket, code: string, share: { bucket: string; id: string }, ofShare: (o: Observation) => boolean): Promise<void> {
+export function sendTags(bucket: Bucket, code: string, share: { bucket: string; id: string }, again = true): Promise<void> {
+  clearTimeout(retries.get(share.id));
+  retries.delete(share.id);
   outbox = outbox.then(async () => {
     const owner = bucket.other(share.bucket);
     try {
       await exclusive(owner, async () => {
         const { observations } = await readPackageCached(bucket);
-        await owner.putText(dropKey(share.id, code), serializeTable('observations', observations.filter(ofShare)));
+        await owner.putText(dropKey(share.id, code), serializeTable('observations', observations.filter((o) => o.deploymentID === `${share.id}-1`)));
       });
       const [was, big] = [refusals.delete(share.id), tooBig.delete(share.id)];
       if (was || big) listeners.forEach((l) => l());
     } catch (err) {
-      if (!(err instanceof S3Error && err.status === 403)) return;
-      if (err.message.includes('a tags file is at most')) tooBig.add(share.id);
+      const refused = err instanceof S3Error && err.status === 403;
+      const big = refused && err.message.includes('a tags file is at most');
+      if (again && !big) retries.set(share.id, setTimeout(() => void sendTags(bucket, code, share, false), GATE_CACHE + 1000));
+      if (!refused) return;
+      if (big) tooBig.add(share.id);
       else {
         const now = Date.now();
         refusals.set(share.id, { first: refusals.get(share.id)?.first ?? now, last: now });

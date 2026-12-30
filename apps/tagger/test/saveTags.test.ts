@@ -63,4 +63,12 @@ describe('saving tags on a shared card', () => {
     expect(rows.map((o) => [o.observationID.slice(64), o.classifiedBy])).toEqual([['-ana-1', 'ben'], ['-ana-2', 'ana']]);
     expect(tagsFromRows(rows).get(mine.mediaID)).toEqual([deer, fox]);
   });
+
+  it("writes the photo's time as stored now, not as the page read it before a correction", async () => {
+    const corrected = '2026-11-01T23:00:00-07:00';
+    await savePackage(session.bucket, { media: (m) => m.map((x) => (x.mediaID === mine.mediaID ? { ...x, timestamp: corrected } : x)), observations: () => [] }, about);
+    await saveTags(session, about, card({ photos: [mine] }), [mine.mediaID], () => human, () => '2026-11-19T09:00:00-07:00');
+    const rows = (await readPackage(session.bucket)).observations;
+    expect(rows.map((o) => [o.eventStart, o.eventEnd])).toEqual([[corrected, corrected]]);
+  });
 });

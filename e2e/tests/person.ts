@@ -11,6 +11,16 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * and `labAdmin` tags there with lab tagging off; `oldReader` adds old SPARC'd data in the Explorer. `areaOwner` uploads at
  * two sites in different areas, where `tagger` is given one site and `partner` the other's area. `cutShort` has uploads cut
  * short, which `coordinator`, an admin, sees. `clerk`, an admin, removes an upload of `remover`'s and brings it back.
+ * `noRange` uploads at a site with no area.
+ * `neighbor` has photos at the site where `starter`'s upload has none yet, which `overseer`, an admin, sees.
+ * `dropout` loses the connection, and `commuter` for a moment, during an upload.
+ * `dater` types the day of an upload, and `burster` uploads photos taken in one second.
+ * `answerer` answers the Uploader's questions.
+ * `manager`, an admin, changes `dated`, and `relogger`, one too, makes herself a new password.
+ * `twoPages` tags one upload from two tabs and two computers, and `hurried`
+ * closes the page while it saves. `filmer` has uploads of photos and videos.
+ * `sharer` shares uploads of different days with `sharee`. `humanOwner` uploads in the lab, where `finder` tags a photo
+ * Human and `nextHelper` tags the rest. `dayOwner` uploads at the site `narrowed` tags, whose grant later gets dates.
  */
 export const PEOPLE = {
   tester: ['e2e', 'E2E Tester'],
@@ -32,8 +42,30 @@ export const PEOPLE = {
   coordinator: ['crd', 'Cora'],
   remover: ['rmv', 'Rio'],
   clerk: ['clk', 'Rae'],
+  noRange: ['nor', 'Nora'],
+  neighbor: ['nei', 'Neil'],
+  starter: ['sta', 'Stan'],
+  overseer: ['ove', 'Olive'],
+  dropout: ['dro', 'Drew'],
+  commuter: ['com', 'Cam'],
+  dater: ['day', 'Dale'],
+  answerer: ['ans', 'Ansel'],
+  burster: ['bea', 'Bea'],
+  manager: ['mia', 'Mia'],
+  relogger: ['lou', 'Lou'],
+  dated: ['dot', 'Dot', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
+  twoPages: ['two', 'Tova'],
+  hurried: ['hur', 'Hugo'],
+  filmer: ['flm', 'Fay'],
   tagger: ['tam', 'Tam', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
   partner: ['pat', 'Pat', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
+  sharer: ['sia', 'Sia'],
+  sharee: ['sam', 'Sam'],
+  humanOwner: ['hoa', 'Hoa'],
+  finder: ['fin', 'Fin'],
+  nextHelper: ['tes', 'Tess'],
+  dayOwner: ['dov', 'Dov'],
+  narrowed: ['nat', 'Nat', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
 } as const satisfies Record<string, readonly [string, string, Grant?]>;
 
 export type Role = keyof typeof PEOPLE;

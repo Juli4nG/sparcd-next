@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { taggable, type Media, type Species } from '@sparcd/bucket';
 import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
@@ -26,7 +26,6 @@ import { batchCounts, batchTag, burstEvent, burstStarts } from './select';
 import './simple.css';
 
 const STRIP = 9;
-const UNDO_LIMIT = 50;
 const NONE: PhotoTag[] = [];
 const NO_HELPERS: Helper[] = [];
 /** A new photo takes tags only once it shows, and not sooner than this: a second click meant for the last photo lands on nothing. */
@@ -77,6 +76,12 @@ export function SimpleTag(props: Props) {
   const keys = useKeys(useMemo(() => taggable(props.species), [props.species]), props.savedKeys);
   return <Screen {...props} keys={keys} />;
 }
+
+/** The button at `el`, or the checkbox: a click on its label focuses it. */
+const pressed = (el: Element) => el.closest('button') ?? el.closest('label')?.querySelector('input[type=checkbox]') ?? null;
+
+/** Ctrl+Z, but not with Shift: that is Redo elsewhere, which there is none of here. */
+const undoes = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
 
 /** "Next photo after tagging", remembered on this computer. */
 function useMoveOn(): [boolean, (on: boolean) => void] {
@@ -138,10 +143,16 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const [count, setCount] = useState(1);
   const [loaded, setLoaded] = useState<string>();
   const [settled, setSettled] = useState<string>();
-  /** The last change, said under the photo; `on` is the one photo it was about, and it shows only there. */
-  const [receipt, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number; on?: string } | null>(null);
-  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done', on?: string) =>
-    setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1, on }));
+  /** The last change, said under the photo; `on` is the one photo it was about, and it shows only there. `left` is the tags it left. */
+  const [last, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number; on?: string; left?: Map<string, PhotoTag[]> } | null>(null);
+  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done', on?: string, left?: Map<string, PhotoTag[]>) =>
+    setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1, on, left }));
+  // A save found newer tags on one of its photos: it isn't what was done any more, nor what Undo takes back, whatever the person picks.
+  const outdated = !!last?.left && [...last.left].some(([id, list]) => tags.get(id) !== list);
+  useEffect(() => {
+    if (outdated) setReceiptState(null);
+  }, [outdated]);
+  const receipt = outdated ? null : last;
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
   const [selected, setSelected] = useState<Set<number> | null>(null);
@@ -159,9 +170,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
-  const undoFocus = useRef<number[]>([]);
-  /** The button last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
+  /** The button or checkbox last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
   const clicked = useRef<Element | null>(null);
+  /** The button to the next upload while it has the focus it was given, until Tab. */
+  const given = useRef<Element | null>(null);
+  const onNextShown = useCallback((el: HTMLButtonElement | null) => void (given.current = el), []);
   /** The open video's player; null on a photo, or on a video that can't play. */
   const player = useRef<VideoHandle>(null);
   const latest = useRef(tags);
@@ -225,13 +238,12 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   /** One undo step, whether or not the photo has shown: `change` is for answers about the photo on screen. */
   const record = (ids: string[], fn: (list: PhotoTag[], id: string) => PhotoTag[], note: string, on?: string) => {
     const before = latest.current;
-    const after = tagging.edit(ids, fn);
+    const after = tagging.edit(ids, fn, focus);
     if (after === before) return null;
     latest.current = after;
     // The Count box is for one answer; left up, it would go unseen onto the next species.
     setCount(1);
-    undoFocus.current = [...undoFocus.current.slice(1 - UNDO_LIMIT), focus];
-    setReceipt(note, 'done', on);
+    setReceipt(note, 'done', on, new Map(ids.map((id) => [id, after.get(id) ?? NONE])));
     return after;
   };
 
@@ -297,11 +309,10 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   };
 
   const undo = () => {
-    if (!tagging.canUndo) return;
-    tagging.undo();
-    const back = undoFocus.current.pop();
-    if (back !== undefined) moveTo(back);
-    setReceipt('Undone', 'undone', back === undefined ? undefined : photos[back].mediaID);
+    const back = tagging.undo();
+    if (back === undefined) return;
+    moveTo(back);
+    setReceipt('Undone', 'undone', photos[back].mediaID);
   };
 
   /** Keys pressed in the header, like the app menu, or in a dialog, aren't meant for the photo. */
@@ -315,13 +326,13 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     // Tab moves focus by keyboard wherever it goes next, so Space and Enter work on what it reaches.
-    if (e.key === 'Tab') clicked.current = null;
+    if (e.key === 'Tab') clicked.current = given.current = null;
     if (elsewhere(e)) return;
     if (grid) {
       if (e.key === 'Escape') {
         if (selected) setSelected(null);
         else setGrid(false);
-      } else if ((selected || receipt) && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+      } else if ((selected || receipt) && undoes(e)) {
         e.preventDefault();
         undo();
       }
@@ -329,18 +340,19 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     }
     if (inField(e)) return;
     // Space meant to play a video would otherwise press the button clicked last: the next photo or a species, tagging
-    // the video unseen and moving past it. A button reached with Tab still takes Space and Enter.
+    // the video unseen and moving past it; or the button to the next upload, leaving this one and its Undo. A button
+    // reached with Tab still takes Space and Enter.
     const fromClick = e.target === document.body || (!!clicked.current && e.target === clicked.current);
-    if (e.key === ' ' && player.current && fromClick) {
+    if (e.key === ' ' && player.current && (fromClick || e.target === given.current)) {
       e.preventDefault();
       player.current.toggle();
       return;
     }
-    if ((e.key === ' ' || e.key === 'Enter') && fromClick && e.target !== document.body) {
+    if ((e.key === ' ' || e.key === 'Enter') && fromClick && e.target instanceof HTMLButtonElement) {
       e.preventDefault();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+    if (undoes(e)) {
       e.preventDefault();
       return undo();
     }
@@ -469,7 +481,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   );
 
   return (
-    <div ref={screen} onPointerDownCapture={(e) => (clicked.current = (e.target as Element).closest('button'))} className="h-full flex flex-col min-h-0">
+    <div ref={screen} onPointerDownCapture={(e) => (clicked.current = pressed(e.target as Element))} className="h-full flex flex-col min-h-0">
       {!bare && (
         <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
           <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
@@ -604,7 +616,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                 <div className="flex flex-col items-start gap-3 min-[900px]:pt-3">
                   <p className="text-body font-[600] text-ok">{shortLine(card.deployment)} is done.</p>
                   {/* Focus, so Enter goes on; it doesn't go on by itself, since Undo works only within this upload. */}
-                  <button autoFocus onClick={queue.onNext} className={bigPrimary}>
+                  <button ref={onNextShown} autoFocus onClick={queue.onNext} className={bigPrimary}>
                     Next: {queue.next} →
                   </button>
                 </div>

@@ -4,8 +4,8 @@ import { loadConfig, type About, type Session, type Species } from '@sparcd/buck
 import { loadCard, loadSettings, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
 import { loadLabCard, readQueue } from './data/lab';
-import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareState } from './data/share';
-import { saveEverything, unsavedEdits, useTagging } from './data/useTagging';
+import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, sendTags, useShareState } from './data/share';
+import { answered, asking, saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
 import { usePanelSide } from './panelSide';
@@ -23,18 +23,27 @@ export function App() {
   const [route, setRoute] = useState(() => routeOf(location.hash));
   const [leaving, setLeaving] = useState<{ go: () => void; failed: boolean } | null>(null);
 
-  /** Leaving an upload waits for its tags to save; if they can't, the person decides. */
+  const leaves = useRef(0);
+
+  /** Leaving an upload waits for its tags to save; if they can't, the person decides. Asked to leave twice, it goes where the last one says. */
   const leave = async (go: () => void) => {
-    if (!unsavedEdits()) {
-      // A Not saved prompt from an earlier try, whose edits have saved since, goes too.
-      setLeaving(null);
-      return go();
+    const me = ++leaves.current;
+    while (asking() || unsavedEdits()) {
+      let failed = false;
+      if (asking()) {
+        // Which tags are right is asked on the upload, so it stays open until then.
+        setLeaving(null);
+        await answered();
+      } else {
+        setLeaving({ go, failed: false });
+        failed = (await saveEverything()) === 'failed';
+      }
+      if (me !== leaves.current) return;
+      if (failed) return setLeaving({ go, failed });
     }
-    setLeaving({ go, failed: false });
-    if (await saveEverything()) {
-      setLeaving(null);
-      go();
-    } else setLeaving({ go, failed: true });
+    // A Not saved prompt from an earlier try, whose edits have saved since, goes too.
+    setLeaving(null);
+    go();
   };
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
@@ -230,6 +239,8 @@ function SharePage({ session, url, back }: { session: Session; url: string; back
         ([settings, card, keys]) => {
           rememberLink(card.share.id, url, card.share.by, session.code, card.photos.length);
           setState({ ...settings, card, keys });
+          // The last send may have failed, or stopped as the page closed, and someone who is done makes no other save.
+          if (card.tags.size) void sendTags(session.bucket, session.code, card.share);
         },
         (err) => setState(err instanceof LinkGone ? { refused: BROKEN_LINK } : err instanceof NothingToTag ? { refused: err.message } : 'failed'),
       );

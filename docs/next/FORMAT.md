@@ -168,7 +168,8 @@ A volunteer can also add a site of their own in the Uploader:
 
 - `observationType` is optional and defaults to `animal`. `Homo sapiens` is
   `human`, the "Unknown" entry is `unknown`, and "Ghost" (a false trigger) is
-  `blank`.
+  `blank`. At most one entry is `unknown` and one `blank`, expired ones
+  included, since their tags carry no name; Admin refuses a second.
 - `scientificName` is the species key. Values are trimmed. Tags name a species
   by it, so Admin doesn't change it once the species is on the list.
 - `keyBinding` is one character, `Shift` or null. The Tagger takes a letter, in
@@ -351,6 +352,9 @@ The Uploader fills:
     observations or files under `tags/<deploymentID>/` and isn't the only row
     in the file; when storage can't say, it stays. A row without the tag is
     only ever widened.
+- `deploymentComments`, the volunteer's notes. Notes given with a later upload
+  to the same deployment go on a new line under the ones it has, unless they're
+  already there.
 
 The rest are empty.
 
@@ -379,7 +383,9 @@ When the owner records a `human` observation on their own photo, the Tagger sets
 observation remains. Shares include only `filePublic = true` photos.
 
 The Uploader accepts photos (`.jpg` and `.jpeg`) and videos (`.mp4` and
-`.mov`), in any case. Other files on the card are ignored. A file over 256 MiB
+`.mov`), in any case. Other files on the card are ignored, and so is
+anything in a hidden folder on it (one whose name starts with a dot, such as
+`.Trashes`) or in `$RECYCLE.BIN`. A file over 256 MiB
 is left out and the volunteer is told.
 
 ### observations.csv (28 columns)
@@ -550,13 +556,19 @@ other Camtrap DP readers still see every upload.
 - **Merge rules:**
   - `deployments.csv` is keyed by `deploymentID`. The Uploader widens an
     existing row's `deploymentStart` and `deploymentEnd`, sets its `uploading:`
-    tag, and keeps its other values; an upload's last save sets the dates and
+    tag, adds new notes to its `deploymentComments`, and keeps its other
+    values; an upload's last save sets the dates and
     tag as `deploymentTags` above says. Copied rows (see sharing) are only
     inserted when absent.
   - `media.csv` is keyed by `mediaID`. It's insert-only, except for the owner's
     `filePublic` rule above.
   - `observations.csv`: saving a photo's tags replaces every row with that
-    `mediaID`.
+    `mediaID`. A page may be older than the file, in another tab or on another
+    computer, so the Tagger first compares the stored tags with the ones each
+    edit was made on. Where they differ, the photo's rows and `filePublic` stay
+    as stored, and the person picks which tags are right. The other photos in
+    the save are written. A save of a helper's tags file (Lab tagging) does the
+    same, at each try.
 - **Row order on write:**
   - Deployments by `deploymentID`.
   - Media by `deploymentID`, then `timestamp`, then `mediaID`.
@@ -669,8 +681,10 @@ The owner's bucket holds one drop box file per helper per share:
 - It holds the `observations.csv` header and the helper's current rows for
   that share's photos, with the share's deploymentIDs (`<share id>-<n>`).
 - The helper's Tagger rewrites the whole file after each save of their own
-  package. A failed write never fails that save, and the next one heals it.
-  Tabs of one browser take turns, and each reads the rows as it sends them.
+  package, and as they open the share again with tags in it. A failed write
+  never fails that save: it is tried once more half a minute later, and the
+  next save or opening heals it. Tabs of one browser take turns, and each
+  reads the rows as it sends them.
 - Only that helper writes it, and only while the share is live (GATE.md). It
   isn't a package resource.
 - The owner's Tagger reads the files of every share of an upload in
@@ -696,8 +710,9 @@ package.
 
 - The gate lets lab members read the owner's three tables and public photos
   (GATE.md), so nothing is copied: no share package, no signed links, and no
-  rows in the helper's own package. `media.csv` and `observations.csv` come as
-  stored. `deployments.csv` is rebuilt for them: positions rounded, and no
+  rows in the helper's own package. `observations.csv` comes as stored, and so
+  does `media.csv`, but for `filePublic=false` on the photos another helper
+  tagged Human. `deployments.csv` is rebuilt for them: positions rounded, and no
   `share:` rows. Another helper's tags file comes with only its rows on that
   upload's photos offered to the reader, and not at all with none; a
   helper's own comes as stored.

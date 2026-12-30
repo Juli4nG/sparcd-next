@@ -140,6 +140,7 @@ beforeEach(() => {
   shardsDown = undefined;
   pools.open = 0;
   vi.stubGlobal('navigator', { onLine: true });
+  vi.stubGlobal('window', new EventTarget());
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -276,6 +277,17 @@ describe('sendCard', () => {
     expect(store.get('deployments.csv')).not.toContain('x_2026-11-17');
   });
 
+  it('marks a photo kept in the copy of an upload someone shared', async () => {
+    const { store, session } = fakeSession();
+    await send(session);
+    const share = `${'k'.repeat(26)}-1`;
+    const copy = parseTable('deployments', store.get('deployments.csv')!)[0];
+    store.set('deployments.csv', serializeTable('deployments', [{ ...copy, deploymentID: share, locationID: '', locationName: '', deploymentGroups: `share:${'k'.repeat(26)}` }]));
+    store.set('media.csv', store.get('media.csv')!.replaceAll('x_2026-11-17', share));
+    const outcome = await send(session);
+    expect(outcome.alreadySaved).toEqual([{ deploymentID: share, site: share, names: ['IMG_1.JPG', 'IMG_2.JPG'], shared: true }]);
+  });
+
   it('leaves out a file over the size limit without reading it, and counts it as done', async () => {
     const { store, session } = fakeSession();
     const done: number[] = [];
@@ -404,6 +416,40 @@ describe('sendCard', () => {
     fault = (key) => (key.startsWith(`Media/${sha('IMG_2.JPG')}/`) ? { error: new TypeError('Failed to fetch') } : undefined);
     await expect(send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')])).rejects.toThrow('DCIM/IMG_2.JPG');
     expect(rows(store).map((r) => r.split(',')[6])).toEqual(['IMG_1.JPG']);
+  });
+
+  it('starts again when the internet went while the photo was going, though it is back by the time storage says the photo isn’t there', async () => {
+    const { store, session } = fakeSession();
+    vi.stubGlobal('navigator', { onLine: false });
+    const { listKeys } = session.bucket;
+    session.bucket.listKeys = async (prefix) => {
+      if (prefix !== 'Media/') vi.stubGlobal('navigator', { onLine: true });
+      return listKeys(prefix);
+    };
+    fault = (key) => (key.startsWith(`Media/${sha('IMG_2.JPG')}/`) ? { error: new TypeError('Failed to fetch') } : undefined);
+    await expect(send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')])).rejects.toThrow('DCIM/IMG_2.JPG');
+    expect(rows(store).map((r) => r.split(',')[6])).toEqual(['IMG_1.JPG']);
+  });
+
+  it('starts again when the internet went and the browser says it is back before requests get through', async () => {
+    const { session } = fakeSession();
+    fault = (key) => {
+      if (!key.startsWith(`Media/${sha('IMG_2.JPG')}/`)) return;
+      window.dispatchEvent(new Event('offline'));
+      return { error: new TypeError('Failed to fetch') };
+    };
+    await expect(send(session, 'x_2026-11-17', [at('DCIM/IMG_1.JPG'), at('DCIM/IMG_2.JPG')])).rejects.toThrow('DCIM/IMG_2.JPG');
+  });
+
+  it('still ends the run when storage stops answering for a photo that started after an outage was over', async () => {
+    const { session } = fakeSession();
+    fault = (key) => {
+      if (key.startsWith(`Media/${sha('IMG_1.JPG')}/`)) window.dispatchEvent(new Event('offline'));
+      return key.startsWith(`Media/${sha('IMG_2.JPG')}/`) ? { error: new S3Error(503, 'S3 503') } : undefined;
+    };
+    // Too big to be in flight together.
+    const outcome = await send(session, 'x_2026-11-17', [sized('IMG_1.JPG', 100 * MiB), sized('IMG_2.JPG', 100 * MiB)]);
+    expect(outcome.failed).toEqual([{ name: 'IMG_2.JPG', reason: 'connection' }]);
   });
 
   it('counts a photo whose upload ran out of time as not answered', async () => {

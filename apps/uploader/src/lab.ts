@@ -33,7 +33,7 @@ export async function readLabUploads(session: Session): Promise<LabUploads> {
   const uploads = await limited(people, PEOPLE, async (by) => {
     try {
       const rows = await readPackageShown(by.bucket, session.admin);
-      const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin);
+      const helpers = await helperObservations(by.bucket, rows.media, species, rows.observations, undefined, session.admin, session.code);
       const tagged = new Set([rows.observations, ...helpers.map((h) => h.observations)].flat().map((o) => o.mediaID));
       const mine = new Set(helpers.find((h) => h.code === session.code)?.observations.map((o) => o.mediaID));
       const list = new Map(
@@ -44,7 +44,8 @@ export async function readLabUploads(session: Session): Promise<LabUploads> {
         if (!u) continue;
         u.counts.files++;
         if (m.fileMediatype.startsWith('video/')) u.counts.videos++;
-        if (tagged.has(m.mediaID)) u.counts.tagged++;
+        // One a helper tagged Human comes as not public, without that tag (GATE.md, Lab tagging).
+        if (tagged.has(m.mediaID) || m.filePublic !== 'true') u.counts.tagged++;
         if (mine.has(m.mediaID)) u.mine++;
       }
       // An upload still being written has its deployment before any of its photos. An admin sees it with its count.

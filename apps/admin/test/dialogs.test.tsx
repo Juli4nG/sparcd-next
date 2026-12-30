@@ -108,6 +108,14 @@ describe('the Access dialog', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it('refuses a year typed as two digits', async () => {
+    const onSave = open(person({}));
+    fireEvent.change(screen.getByLabelText('from'), { target: { value: '0026-11-17' } });
+    save();
+    expect(await screen.findByText(/^The first date isn't a full date\./)).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it('shows what the site list no longer has, to clear before saving', async () => {
     const onSave = open(person({ areas: ['Area 9'], sites: ['old-spring'] }));
     const gone = screen.getByRole('list', { name: 'Not in the site list' });
@@ -146,7 +154,7 @@ describe('access another admin changed since', () => {
       stored = { ...stored, ...change, updatedAt: 'three' };
       return Response.json(stored);
     };
-    render(<People session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} />);
+    render(<People session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} onChange={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Access' }));
     stored = { ...stored, sites: ['south-mesa'], updatedAt: 'two' };
     fireEvent.click(kind('Tagger'));
@@ -173,7 +181,7 @@ describe('Add a person', () => {
       return Response.json({ password: 'maple-river-stone-cloud' });
     });
     render(
-      <PeopleView session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} people={[]} groups={groups} labTagging={false} failed={null} reload={async () => {}} />,
+      <PeopleView session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} people={[]} groups={groups} labTagging={false} failed={null} reload={async () => {}} onChange={() => {}} />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Add a person' }));
     for (const [k, label] of [['Volunteer', 'Also sees and tags these sites'], ['Tagger', 'Tags these sites'], ['Partner', 'Sees these sites']]) {

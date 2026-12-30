@@ -131,7 +131,9 @@ node --env-file=<env file> video-times.mjs undo ana 2026-11-20T17-07-02Z
 
 Every correction is recorded before anything changes, and `undo` puts back
 those times only: tags made since stay. It needs the person paused too, and also
-clears up after an `apply` that stopped half way.
+clears up after an `apply` that stopped half way. After `resume`, ask the
+person and their helpers to reload any page they left open: it still shows the
+old times.
 
 **A copy away from the server.** `deploy/fetch-backup.mjs` runs on another
 computer once a day. It fetches the newest copy of everything as one encrypted

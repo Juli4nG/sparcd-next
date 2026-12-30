@@ -118,9 +118,20 @@ export type UploadSave = {
  * upload's row says in `uploading:<n>` how many photos and videos it should end up with: those it has and those planned it
  * doesn't have yet, or the larger count another run wrote, and its dates take in the planned ones too. Finishing a row with
  * the tag takes the tag away and gives it its photos' own dates, never narrower than the row the run found, unless a file
- * that couldn't be read may be what the count still waits on. Any other save only widens, as it always has.
+ * that couldn't be read may be what the count still waits on. Any other save only widens, as it always has. The run's notes
+ * go under those the row has.
  */
-export function uploadDeployments(deployments: Deployment[], media: Media[], u: UploadSave): Deployment[] {
+export const uploadDeployments = (deployments: Deployment[], media: Media[], u: UploadSave): Deployment[] =>
+  countedAndDated(deployments, media, u).map((d) => (d.deploymentID === u.deploymentID ? withNotes(d, u.comments) : d));
+
+/** Every save of a run, and of the run that resumes it, brings the same notes, so ones the row has aren't added again. */
+function withNotes(d: Deployment, notes: string): Deployment {
+  const old = d.deploymentComments ?? '';
+  if (!notes || `\n${old}\n`.includes(`\n${notes}\n`)) return d;
+  return { ...d, deploymentComments: old ? `${old}\n${notes}` : notes };
+}
+
+function countedAndDated(deployments: Deployment[], media: Media[], u: UploadSave): Deployment[] {
   const id = u.deploymentID;
   const have = new Set(media.map((m) => m.mediaID));
   const here = media.filter((m) => m.deploymentID === id);

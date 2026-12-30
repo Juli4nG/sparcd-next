@@ -358,6 +358,39 @@ describe('a second visit', () => {
     expect(kept.shown!.checkedAt).toBe(5);
   });
 
+  it('leaves what is shown when nobody could be reached, and says so', async () => {
+    const s = storage({ ana: ANA, ben: BEN });
+    const kept = computer();
+    const v = visit(s, kept);
+    await v.open();
+    s.broken = { ana: 0, ben: 0 };
+    await v.ask({ ask: 'check' });
+    expect(v.models).toHaveLength(1);
+    expect(v.last()).toEqual({ tell: 'failed', refused: false });
+    const next = visit(s, kept);
+    await next.open();
+    expect(next.models.map((m) => m.people)).toEqual([['ana', 'ben']]);
+    expect(next.last()).toEqual({ tell: 'failed', refused: false });
+    s.broken = {};
+    await v.ask({ ask: 'check' });
+    expect(v.last()).toMatchObject({ tell: 'same', failed: [] });
+  });
+
+  it('leaves nothing shown when one is refused and nobody else could be reached, or one is no longer listed', async () => {
+    const s = storage({ ana: ANA, ben: BEN });
+    const refused = visit(s);
+    await refused.open();
+    const unlisted = visit(s);
+    await unlisted.open();
+    s.broken = { ana: 0, ben: 403 };
+    await refused.ask({ ask: 'check' });
+    expect(refused.shown().people).toEqual([]);
+    s.broken = { ana: 0 };
+    s.people = [];
+    await unlisted.ask({ ask: 'check' });
+    expect(unlisted.shown().people).toEqual([]);
+  });
+
   it('shows nothing kept when the gate refuses, and forgets it all', async () => {
     const s = storage({ ana: ANA, ben: BEN });
     const kept = computer();

@@ -62,6 +62,13 @@ describe('helperObservations', () => {
     expect((await helperObservations(ana.bucket, [a, b], LAB, [])).map((h) => h.code)).toEqual(['ben']);
   });
 
+  it("reads the reader's own file however few of its photos they may still see", async () => {
+    const many = Array.from({ length: 45 }, () => rows(b, 'ben', at(1), animal('Lynx rufus'))[0]);
+    for (const code of ['ben', 'cal']) await put(code, [...rows(a, code, at(1), animal('Lynx rufus')), ...many]);
+    const helpers = await helperObservations(ana.bucket, [a], LAB, [], undefined, false, 'ben');
+    expect(helpers.map((h) => [h.code, seen(h.observations)])).toEqual([['ben', [['a', 'Lynx rufus', 'ben']]]]);
+  });
+
   it("puts one helper's share and lab tags together, the newer set per photo, and reads one upload alone", async () => {
     const share = 'k'.repeat(26);
     await ana.bucket.putText('shares.json', JSON.stringify({ shares: [{ id: share, deploymentIDs: [id] }] }));

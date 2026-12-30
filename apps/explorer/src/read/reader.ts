@@ -45,7 +45,7 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
   /** The last one built here. What was kept is shown without building it. */
   let built: Built | null = null;
   /** What the page shows: the lists' version and old data it was made from, and its number. */
-  let shown: { version: string; old: OldData | null; build: number } | null = null;
+  let shown: { version: string; old: OldData | null; build: number; codes: string[] } | null = null;
   let builds = 0;
   let checkedAt = 0;
   /** A check is on its way, and `lists` are still the ones before it. */
@@ -60,7 +60,7 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
   }
 
   function show({ settings, model, version }: Omit<Shown, 'checkedAt'>, from: OldData | null, failed: string[]) {
-    shown = { version, old: from, build: ++builds };
+    shown = { version, old: from, build: ++builds, codes: model.people.filter((p) => !p.old).map((p) => p.key) };
     tell({ tell: 'model', build: builds, settings, model, failed, checkedAt, checking: reading });
   }
 
@@ -90,17 +90,24 @@ export function reader(tell: (message: Tell) => void, keep: (session: Session) =
       progress(null);
       const loading = first ? kept.load() : null;
       const lab = await readWho(session);
+      const readable = new Set(lab.members.map((m) => m.code));
       if (loading) {
         const before = await loading;
         files = before.files;
         // Only while everyone in it may still be read.
-        const readable = new Set(lab.members.map((m) => m.code));
         if (before.shown?.model.people.every((p) => readable.has(p.key))) {
           ({ checkedAt } = before.shown);
           show(before.shown, null, []);
         }
       }
-      lists = await readLists(session, lab, (path) => files.get(path), (done) => progress(done && done * DOWNLOADED));
+      const now = await readLists(session, lab, (path) => files.get(path), (done) => progress(done && done * DOWNLOADED));
+      // The connection went once the settings were in: what is shown stays, as when it goes before them.
+      const lost = now.unreached.length > 0 && now.unreached.length === now.failed.length && !now.people.length;
+      if (lost && shown?.codes.every((code) => readable.has(code))) {
+        reading = false;
+        return tell({ tell: 'failed', refused: false });
+      }
+      lists = now;
       checkedAt = Date.now();
       const read = new Map(lists.people.flatMap((p) => [...p.files].map(([key, file]) => [pathOf(p.bucket, key), file] as const)));
       const { unreached } = lists;

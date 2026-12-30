@@ -3,6 +3,8 @@ export type CardFile = { path: string; file: File };
 export const isVideo = (name: string) => /\.(mp4|mov)$/i.test(name);
 // Dot-files are never photos: macOS writes a `._` sidecar beside each file it touches on an SD card.
 const isMedia = (name: string) => !name.startsWith('.') && (/\.jpe?g$/i.test(name) || isVideo(name));
+/** A folder on the card, below the one chosen, that holds deleted photos or a program's own copies. */
+const isHidden = (folder: string) => /^(\.|\$RECYCLE\.BIN$)/i.test(folder);
 
 /** The content type of an original, as stored and as `fileMediatype`. */
 export const mediaTypeOf = (name: string) =>
@@ -11,7 +13,8 @@ export const mediaTypeOf = (name: string) =>
 export function scanFileList(list: ArrayLike<File>): CardFile[] {
   const out: CardFile[] = [];
   for (const file of Array.from(list)) {
-    if (isMedia(file.name)) out.push({ path: file.webkitRelativePath || file.name, file });
+    const path = file.webkitRelativePath || file.name;
+    if (isMedia(file.name) && !path.split('/').slice(1, -1).some(isHidden)) out.push({ path, file });
   }
   return out;
 }
@@ -35,7 +38,8 @@ async function walk(entry: FileSystemEntry, out: CardFile[]): Promise<void> {
     const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
     out.push({ path: entry.fullPath.replace(/^\//, ''), file });
   } else if (entry.isDirectory) {
-    for (const child of await readAllEntries((entry as FileSystemDirectoryEntry).createReader())) await walk(child, out);
+    for (const child of await readAllEntries((entry as FileSystemDirectoryEntry).createReader()))
+      if (!(child.isDirectory && isHidden(child.name))) await walk(child, out);
   }
 }
 

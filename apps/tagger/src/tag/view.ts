@@ -38,6 +38,7 @@ export function nextAfterTagging(photos: Media[], tags: Map<string, PhotoTag[]>,
  * photo marked blank or with → past one with a species. With "Next photo after tagging" off, the next in order.
  */
 export function photosAhead(photos: Media[], tags: Map<string, PhotoTag[]>, from: number, moveOn: boolean, n: number): number[] {
+  if (!photos.length) return [];
   const ahead = from + 1 < photos.length ? [from + 1] : [];
   const path = new Set([from]);
   for (let i = from; ahead.length < n; ) {

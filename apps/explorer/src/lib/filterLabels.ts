@@ -1,7 +1,7 @@
 // What each filter says: its sidebar row's value, and the same words for a report.
 
 import {
-  NO_LOCATION_NAME,
+  NO_RANGE_NAME,
   activeFilters,
   countSpecies,
   inViewWithout,
@@ -89,7 +89,7 @@ function listItems(model: Model, f: FilterState, dim: ListDimension, separate: b
       ? (key: string) => model.species.find((s) => s.key === key)!.name
       : dim === 'people'
         ? (key: string) => model.people.find((c) => c.key === key)!.name
-        : (key: string) => key || NO_LOCATION_NAME;
+        : (key: string) => key || NO_RANGE_NAME;
   return listKeys(model, dim).map((key) => ({ label: label(key), ticked: !hidden.has(key) }));
 }
 
