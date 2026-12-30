@@ -42,6 +42,20 @@ describe('scan', () => {
     expect((await scanDrop(items)).map((c) => c.path)).toEqual(['CARD/IMG_5.JPG']);
   });
 
+  it('skips hidden folders and recycle bins on the card, but not a chosen folder with such a name', async () => {
+    const names = ['.Trashes', '.Trash-1000', '$RECYCLE.BIN', '100MEDIA'];
+    const chosen = (path: string) => Object.defineProperty(new File([path], 'IMG_5.JPG'), 'webkitRelativePath', { value: path });
+    const paths = names.map((n) => `CARD/${n}/files/IMG_5.JPG`);
+    expect(scanFileList([...paths, '.cards/IMG_5.JPG'].map(chosen)).map((c) => c.path)).toEqual(['CARD/100MEDIA/files/IMG_5.JPG', '.cards/IMG_5.JPG']);
+    const drop = (entry: unknown) => scanDrop([{ webkitGetAsEntry: () => entry }] as unknown as DataTransferItemList);
+    const of = (children: unknown[]) => {
+      const batches = [children, []];
+      return { isFile: false, isDirectory: true, name: 'CARD', createReader: () => ({ readEntries: (ok: (b: unknown[]) => void) => ok(batches.shift()!) }) };
+    };
+    expect((await drop(of(names.map((n) => folder(n, ['IMG_5.JPG']))))).map((c) => c.path)).toEqual(['100MEDIA/IMG_5.JPG']);
+    expect((await drop(folder('.cards', ['IMG_5.JPG']))).map((c) => c.path)).toEqual(['.cards/IMG_5.JPG']);
+  });
+
   it("takes one dropped folder at a time, unless they're the numbered ones a camera makes on one card", async () => {
     const drop = (...names: string[]) => scanDrop(names.map((n) => ({ webkitGetAsEntry: () => folder(n, ['IMG_5.JPG']) })) as unknown as DataTransferItemList);
     await expect(drop('site-a_09.28.26_2.images', 'site-b_10.05.26_1.images')).rejects.toBeInstanceOf(SeveralFolders);

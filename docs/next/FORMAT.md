@@ -383,7 +383,9 @@ When the owner records a `human` observation on their own photo, the Tagger sets
 observation remains. Shares include only `filePublic = true` photos.
 
 The Uploader accepts photos (`.jpg` and `.jpeg`) and videos (`.mp4` and
-`.mov`), in any case. Other files on the card are ignored. A file over 256 MiB
+`.mov`), in any case. Other files on the card are ignored, and so is
+anything in a hidden folder on it (one whose name starts with a dot, such as
+`.Trashes`) or in `$RECYCLE.BIN`. A file over 256 MiB
 is left out and the volunteer is told.
 
 ### observations.csv (28 columns)
