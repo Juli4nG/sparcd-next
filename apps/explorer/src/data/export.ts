@@ -5,7 +5,7 @@
 
 import { shownPosition, type Display, type Position } from './coords';
 import type { FilterResult } from './filters';
-import { NO_DAY, locationKeyOf, type Model } from './model';
+import { NO_DAY, NO_RANGE_NAME, locationKeyOf, type Model } from './model';
 import { slug } from './slug';
 import { spanOf } from './time';
 import {
@@ -240,7 +240,7 @@ export function speciesByRangeTable(model: Model, result: FilterResult, o: Expor
     result,
     o,
     'Species by range',
-    ranges.map((r) => r || 'No range'),
+    ranges.map((r) => r || NO_RANGE_NAME),
     new Map(locations.map((r) => [r.key, at.get(r.range)!])),
     'Ranges with detections',
   );

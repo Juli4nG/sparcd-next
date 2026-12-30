@@ -9,8 +9,8 @@
 // The list pickers (people, species, locations, ranges) start
 // with every item ticked. Their state is what is unticked, so an empty list
 // is no filter and an item new to the open people starts ticked. "No
-// location set" is an item of the ranges, with the empty key: the
-// only site without a range is the no-location one.
+// range" is an item of the ranges, with the empty key: sites with no area,
+// and photos with no location.
 
 import { dayNumber, spanOf } from './time';
 import { NO_DAY, type Model, type Site } from './model';

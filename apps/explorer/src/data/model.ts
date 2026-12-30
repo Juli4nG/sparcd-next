@@ -17,6 +17,8 @@ import { speciesNamer, type SpeciesName } from './species';
 import { dateOf, parseLocalTimestamp } from './time';
 
 export const NO_LOCATION_NAME = 'No location set';
+/** What the empty range is called: that of a site with no area, and of photos with no location. */
+export const NO_RANGE_NAME = 'No range';
 export const NO_LOCATION_KEY = 'none';
 
 /** `old`: a collection in the old SPARC'd storage rather than a person's Next package. */

@@ -22,15 +22,15 @@ export async function tagFromFilter(page: Page, n: number, name: string) {
   await expect(page.getByTestId('strip').getByRole('button', { name: `Photo ${n}, tagged` })).toBeVisible();
 }
 
-/** Signs in, uploads the folder to the first site, and opens it in the Tagger. */
-export async function uploadFolder(page: Page, role: Role, folder: Folder) {
+/** Signs in, uploads the folder to `site`, or else the first one, and opens it in the Tagger. */
+export async function uploadFolder(page: Page, role: Role, folder: Folder, site = '') {
   await page.goto('/upload/');
   await signIn(page, role);
   await page.goto('/upload/#send');
   await page.locator('input[aria-label="Folder of photos"]').setInputFiles(folder.dir);
   await expect(page.getByTestId('found')).toHaveText(`${folder.count} photos found`);
   await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('list', { name: 'Sites' }).getByRole('button').first().click();
+  await page.getByRole('list', { name: 'Sites' }).getByRole('button').filter({ hasText: site }).first().click();
   await page.getByRole('button', { name: /^From the folder name/ }).click();
   await page.getByRole('button', { name: 'Finish' }).click();
   await expect(page.getByTestId('saved')).toHaveText(`All ${folder.count} photos are uploaded`, { timeout: 60_000 });
