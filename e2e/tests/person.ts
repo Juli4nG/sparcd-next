@@ -15,6 +15,7 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * `neighbor` has photos at the site where `starter`'s upload has none yet, which `overseer`, an admin, sees.
  * `dropout` loses the connection, and `commuter` for a moment, during an upload.
  * `dater` types the day of an upload, and `burster` uploads photos taken in one second.
+ * `answerer` answers the Uploader's questions.
  * `manager`, an admin, changes `dated`, and `relogger`, one too, makes herself a new password.
  * `twoPages` tags one upload from two tabs and two computers.
  * `twoPages` tags one upload from two tabs and two computers, and `hurried`
@@ -47,6 +48,7 @@ export const PEOPLE = {
   dropout: ['dro', 'Drew'],
   commuter: ['com', 'Cam'],
   dater: ['day', 'Dale'],
+  answerer: ['ans', 'Ansel'],
   burster: ['bea', 'Bea'],
   manager: ['mia', 'Mia'],
   relogger: ['lou', 'Lou'],

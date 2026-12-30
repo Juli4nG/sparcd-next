@@ -60,7 +60,7 @@ describe('uploadDeployments', () => {
     expect(uploadDeployments([other], [row('a', 9, other.deploymentID)], upload({ planned: [row('a', 9)] }))).toEqual([other]);
     expect(uploadDeployments([other], [], upload({ finished: true }))).toEqual([other]);
     const untagged = { ...other, deploymentID: ID };
-    expect(uploadDeployments([untagged], [row('a', 9)], upload({ planned: [row('a', 9)] }))).toEqual([untagged]);
+    expect(uploadDeployments([untagged], [row('a', 9)], upload({ comments: '', planned: [row('a', 9)] }))).toEqual([untagged]);
   });
 
   it('takes the count away once finished, with the dates of the photos that landed', () => {
@@ -77,7 +77,7 @@ describe('uploadDeployments', () => {
     // Its dates are wider than its photos', as a row may have from before.
     const wide = { ...other, deploymentID: ID, deploymentStart: '2026-11-16T01:00:00-07:00', deploymentEnd: '2026-11-16T23:00:00-07:00' };
     const media = [row('a', 9)];
-    expect(uploadDeployments([wide], media, upload({ planned: [], finished: true }))).toEqual([wide]);
+    expect(uploadDeployments([wide], media, upload({ comments: '', planned: [], finished: true }))).toEqual([wide]);
     const d = uploadDeployments([wide], media, upload({ planned: [row('b', 0)], added: [row('b', 0)], finished: true }));
     expect(dates(d)).toEqual(['00', '23']);
     expect(tags(d)).toBeUndefined();
@@ -138,5 +138,27 @@ describe('uploadDeployments', () => {
     expect(tags(uploadDeployments(before, media, upload({ finished: true })))).toBe('');
     // Everything it counted is in, so a file this run couldn't read isn't one of them.
     expect(tags(uploadDeployments(before, [...media, row('c', 12)], upload({ finished: true, unread: true })))).toBe('');
+  });
+
+  it('adds a later folder’s notes under the ones the upload has, once however many saves say them', () => {
+    const notes = (d: Deployment[]) => d.find((x) => x.deploymentID === ID)?.deploymentComments;
+    const planned = [row('b', 10)];
+    const old = { ...uploadDeployments([], [], upload({ planned: [row('a', 9)] }))[0], deploymentTags: '', deploymentComments: 'strap was broken' };
+    const later = upload({ planned, comments: 'broken' });
+    let d = uploadDeployments([old, other], [row('a', 9)], later);
+    expect(notes(d)).toBe('strap was broken\nbroken');
+    d = uploadDeployments(d, [row('a', 9)], { ...later, added: planned });
+    d = uploadDeployments(d, [row('a', 9), ...planned], { ...later, finished: true });
+    expect(notes(d)).toBe('strap was broken\nbroken');
+    expect(tags(d)).toBe('');
+    expect(d.find((x) => x.deploymentID === other.deploymentID)).toBe(other);
+  });
+
+  it('takes notes given with photos the upload already has, and leaves its notes alone when none are given', () => {
+    const media = [row('a', 9)];
+    const old = { ...uploadDeployments([], [], upload({ planned: media }))[0], deploymentTags: '', deploymentComments: '' };
+    const [d] = uploadDeployments([old], media, upload({ comments: 'battery\nand lens', finished: true }));
+    expect(d.deploymentComments).toBe('battery\nand lens');
+    expect(uploadDeployments([d], media, upload({ comments: '', finished: true }))).toEqual([d]);
   });
 });

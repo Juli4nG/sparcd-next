@@ -352,6 +352,9 @@ The Uploader fills:
     observations or files under `tags/<deploymentID>/` and isn't the only row
     in the file; when storage can't say, it stays. A row without the tag is
     only ever widened.
+- `deploymentComments`, the volunteer's notes. Notes given with a later upload
+  to the same deployment go on a new line under the ones it has, unless they're
+  already there.
 
 The rest are empty.
 
@@ -551,7 +554,8 @@ other Camtrap DP readers still see every upload.
 - **Merge rules:**
   - `deployments.csv` is keyed by `deploymentID`. The Uploader widens an
     existing row's `deploymentStart` and `deploymentEnd`, sets its `uploading:`
-    tag, and keeps its other values; an upload's last save sets the dates and
+    tag, adds new notes to its `deploymentComments`, and keeps its other
+    values; an upload's last save sets the dates and
     tag as `deploymentTags` above says. Copied rows (see sharing) are only
     inserted when absent.
   - `media.csv` is keyed by `mediaID`. It's insert-only, except for the owner's

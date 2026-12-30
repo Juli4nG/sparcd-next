@@ -5,12 +5,16 @@ import { person, type Role } from './person';
 
 const EMPTY_SHA = createHash('sha256').digest('hex');
 
-/** A table of the person's package as storage has it. No value in these tests holds a comma. */
-export async function storedTable(role: Role, file: 'media.csv' | 'observations.csv'): Promise<Record<string, string>[]> {
+/** A file of the person's package as storage has it. */
+export async function storedText(role: Role, file: string): Promise<string> {
   const { code, password } = person(role);
   const aws = new AwsClient({ accessKeyId: code, secretAccessKey: password, service: 's3', region: 'us-east-1' });
-  const res = await aws.fetch(`${ORIGIN}/sparcd-next-${code}/${file}`, { headers: { 'x-amz-content-sha256': EMPTY_SHA } });
-  const [head, ...lines] = (await res.text()).trim().split(/\r?\n/).map((l) => l.split(','));
+  return (await aws.fetch(`${ORIGIN}/sparcd-next-${code}/${file}`, { headers: { 'x-amz-content-sha256': EMPTY_SHA } })).text();
+}
+
+/** A table of the person's package. No value in these tests holds a comma. */
+export async function storedTable(role: Role, file: 'media.csv' | 'observations.csv'): Promise<Record<string, string>[]> {
+  const [head, ...lines] = (await storedText(role, file)).trim().split(/\r?\n/).map((l) => l.split(','));
   return lines.map((l) => Object.fromEntries(head.map((h, i) => [h, l[i]])));
 }
 
