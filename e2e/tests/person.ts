@@ -14,7 +14,6 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * `noRange` uploads at a site with no area.
  * `neighbor` has photos at the site where `starter`'s upload has none yet, which `overseer`, an admin, sees.
  * `dropout` loses the connection.
- * `dater` types the day of an upload.
  * `dater` types the day of an upload, and `burster` uploads photos taken in one second.
  * `manager`, an admin, changes `dated`, and `relogger`, one too, makes herself a new password.
  * `twoPages` tags one upload from two tabs and two computers.
@@ -46,7 +45,7 @@ export const PEOPLE = {
   starter: ['sta', 'Stan'],
   overseer: ['ove', 'Olive'],
   dropout: ['dro', 'Drew'],
-  dater: ['dot', 'Dot'],
+  dater: ['day', 'Dale'],
   burster: ['bea', 'Bea'],
   manager: ['mia', 'Mia'],
   relogger: ['lou', 'Lou'],
