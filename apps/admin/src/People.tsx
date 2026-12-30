@@ -18,6 +18,7 @@ import {
 } from './access';
 import { GateError, addPerson, changePerson, listPeople, newPassword, readSettings, reason, type Access, type Person, type SettingsFile } from './gate';
 import { ConfirmDialog, EditDialog, Page, Problem, TextField, Waiting, inputClass, kicker, mainButton, plural, smallButton } from './ui';
+import { useUnsaved } from './unsaved';
 
 type Open = { what: 'add' } | { what: 'rename' | 'password' | 'pause' | 'access'; person: Person };
 type Shown = { code: string; name: string; password: string };
@@ -455,9 +456,15 @@ function Rename({ person: p, onRename, onClose }: { person: Person; onRename: (n
   );
 }
 
-/** Closes only with its own button: a stray click or Escape would lose the password. */
+/** Closes only with its own button: a stray click or Escape would lose the password, and Back or a reload asks first. */
 function ShownOnce({ name, code, password, own, onDone }: Shown & { own: boolean; onDone: () => void }) {
   const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
+  const [done, setDone] = useState(false);
+  useUnsaved(!done, "Leave this password? It won't be shown again.");
+  // Only once the guard above is off, since signing out asks it too.
+  useEffect(() => {
+    if (done) onDone();
+  }, [done]);
   const copy = () =>
     navigator.clipboard.writeText(password).then(
       () => setCopied('yes'),
@@ -483,7 +490,7 @@ function ShownOnce({ name, code, password, own, onDone }: Shown & { own: boolean
           <button onClick={copy} className={bigPrimary}>
             {copied === 'yes' ? 'Copied ✓' : 'Copy password'}
           </button>
-          <button onClick={onDone} className={bigSecondary}>
+          <button onClick={() => setDone(true)} className={bigSecondary}>
             {own ? 'Sign out' : 'Done'}
           </button>
         </div>

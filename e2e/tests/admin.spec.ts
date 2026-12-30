@@ -79,3 +79,40 @@ test('photos taken to a day that is no real, full date are refused, and clearing
   await expect(refused).toBeVisible();
   await page.context().close();
 });
+
+test("a new password isn't lost to Back without asking, and its own buttons ask nothing", async ({ browser }) => {
+  const page = await openAs(browser, 'relogger', 'species');
+  const asked: string[] = [];
+  page.on('dialog', (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  const password = page.getByTestId('password');
+  const make = async (role: Role) => {
+    await row(page, role).getByRole('button', { name: 'New password' }).click();
+    await page.getByRole('button', { name: 'Make a new password' }).click();
+    await expect(password).toBeVisible();
+  };
+  await page.getByRole('link', { name: 'People' }).click();
+
+  await make('dated');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(password).toHaveCount(0);
+  expect(asked).toEqual([]);
+
+  // Her own: only the server command can make an admin another, so losing it locks her out.
+  await make('relogger');
+  const shown = await password.innerText();
+  await page.goBack();
+  await expect.poll(() => asked).toEqual(["Leave this password? It won't be shown again."]);
+  await expect(password).toHaveText(shown);
+  await expect(page).toHaveURL(/#people$/);
+
+  await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('textbox', { name: 'Login name' }).fill(person('relogger').code);
+  await page.getByRole('textbox', { name: 'Password' }).fill(shown);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  await expect(page.getByRole('link', { name: 'People' })).toBeVisible();
+  expect(asked).toHaveLength(1);
+  await page.context().close();
+});
