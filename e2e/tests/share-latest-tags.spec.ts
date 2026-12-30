@@ -37,7 +37,8 @@ test("there is no link while the latest tags can't be saved", async () => {
   await sia.getByRole('button', { name: 'Share', exact: true }).click();
   const dialog = sia.getByRole('dialog', { name: 'Share for tagging' });
   await dialog.getByRole('button', { name: 'Create link' }).click();
-  await expect(dialog.getByRole('alert')).toHaveText("We couldn't save your latest tags yet, so we didn't create a link. Try again once they're saved.");
+  // The save is tried again for up to 15 s first.
+  await expect(dialog.getByRole('alert')).toHaveText("We couldn't save your latest tags yet, so we didn't create a link. Try again once they're saved.", { timeout: 25_000 });
   await expect(dialog.getByRole('textbox', { name: 'Share link' })).toHaveCount(0);
 });
 

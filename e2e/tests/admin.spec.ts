@@ -174,6 +174,8 @@ test('the Overview shows a person paused or renamed since it was read, and stays
     await dialog.getByRole('button', { name: yes, exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await page.getByRole('link', { name: 'Overview' }).click();
+    // People lists the same person, until the Overview is on screen.
+    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
   };
   await expect(row(page, 'dated')).toContainText('Active');
   reads = 0;
