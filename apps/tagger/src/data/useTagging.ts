@@ -106,13 +106,16 @@ export function useTagging(session: Session, about: About, card: Card) {
           rebaseDraft(key, rebased);
           // Their tags stay on screen, so the work goes on past them, but wait for no other save.
           setWithdrawn((was) => [...was.filter((id) => !sent[id]), ...refused]);
-          const newer = [...left].filter(([id]) => !refused.includes(id));
-          if (!newer.length) return;
+          const newer = new Map([...left].filter(([id]) => !refused.includes(id)));
+          if (!newer.size) return;
           tagsRef.current = new Map([...tagsRef.current, ...newer]);
           setTags(tagsRef.current);
-          // Undo would put back tags from before the newer ones.
-          undoStack.current = [];
-          setUndoCount(0);
+          // On these photos, Undo would put back tags from before the newer ones.
+          undoStack.current = undoStack.current.flatMap(({ before, place }) => {
+            const rest = new Map([...before].filter(([id]) => !newer.has(id)));
+            return rest.size ? [{ before: rest, place }] : [];
+          });
+          setUndoCount(undoStack.current.length);
           if (!asks.length) return;
           page.current.asking = true;
           setConflicts((was) => [...was.filter((c) => !asks.some((a) => a.id === c.id)), ...asks]);

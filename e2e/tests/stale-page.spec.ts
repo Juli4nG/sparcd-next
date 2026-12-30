@@ -217,3 +217,35 @@ test('the question opens over the Share dialog, and Esc or an answer leaves that
   await expect(share).toHaveCount(0);
   await expect(second.getByRole('button', { name: 'Share', exact: true })).toBeFocused();
 });
+
+for (const [answer, daysAgo] of [['Keep the saved tags', 25], ["Use this computer's", 35]] as const)
+  test(`photos tagged together, one of them tagged elsewhere since: the line and Undo are for what was done, after "${answer}"`, async ({ browser }) => {
+    const { page: first, href, tags } = await start(browser, daysAgo);
+    const second = await first.context().newPage();
+    await second.goto(href);
+    await photoShown(second, 1);
+    await first.bringToFront();
+    await first.keyboard.press('y');
+    await photoShown(first, 2);
+    await saved(first);
+    await second.bringToFront();
+    await second.getByRole('button', { name: 'All photos', exact: true }).click();
+    await second.getByRole('button', { name: 'Select', exact: true }).click();
+    await second.getByRole('button', { name: /^Select all/ }).click();
+    await second.getByRole('button', { name: /^Tag selected/ }).click();
+    await second.keyboard.press('p');
+    await expect(asks(second)).toBeVisible();
+    await expect(second.getByTestId('grid-receipt')).toHaveCount(0);
+    await asks(second).getByRole('button', { name: answer }).click();
+    await expect(asks(second)).toHaveCount(0);
+    await expect(second.getByTestId('grid-receipt')).toHaveCount(0);
+
+    await second.getByRole('list', { name: 'All photos' }).getByRole('button', { name: /^Photo 2/ }).click();
+    await photoShown(second, 2);
+    if (answer === "Use this computer's") await second.keyboard.press('Control+z');
+    await second.keyboard.press('Control+z');
+    await expect(second.getByTestId('progress')).toContainText('1 / 3 tagged');
+    await expect(second.getByRole('button', { name: 'Undo' })).toBeDisabled();
+    await saved(second);
+    expect([await tags(1), await tags(2), await tags(3)]).toEqual(['Canis latrans 1', '', '']);
+  });

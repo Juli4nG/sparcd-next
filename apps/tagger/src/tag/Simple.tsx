@@ -143,10 +143,16 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const [count, setCount] = useState(1);
   const [loaded, setLoaded] = useState<string>();
   const [settled, setSettled] = useState<string>();
-  /** The last change, said under the photo; `on` is the one photo it was about, and it shows only there. */
-  const [receipt, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number; on?: string } | null>(null);
-  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done', on?: string) =>
-    setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1, on }));
+  /** The last change, said under the photo; `on` is the one photo it was about, and it shows only there. `left` is the tags it left. */
+  const [last, setReceiptState] = useState<{ text: string; kind: 'done' | 'undone' | 'early'; n: number; on?: string; left?: Map<string, PhotoTag[]> } | null>(null);
+  const setReceipt = (text: string, kind: 'done' | 'undone' | 'early' = 'done', on?: string, left?: Map<string, PhotoTag[]>) =>
+    setReceiptState((r) => ({ text, kind, n: (r?.n ?? 0) + 1, on, left }));
+  // A save found newer tags on one of its photos: it isn't what was done any more, nor what Undo takes back, whatever the person picks.
+  const outdated = !!last?.left && [...last.left].some(([id, list]) => tags.get(id) !== list);
+  useEffect(() => {
+    if (outdated) setReceiptState(null);
+  }, [outdated]);
+  const receipt = outdated ? null : last;
   const [grid, setGrid] = useState(false);
   const [filter, setFilter] = useState<GridFilter>('all');
   const [selected, setSelected] = useState<Set<number> | null>(null);
@@ -237,7 +243,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     latest.current = after;
     // The Count box is for one answer; left up, it would go unseen onto the next species.
     setCount(1);
-    setReceipt(note, 'done', on);
+    setReceipt(note, 'done', on, new Map(ids.map((id) => [id, after.get(id) ?? NONE])));
     return after;
   };
 

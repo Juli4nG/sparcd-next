@@ -310,7 +310,7 @@ describe('a page older than the stored tags', () => {
     await save(page);
     expect([await stored(a), await stored(b)]).toEqual([['Lynx rufus', 'Canis latrans'], ['Lynx rufus']]);
     expect(page.current.conflicts).toEqual([{ id: a.mediaID, saved: [bobcat, coyote], here: [bobcat], at: expect.any(String) }]);
-    expect([page.current.tags.get(a.mediaID), page.current.canUndo, Object.keys(readDraft(KEY))]).toEqual([[bobcat, coyote], false, [a.mediaID]]);
+    expect([page.current.tags.get(a.mediaID), page.current.canUndo, Object.keys(readDraft(KEY))]).toEqual([[bobcat, coyote], true, [a.mediaID]]);
     // Closed without an answer, it asks again.
     expect((await open()).current.conflicts).toHaveLength(1);
 
@@ -320,6 +320,26 @@ describe('a page older than the stored tags', () => {
     act(() => void page.current.undo());
     await save(page);
     expect([await stored(a), page.current.conflicts]).toEqual([['Lynx rufus', 'Canis latrans'], []]);
+  });
+
+  it.each(['saved', 'here'] as const)('takes only the photos tagged elsewhere out of Undo, and a step with no other photo goes (%s)', async (keep) => {
+    const page = await open();
+    act(() => void page.current.edit([a.mediaID, b.mediaID], () => [coyote], 1));
+    tag(page, a, coyote, bobcat);
+    await save(page);
+    await newer(a, bobcat);
+    tag(page, a, coyote);
+    await save(page);
+    act(() => page.current.settle(keep));
+    if (keep === 'here') {
+      expect(page.current.tags.get(a.mediaID)).toEqual([coyote]);
+      act(() => void page.current.undo());
+    }
+    let place: number | undefined;
+    act(() => void (place = page.current.undo()));
+    expect([place, page.current.canUndo]).toEqual([1, false]);
+    await save(page);
+    expect([await stored(a), await stored(b), page.current.conflicts]).toEqual([['Lynx rufus'], [], []]);
   });
 
   it('never makes a photo tagged Human elsewhere public again', async () => {
