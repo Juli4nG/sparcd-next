@@ -180,12 +180,20 @@ const timeRanks = new WeakMap<Model, Uint32Array>();
 /**
  * Each photo's place in time order across the model, as the Date and time
  * column sorts its text: ranked once per model, so sorting any set of photos
- * by time is one pass. 0 for a timestamp that isn't a date and time, which
- * sorts with the empty ones.
+ * by time is one pass. Photos of one second go by upload, then file name, as a
+ * burst was taken: their rows are stored by fingerprint. 0 for a timestamp
+ * that isn't a date and time, which sorts with the empty ones.
  */
 export function photoTimeRanks(model: Model): Uint32Array {
   let ranks = timeRanks.get(model);
-  if (!ranks) timeRanks.set(model, (ranks = numberRanks(Array.from(model.photos.timeKey, (k) => (Number.isNaN(k) ? null : k))).rank));
+  if (!ranks) {
+    const { length, timeKey, upload, fileName } = model.photos;
+    const timed = new Uint32Array(length).map((_, i) => i).filter((i) => !Number.isNaN(timeKey[i]));
+    timed.sort((a, b) => timeKey[a] - timeKey[b] || upload[a] - upload[b] || natural(textAt(fileName, a), textAt(fileName, b)));
+    ranks = new Uint32Array(length);
+    for (let r = 0; r < timed.length; r++) ranks[timed[r]] = r + 1;
+    timeRanks.set(model, ranks);
+  }
   return ranks;
 }
 

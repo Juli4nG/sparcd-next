@@ -92,7 +92,33 @@ describe('the sort, fast at any size', () => {
     expect(photoTimeRanks(model)).toBe(photoTimeRanks(model));
     const photoRowsOf = photoRows(model, [...Array(model.photos.length).keys()]);
     const timeCol = tableOrder({ model, display: DISPLAY, totalDetections: 0 }, { ...DEFAULT_SORTING, photos: [{ id: 'time', desc: true }] }, false).photos;
-    expect(timeCol(photoRowsOf).map((r) => r.fileName)).toEqual(['a.jpg', 'd.jpg', 'c.jpg', 'b.jpg', 'e.jpg']);
+    expect(timeCol(photoRowsOf).map((r) => r.fileName)).toEqual(['d.jpg', 'a.jpg', 'c.jpg', 'b.jpg', 'e.jpg']);
+  });
+
+  it('orders the photos of one second by upload, then file name, whatever order their rows are in', () => {
+    const at = '2024-01-02T10:00:00';
+    const model = modelOf(
+      person()
+        .upload('u1', {
+          deployments: [deployment('AB01', 'Ridge', 10, -100)],
+          media: ['IMG_10.JPG', 'IMG_2.JPG', 'IMG_1.JPG'].map((name) => media('u1', name, 'AB01', at)),
+          observations: [],
+        })
+        .upload('u2', {
+          deployments: [deployment('AB02', 'Wash', 11, -100)],
+          media: [media('u2', 'IMG_3.JPG', 'AB02', at), media('u2', 'IMG_1.JPG', 'AB02', at), media('u2', 'IMG_9.JPG', 'AB02', '')],
+          observations: [],
+        }),
+    );
+    expect([...photoTimeRanks(model)]).toEqual([3, 2, 1, 5, 4, 0]);
+    const photos = photoRows(model, [...Array(model.photos.length).keys()]);
+    const sorted = (desc: boolean) =>
+      tableOrder({ model, display: DISPLAY, totalDetections: 0 }, { ...DEFAULT_SORTING, photos: [{ id: 'time', desc }] }, false)
+        .photos(photos)
+        .map((r) => `${r.locationId} ${r.fileName}`);
+    const oldest = ['AB01 IMG_1.JPG', 'AB01 IMG_2.JPG', 'AB01 IMG_10.JPG', 'AB02 IMG_1.JPG', 'AB02 IMG_3.JPG'];
+    expect(sorted(false)).toEqual(['AB02 IMG_9.JPG', ...oldest]);
+    expect(sorted(true)).toEqual([...oldest.reverse(), 'AB02 IMG_9.JPG']);
   });
 });
 
