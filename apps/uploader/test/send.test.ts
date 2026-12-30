@@ -277,6 +277,17 @@ describe('sendCard', () => {
     expect(store.get('deployments.csv')).not.toContain('x_2026-11-17');
   });
 
+  it('marks a photo kept in the copy of an upload someone shared', async () => {
+    const { store, session } = fakeSession();
+    await send(session);
+    const share = `${'k'.repeat(26)}-1`;
+    const copy = parseTable('deployments', store.get('deployments.csv')!)[0];
+    store.set('deployments.csv', serializeTable('deployments', [{ ...copy, deploymentID: share, locationID: '', locationName: '', deploymentGroups: `share:${'k'.repeat(26)}` }]));
+    store.set('media.csv', store.get('media.csv')!.replaceAll('x_2026-11-17', share));
+    const outcome = await send(session);
+    expect(outcome.alreadySaved).toEqual([{ deploymentID: share, site: share, names: ['IMG_1.JPG', 'IMG_2.JPG'], shared: true }]);
+  });
+
   it('leaves out a file over the size limit without reading it, and counts it as done', async () => {
     const { store, session } = fakeSession();
     const done: number[] = [];

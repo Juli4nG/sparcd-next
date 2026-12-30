@@ -67,7 +67,10 @@ export function doneWords(o: Outcome, cardNames: string[], site: string): DoneWo
 
   const notes: Note[] = [];
   if (before.length) notes.push({ text: `${counted(before)} ${wasWere(before)} already uploaded before.` });
-  for (const g of elsewhere) {
+  // A photo tagged through a share link has a row here, so it isn't uploaded again (FORMAT.md, Resume); its files are the sharer's.
+  const shared = elsewhere.filter((g) => g.shared).flatMap((g) => g.names);
+  if (shared.length) notes.push({ text: `${counted(shared)} ${one(shared) ? 'is' : 'are'} in an upload someone shared with you.` });
+  for (const g of elsewhere.filter((g) => !g.shared)) {
     const where = `${counted(g.names)} ${one(g.names) ? 'is' : 'are'} already in your upload at ${uploadAt(g.site, g.deploymentID)}`;
     notes.push({ text: g.removed ? `${where}, which an admin removed. Ask an admin to bring it back.` : `${where}.` });
   }
@@ -85,6 +88,6 @@ export function doneWords(o: Outcome, cardNames: string[], site: string): DoneWo
     failed,
     notes,
     retry: o.failed.some((f) => mayGoLater(f.reason)),
-    tagID: o.cardHasPhotos ? o.deploymentID : elsewhere.length === 1 && !elsewhere[0].removed ? elsewhere[0].deploymentID : undefined,
+    tagID: o.cardHasPhotos ? o.deploymentID : elsewhere.length === 1 && !elsewhere[0].removed && !elsewhere[0].shared ? elsewhere[0].deploymentID : undefined,
   };
 }

@@ -88,6 +88,18 @@ describe('doneWords', () => {
     expect(texts(w)[0]).toBe(`60 photos are already in your upload at Owl Canyon, ${longDate('2026-11-19')}, which an admin removed. Ask an admin to bring it back.`);
   });
 
+  it('says which photos are in an upload someone shared, with no upload of theirs to tag', () => {
+    const share = { deploymentID: 'abcdefghijklmnopqrstuvwxyz-1', site: '', names: photos(2), shared: true };
+    const some = doneWords(outcome({ alreadySaved: [share] }), photos(3), 'Cholla Flat');
+    expect(some).toMatchObject({ ok: true, heading: '1 photo is uploaded', here: '1 photo', tagID: ID });
+    expect(texts(some)).toEqual([
+      '2 photos are in an upload someone shared with you.',
+      `Photos stay in the upload they first came in with, so they weren’t added to Cholla Flat, ${longDate('2026-12-01')}.`,
+    ]);
+    const all = doneWords(outcome({ alreadySaved: [share], cardHasPhotos: false }), photos(2), 'Cholla Flat');
+    expect(all).toMatchObject({ ok: false, tagID: undefined });
+  });
+
   it('says none were uploaded when nothing was', () => {
     const w = doneWords(outcome({ failed: failed('connection', photos(3)), cardHasPhotos: false }), photos(3), 'Cholla Flat');
     expect(w).toMatchObject({ ok: false, heading: 'None of the 3 photos were uploaded', here: undefined, retry: true, tagID: undefined });

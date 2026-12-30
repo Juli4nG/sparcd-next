@@ -1,5 +1,6 @@
 import {
   S3Error,
+  isShared,
   mergeMedia,
   readRemovals,
   readTable,
@@ -80,9 +81,9 @@ export type Outcome = {
   total: number;
   /**
    * Photos whose row is in another upload, or was in this one before; `site` is its location name, and `removed` is set when
-   * an admin removed that upload. They keep that upload.
+   * an admin removed that upload, `shared` when it is a copy from a share link. They keep that upload.
    */
-  alreadySaved: { deploymentID: string; site: string; names: string[]; removed?: boolean }[];
+  alreadySaved: { deploymentID: string; site: string; names: string[]; removed?: boolean; shared?: boolean }[];
   /** Second copies of a photo on this card; the first copy is the one stored. */
   copies: string[];
   /** Files that didn't upload. A photo's copies share its reason. */
@@ -395,6 +396,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const siteOf = new Map(saved?.deployments.map((d) => [d.deploymentID, d.locationName || d.locationID || d.deploymentID]));
     // Only for what the Done screen says: the photos are saved whether or not this can be read.
     const removed = removedUploads(await readRemovals(session.bucket).catch(() => []));
+    const shared = new Set(saved?.deployments.filter(isShared).map((d) => d.deploymentID));
     const landed = new Map(saved?.media.map((m) => [m.mediaID, m.deploymentID]));
     const alreadySaved = new Map<string, string[]>();
     const copies: string[] = [];
@@ -407,7 +409,13 @@ export async function sendCard(job: Job): Promise<Outcome> {
     }
     return {
       total,
-      alreadySaved: [...alreadySaved].map(([id, names]) => ({ deploymentID: id, site: siteOf.get(id) ?? id, names, ...(removed.has(id) && { removed: true }) })),
+      alreadySaved: [...alreadySaved].map(([id, names]) => ({
+        deploymentID: id,
+        site: siteOf.get(id) ?? id,
+        names,
+        ...(removed.has(id) && { removed: true }),
+        ...(shared.has(id) && { shared: true }),
+      })),
       copies,
       failed,
       deploymentID,
