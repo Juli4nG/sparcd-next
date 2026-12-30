@@ -364,7 +364,10 @@ function NewSiteForm({ code, taken, onPick, onAdd }: { code: string; taken: Site
 
 function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onPick: (d: string) => void }) {
   const [other, setOther] = useState(date !== daysAgo(0) && date !== daysAgo(1) && date !== guess ? date : '');
-  const ok = /^\d{4}-\d{2}-\d{2}$/.test(other) && other <= daysAgo(0);
+  const [left, setLeft] = useState(false);
+  // A date field takes "26" as the year 0026. Typing 2026 passes through 0002 and 0020, so nothing is said until the field is left.
+  const early = !!other && other < '2000-01-01';
+  const ok = /^\d{4}-\d{2}-\d{2}$/.test(other) && !early && other <= daysAgo(0);
   const choice = (iso: string, label: string) => (
     <button onClick={() => onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
       <span>{label}</span>
@@ -386,13 +389,19 @@ function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onP
           value={other}
           max={daysAgo(0)}
           onChange={(e) => setOther(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && ok && onPick(other)}
+          onBlur={() => setLeft(true)}
+          onKeyDown={(e) => e.key === 'Enter' && (ok ? onPick(other) : setLeft(true))}
+          aria-invalid={left && early}
+          aria-describedby="other-day-problem"
           className={`h-12 px-3 border border-rule bg-panel text-body text-ink ${focusRing}`}
         />
         <button disabled={!ok} onClick={() => onPick(other)} className={bigPrimary}>
           Next
         </button>
       </div>
+      <p id="other-day-problem" role="alert" className="text-body text-warn">
+        {left && early && `Type all four digits of the year, such as ${daysAgo(0).slice(0, 4)}.`}
+      </p>
     </div>
   );
 }

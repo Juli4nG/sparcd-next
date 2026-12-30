@@ -14,6 +14,7 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * `noRange` uploads at a site with no area.
  * `neighbor` has photos at the site where `starter`'s upload has none yet, which `overseer`, an admin, sees.
  * `dropout` loses the connection.
+ * `dater` types the day of an upload.
  */
 export const PEOPLE = {
   tester: ['e2e', 'E2E Tester'],
@@ -40,6 +41,7 @@ export const PEOPLE = {
   starter: ['sta', 'Stan'],
   overseer: ['ove', 'Olive'],
   dropout: ['dro', 'Drew'],
+  dater: ['dot', 'Dot'],
   tagger: ['tam', 'Tam', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
   partner: ['pat', 'Pat', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
 } as const satisfies Record<string, readonly [string, string, Grant?]>;
