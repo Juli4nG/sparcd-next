@@ -44,7 +44,8 @@ export function speciesProblem(entries: Entry[], next: Species, index?: number):
   if (!next.name) return 'Give the species a name.';
   if (!next.scientificName) return 'Give the species a scientific name. Tags are stored under it.';
   if (before && next.scientificName !== before.scientificName) return SCIENTIFIC_STAYS;
-  if (next.name !== before?.name && others.some((s) => same(s.name, next.name))) return `${next.name} is already on the list.`;
+  const namesake = next.name !== before?.name && others.find((s) => same(s.name, next.name));
+  if (namesake) return namesake.expired ? `${namesake.name} is the name of an archived species. Rename that one first.` : `${next.name} is already on the list.`;
   const twin = next.scientificName !== before?.scientificName && others.find((s) => same(s.scientificName, next.scientificName));
   if (twin) return `${next.scientificName} is already on the list, as ${twin.name}.`;
   // Tags of these two types carry no name, so a second entry's would read as the first's.

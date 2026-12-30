@@ -134,3 +134,30 @@ test('a second species of type Unknown is refused, as its tags would read as the
   expect(await stored()).toEqual(before);
   await page.context().close();
 });
+
+test('a species archived to put another in its place says it still has the name, and gives it up once renamed', async ({ browser }) => {
+  const page = await openAs(browser, 'manager', 'species');
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: 'Save' });
+  await page.getByRole('button', { name: 'Archive Gila Monster' }).click();
+  await dialog.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const add = async () => {
+    await page.getByRole('button', { name: 'Add a species' }).click();
+    await dialog.getByLabel('Name', { exact: true }).fill('Gila Monster');
+    await dialog.getByLabel('Scientific name').fill('Heloderma suspectum cinctum');
+    await save.click();
+  };
+  await add();
+  await expect(dialog.getByRole('alert')).toHaveText('Gila Monster is the name of an archived species. Rename that one first.');
+  page.once('dialog', (d) => d.accept());
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Edit Gila Monster' }).click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Gila Monster (old)');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await add();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('species-row').filter({ hasText: 'Heloderma suspectum cinctum' })).toBeVisible();
+  await page.context().close();
+});

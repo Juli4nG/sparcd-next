@@ -58,6 +58,10 @@ describe('species', () => {
     expect(speciesProblem(entries, { ...bobcat, scientificName: 'Lynx lynx' }, 0)).toBe(SCIENTIFIC_STAYS);
   });
 
+  it('says when it is an archived species that has the name', () => {
+    expect(speciesProblem(setExpired(entries, 0, true), { ...puma, name: 'bobcat' })).toBe('Bobcat is the name of an archived species. Rename that one first.');
+  });
+
   it('expires a species and frees its key, and brings it back keyless with the rest kept', () => {
     const expired = setExpired(entries, 0, true);
     expect(expired[0]).toEqual({ name: 'Bobcat', scientificName: 'Lynx rufus ', keyBinding: null, note: 'kept', expired: true });
