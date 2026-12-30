@@ -681,8 +681,10 @@ The owner's bucket holds one drop box file per helper per share:
 - It holds the `observations.csv` header and the helper's current rows for
   that share's photos, with the share's deploymentIDs (`<share id>-<n>`).
 - The helper's Tagger rewrites the whole file after each save of their own
-  package. A failed write never fails that save, and the next one heals it.
-  Tabs of one browser take turns, and each reads the rows as it sends them.
+  package, and as they open the share again with tags in it. A failed write
+  never fails that save: it is tried once more half a minute later, and the
+  next save or opening heals it. Tabs of one browser take turns, and each
+  reads the rows as it sends them.
 - Only that helper writes it, and only while the share is live (GATE.md). It
   isn't a package resource.
 - The owner's Tagger reads the files of every share of an upload in

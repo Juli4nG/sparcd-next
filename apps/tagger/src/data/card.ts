@@ -304,7 +304,6 @@ export async function saveTags(
     about,
   );
   // Not awaited: the owner's copy never holds up or fails the helper's own save.
-  if (card.share)
-    void sendTags(session.bucket, session.code, card.share, (o) => o.deploymentID === card.deployment.deploymentID && media.has(o.mediaID));
+  if (card.share) void sendTags(session.bucket, session.code, card.share);
   return [...theirs];
 }

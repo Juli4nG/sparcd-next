@@ -4,7 +4,7 @@ import { loadConfig, type About, type Session, type Species } from '@sparcd/buck
 import { loadCard, loadSettings, type Card, type CardSummary } from './data/card';
 import { readHelpers, type Helper } from './data/helpers';
 import { loadLabCard, readQueue } from './data/lab';
-import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, useShareState } from './data/share';
+import { BROKEN_LINK, LinkGone, NothingToTag, loadShareCard, rememberLink, sendTags, useShareState } from './data/share';
 import { answered, saveEverything, unsavedEdits, useTagging } from './data/useTagging';
 import { deploymentLine, sharedLine, shortLine } from './cardLine';
 import { Home } from './Home';
@@ -237,6 +237,8 @@ function SharePage({ session, url, back }: { session: Session; url: string; back
         ([settings, card, keys]) => {
           rememberLink(card.share.id, url, card.share.by, session.code, card.photos.length);
           setState({ ...settings, card, keys });
+          // The last send may have failed, or stopped as the page closed, and someone who is done makes no other save.
+          if (card.tags.size) void sendTags(session.bucket, session.code, card.share);
         },
         (err) => setState(err instanceof LinkGone ? { refused: BROKEN_LINK } : err instanceof NothingToTag ? { refused: err.message } : 'failed'),
       );
