@@ -14,6 +14,21 @@ export async function storedTable(role: Role, file: 'media.csv' | 'observations.
   return lines.map((l) => Object.fromEntries(head.map((h, i) => [h, l[i]])));
 }
 
+/** Moves the time of an upload's first photo in media.csv, as `video-times.mjs` corrects one. Returns the new time. */
+export async function correctFirstTime(role: Role, upload: string): Promise<string> {
+  const { code, password } = person(role);
+  const aws = new AwsClient({ accessKeyId: code, secretAccessKey: password, service: 's3', region: 'us-east-1' });
+  const url = `${ORIGIN}/sparcd-next-${code}/media.csv`;
+  const text = await (await aws.fetch(url, { headers: { 'x-amz-content-sha256': EMPTY_SHA } })).text();
+  const was = (await storedTable(role, 'media.csv')).filter((m) => m.deploymentID === upload).map((m) => m.timestamp).sort()[0];
+  const now = was.replace('T06:', 'T05:');
+  const body = text.replaceAll(was, now);
+  const sha = createHash('sha256').update(body).digest('hex');
+  const res = await aws.fetch(url, { method: 'PUT', body, headers: { 'content-type': 'text/csv; charset=utf-8', 'x-amz-content-sha256': sha } });
+  if (!res.ok) throw new Error(`media.csv ${res.status}`);
+  return now;
+}
+
 /** The tags stored on one photo of an upload, by its place there: "Canis latrans 2, Puma concolor 1". */
 export async function storedTags(role: Role, upload: string, n: number): Promise<string> {
   const photos = (await storedTable(role, 'media.csv')).filter((m) => m.deploymentID === upload).sort((a, b) => a.timestamp.localeCompare(b.timestamp));

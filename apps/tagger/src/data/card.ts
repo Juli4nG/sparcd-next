@@ -261,6 +261,8 @@ export async function saveTags(
   // A shared photo the person has uploaded themselves since the link opened: its tags there are theirs, and stay.
   let theirs = new Set<string>();
   let saving = new Set<string>();
+  /** Each photo's time as stored now: a correction of video times may have moved it since this page read it. */
+  let takenAt = new Map<string, string>();
   const elsewhere = (stored: Media[]) => {
     const some = new Set(ids);
     return new Set(stored.filter((m) => some.has(m.mediaID) && m.deploymentID !== card.deployment.deploymentID).map((m) => m.mediaID));
@@ -278,6 +280,7 @@ export async function saveTags(
       const mine = ids.filter((id) => !theirs.has(id));
       const left = guard.check(tagsNow(observations, mine));
       saving = new Set(mine.filter((id) => !left.has(id)));
+      takenAt = new Map(merged.filter((m) => saving.has(m.mediaID)).map((m) => [m.mediaID, m.timestamp]));
       return applyFilePublic(merged, rows, merged.filter((m) => saving.has(m.mediaID) && isOwnRow(m)).map((m) => m.mediaID));
     },
   };
@@ -285,7 +288,17 @@ export async function saveTags(
     session.bucket,
     {
       ...rowChanges,
-      observations: (o) => replaceObservations(o, saving, rows.filter((r) => saving.has(r.mediaID))),
+      observations: (o) =>
+        replaceObservations(
+          o,
+          saving,
+          rows
+            .filter((r) => saving.has(r.mediaID))
+            .map((r) => {
+              const at = takenAt.get(r.mediaID) ?? r.eventStart;
+              return { ...r, eventStart: at, eventEnd: at };
+            }),
+        ),
       stored: () => guard.landed([...theirs]),
     },
     about,

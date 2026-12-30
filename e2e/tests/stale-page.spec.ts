@@ -2,7 +2,7 @@ import { rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { makeFolder } from './photos';
-import { storedTable, storedTags } from './stored';
+import { correctFirstTime, storedTable, storedTags } from './stored';
 import { photoShown, signIn, uploadFolder } from './tagging';
 
 // An upload left open in one tab or on one computer, and tagged in another since.
@@ -104,4 +104,13 @@ test('leaving right after tagging asks first, then goes on', async ({ browser })
   await asks(second).getByRole('button', { name: "Use this computer's" }).click();
   await expect(second.getByRole('link', { name: 'Tag photos' })).toBeVisible();
   expect(await tags(1)).toBe('Puma concolor 1');
+});
+
+test("a page left open while a photo's time was corrected saves its tag at the corrected time", async ({ browser }) => {
+  const { page, upload } = await start(browser, 65);
+  const time = await correctFirstTime(who, upload);
+  await page.keyboard.press('y');
+  await saved(page);
+  const rows = (await storedTable(who, 'observations.csv')).filter((o) => o.deploymentID === upload);
+  expect(rows.map((o) => [o.eventStart, o.eventEnd])).toEqual([[time, time]]);
 });
