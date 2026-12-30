@@ -7,6 +7,8 @@ import { signIn } from './tagging';
 let page: Page;
 /** One photo in a folder whose name says neither its site nor its date. */
 let dir: string;
+const question = (name: string) => page.getByRole('heading', { level: 1, name });
+const site = (name: string) => page.getByRole('list', { name: 'Sites' }).getByRole('button', { name });
 
 test.beforeEach(async ({ browser }) => {
   page = await (await browser.newContext()).newPage();
@@ -27,4 +29,15 @@ test('photos in a trash folder on the card are left out', async () => {
   cpSync(join(dir, 'IMG_0001.JPG'), join(dir, '.Trash-1000', 'files', 'IMG_0900.JPG'));
   await choose();
   await expect(page.getByTestId('found')).toHaveText('1 photo found');
+});
+
+test('a double-click answers only the question it was made on', async () => {
+  await choose();
+  await page.getByRole('button', { name: 'Next' }).dblclick({ delay: 50 });
+  await expect(question('Where was the camera?')).toBeVisible();
+  // The second click lands on Yesterday.
+  await site('Cholla Flat').dblclick({ delay: 50 });
+  await expect(question('When were these photos collected?')).toBeVisible();
+  await page.getByRole('button', { name: /^Yesterday/ }).click();
+  await expect(question('Anything to add?')).toBeVisible();
 });

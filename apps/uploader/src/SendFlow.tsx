@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { S3Error, deploymentId, parseLab, parseSites, readRemovals, readTable, removedUploads, type Lab, type Session, type Site } from '@sparcd/bucket';
 import { Message, PawTrail, TAG_URL, useOnline, bigPrimary, bigSecondary, focusRing, quietLink } from '@sparcd/auth-ui';
 import { cardLine, rangeOf } from './cardLine';
@@ -233,6 +233,9 @@ function Screen({ question, back, onBack, folder, bar, children }: { question: s
   );
 }
 
+/** A double-click's second click lands on the next question, and isn't an answer to it. A key press counts no clicks. */
+const firstClick = (e: MouseEvent) => e.detail < 2;
+
 function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own: Site[]; chosen?: Site; onPick: (s: Site) => void; onAdd?: () => void }) {
   const [query, setQuery] = useState('');
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -258,7 +261,7 @@ function SitePicker({ sites, own, chosen, onPick, onAdd }: { sites: Site[]; own:
         {shown.map((s) => (
           <li key={s.locationID} className="border-b border-ruleSoft last:border-b-0">
             <button
-              onClick={() => onPick(s)}
+              onClick={(e) => firstClick(e) && onPick(s)}
               className={`w-full min-h-14 px-4 py-2 flex items-center gap-3 text-left text-lead ${
                 s.locationID === chosen?.locationID ? 'bg-mark text-ink' : 'text-ink hover:bg-paperHover'
               } ${focusRing} -outline-offset-[3px]`}
@@ -369,7 +372,7 @@ function DatePicker({ date, guess, onPick }: { date: string; guess?: string; onP
   const early = !!other && other < '2000-01-01';
   const ok = /^\d{4}-\d{2}-\d{2}$/.test(other) && !early && other <= daysAgo(0);
   const choice = (iso: string, label: string) => (
-    <button onClick={() => onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
+    <button onClick={(e) => firstClick(e) && onPick(iso)} className={`${bigSecondary.replace('bg-panel ', iso === date ? 'bg-mark ' : 'bg-panel ').replace('h-12 ', 'min-h-12 py-1.5 ')} w-full justify-between`}>
       <span>{label}</span>
       <span className="text-body font-[400] text-inkSoft">{longDay(iso)}</span>
     </button>
