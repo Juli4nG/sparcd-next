@@ -93,3 +93,45 @@ test('Ctrl+Shift+Z, Redo elsewhere, does not undo another tag', async () => {
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 });
+
+const muted = () => page.locator('video').evaluate((v: HTMLVideoElement) => (v.muted = true));
+const playing = () => page.locator('video').evaluate((v: HTMLVideoElement) => !v.paused);
+
+test('Space plays the video after a click on Next photo after tagging, and does not turn that back on', async () => {
+  await page.getByTestId('strip').getByRole('button', { name: /^Video 3/ }).click();
+  await showing('Video 3 of 6');
+  await muted();
+  const box = page.getByRole('checkbox', { name: 'Next photo after tagging' });
+  await page.getByText('Next photo after tagging').click();
+  await expect(box).not.toBeChecked();
+  await page.keyboard.press(' ');
+  await expect.poll(playing).toBe(true);
+  await expect(box).not.toBeChecked();
+  // On a photo, or reached with Tab, Space turns it on and off as anywhere.
+  await page.getByTestId('strip').getByRole('button', { name: /^Photo 2/ }).click();
+  await showing('Photo 2 of 6');
+  await box.check();
+  await page.keyboard.press(' ');
+  await expect(box).not.toBeChecked();
+  await box.check();
+});
+
+test('Space on the last video of a finished upload plays it; Enter goes on to the next upload', async () => {
+  test.setTimeout(90_000);
+  await upload([['VID_0021.MP4', 4]], 20, 1);
+  await page.goto('/tag/');
+  await page.getByRole('link', { name: 'Tag photos' }).click();
+  await showing('Photo 1 of 2');
+  await page.keyboard.press('y');
+  await showing('Video 2 of 2');
+  await muted();
+  await page.keyboard.press('p');
+  const next = page.getByRole('button', { name: /^Next: Owl Canyon/ });
+  await expect(next).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect.poll(playing).toBe(true);
+  await expect(next).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/ of 6$/)).toBeVisible();
+});

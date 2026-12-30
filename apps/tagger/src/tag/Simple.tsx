@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { taggable, type Media, type Species } from '@sparcd/bucket';
 import { shortLine } from '../cardLine';
 import type { Card } from '../data/card';
@@ -76,6 +76,9 @@ export function SimpleTag(props: Props) {
   const keys = useKeys(useMemo(() => taggable(props.species), [props.species]), props.savedKeys);
   return <Screen {...props} keys={keys} />;
 }
+
+/** The button at `el`, or the checkbox: a click on its label focuses it. */
+const pressed = (el: Element) => el.closest('button') ?? el.closest('label')?.querySelector('input[type=checkbox]') ?? null;
 
 /** Ctrl+Z, but not with Shift: that is Redo elsewhere, which there is none of here. */
 const undoes = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
@@ -161,8 +164,11 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const railFirst = left && wide;
   const screen = useRef<HTMLDivElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
-  /** The button last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
+  /** The button or checkbox last pressed with a mouse or finger. It keeps focus, so Space or Enter would press it again. */
   const clicked = useRef<Element | null>(null);
+  /** The button to the next upload while it has the focus it was given, until Tab. */
+  const given = useRef<Element | null>(null);
+  const onNextShown = useCallback((el: HTMLButtonElement | null) => void (given.current = el), []);
   /** The open video's player; null on a photo, or on a video that can't play. */
   const player = useRef<VideoHandle>(null);
   const latest = useRef(tags);
@@ -314,7 +320,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     // Tab moves focus by keyboard wherever it goes next, so Space and Enter work on what it reaches.
-    if (e.key === 'Tab') clicked.current = null;
+    if (e.key === 'Tab') clicked.current = given.current = null;
     if (elsewhere(e)) return;
     if (grid) {
       if (e.key === 'Escape') {
@@ -328,14 +334,15 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
     }
     if (inField(e)) return;
     // Space meant to play a video would otherwise press the button clicked last: the next photo or a species, tagging
-    // the video unseen and moving past it. A button reached with Tab still takes Space and Enter.
+    // the video unseen and moving past it; or the button to the next upload, leaving this one and its Undo. A button
+    // reached with Tab still takes Space and Enter.
     const fromClick = e.target === document.body || (!!clicked.current && e.target === clicked.current);
-    if (e.key === ' ' && player.current && fromClick) {
+    if (e.key === ' ' && player.current && (fromClick || e.target === given.current)) {
       e.preventDefault();
       player.current.toggle();
       return;
     }
-    if ((e.key === ' ' || e.key === 'Enter') && fromClick && e.target !== document.body) {
+    if ((e.key === ' ' || e.key === 'Enter') && fromClick && e.target instanceof HTMLButtonElement) {
       e.preventDefault();
       return;
     }
@@ -468,7 +475,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
   );
 
   return (
-    <div ref={screen} onPointerDownCapture={(e) => (clicked.current = (e.target as Element).closest('button'))} className="h-full flex flex-col min-h-0">
+    <div ref={screen} onPointerDownCapture={(e) => (clicked.current = pressed(e.target as Element))} className="h-full flex flex-col min-h-0">
       {!bare && (
         <div className="shrink-0 h-12 flex items-center gap-3 px-4 sm:gap-4 sm:px-5 border-b border-rule bg-panel">
           <a href={back} aria-label="Back to uploads" title="Back to uploads" className={`${quietLink} shrink-0 max-sm:min-w-8 max-sm:no-underline`}>
@@ -603,7 +610,7 @@ function Screen({ species, card, title, phoneTitle, tagging, back, queue, helper
                 <div className="flex flex-col items-start gap-3 min-[900px]:pt-3">
                   <p className="text-body font-[600] text-ok">{shortLine(card.deployment)} is done.</p>
                   {/* Focus, so Enter goes on; it doesn't go on by itself, since Undo works only within this upload. */}
-                  <button autoFocus onClick={queue.onNext} className={bigPrimary}>
+                  <button ref={onNextShown} autoFocus onClick={queue.onNext} className={bigPrimary}>
                     Next: {queue.next} →
                   </button>
                 </div>
