@@ -42,7 +42,7 @@ function readsOf({ bucket, files }: Package): Reads {
   };
 }
 
-async function count(person: Package, species: Species[]): Promise<LoadedPerson> {
+async function count(person: Package, species: Species[], reader: string): Promise<LoadedPerson> {
   const { code, name, bucket, seesAll } = person;
   const reads = readsOf(person);
   // Only those who see a whole package read removals.json; the gate leaves removed uploads out of what others get.
@@ -50,7 +50,7 @@ async function count(person: Package, species: Species[]): Promise<LoadedPerson>
     { deployments: rowsOf(person, 'deployments'), media: rowsOf(person, 'media'), observations: rowsOf(person, 'observations') },
     removedUploads(await readRemovals(reads)),
   );
-  const helpers = await helperObservations(reads, rows.media, species, rows.observations, undefined, seesAll);
+  const helpers = await helperObservations(reads, rows.media, species, rows.observations, undefined, seesAll, reader);
   return { code, name, bucket, rows: countedRows(rows, helpers, seesAll) };
 }
 
@@ -60,7 +60,7 @@ export async function build(lists: Lists, old: OldData | null): Promise<Built> {
   const loaded: LoadedPerson[] = [];
   for (const person of lists.people) {
     try {
-      const p = await count(person, settings.species);
+      const p = await count(person, settings.species, lists.reader);
       if (p.rows.deployments.length) loaded.push(p);
     } catch {
       failed.push(person.name);
