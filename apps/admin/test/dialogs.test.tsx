@@ -154,7 +154,7 @@ describe('access another admin changed since', () => {
       stored = { ...stored, ...change, updatedAt: 'three' };
       return Response.json(stored);
     };
-    render(<People session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} />);
+    render(<People session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} onChange={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Access' }));
     stored = { ...stored, sites: ['south-mesa'], updatedAt: 'two' };
     fireEvent.click(kind('Tagger'));
@@ -181,7 +181,7 @@ describe('Add a person', () => {
       return Response.json({ password: 'maple-river-stone-cloud' });
     });
     render(
-      <PeopleView session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} people={[]} groups={groups} labTagging={false} failed={null} reload={async () => {}} />,
+      <PeopleView session={{ code: 'eve', gate } as unknown as Session} signOut={() => {}} people={[]} groups={groups} labTagging={false} failed={null} reload={async () => {}} onChange={() => {}} />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Add a person' }));
     for (const [k, label] of [['Volunteer', 'Also sees and tags these sites'], ['Tagger', 'Tags these sites'], ['Partner', 'Sees these sites']]) {

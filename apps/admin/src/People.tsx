@@ -37,7 +37,8 @@ export const readSiteGroups = (session: Session) => readParsed(session, 'sites.c
 export const readLabTagging = (session: Session) =>
   readParsed(session, 'lab.json', 'lab settings', (text) => text !== null && parseLab(text).labTagging === true);
 
-export function People({ session, signOut }: { session: Session; signOut: () => void }) {
+/** `onChange` hears that a person was added, renamed, paused or resumed. */
+export function People({ session, signOut, onChange }: { session: Session; signOut: () => void; onChange: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [groups, setGroups] = useState<SiteGroup[] | null>(null);
   const [labTagging, setLabTagging] = useState<boolean | null>(null);
@@ -63,11 +64,11 @@ export function People({ session, signOut }: { session: Session; signOut: () => 
     readLabTagging(session).then(setLabTagging, failed);
   }, [load, session]);
 
-  return <PeopleView session={session} signOut={signOut} people={people} groups={groups} labTagging={labTagging} failed={settingsFailed ?? failed} reload={load} />;
+  return <PeopleView session={session} signOut={signOut} people={people} groups={groups} labTagging={labTagging} failed={settingsFailed ?? failed} reload={load} onChange={onChange} />;
 }
 
 /** The page with what has loaded so far. Adding a person and changing access wait for the people, the lab's sites and lab.json. */
-export function PeopleView({ session, signOut, people, groups, labTagging, failed, reload }: {
+export function PeopleView({ session, signOut, people, groups, labTagging, failed, reload, onChange }: {
   session: Session;
   signOut: () => void;
   people: Person[] | null;
@@ -75,6 +76,7 @@ export function PeopleView({ session, signOut, people, groups, labTagging, faile
   labTagging: boolean | null;
   failed: string | null;
   reload: () => Promise<void>;
+  onChange: () => void;
 }) {
   const [open, setOpen] = useState<Open | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
@@ -84,6 +86,7 @@ export function PeopleView({ session, signOut, people, groups, labTagging, faile
 
   const change = async (code: string, fields: Parameters<typeof changePerson>[2]) => {
     await changePerson(session, code, fields);
+    if ('name' in fields || 'status' in fields) onChange();
     await reload();
   };
 
@@ -129,6 +132,7 @@ export function PeopleView({ session, signOut, people, groups, labTagging, faile
           groups={groups}
           onAdd={async (code, name, access) => {
             setShown({ code, name, password: await addPerson(session, code, name, access) });
+            onChange();
             void reload();
           }}
           onClose={close}

@@ -161,3 +161,31 @@ test('a species archived to put another in its place says it still has the name,
   await expect(page.getByTestId('species-row').filter({ hasText: 'Heloderma suspectum cinctum' })).toBeVisible();
   await page.context().close();
 });
+
+test('the Overview shows a person paused or renamed since it was read, and stays loaded after a change of access', async ({ browser }) => {
+  const page = await openAs(browser, 'manager', 'overview');
+  const dialog = page.getByRole('dialog');
+  let reads = 0;
+  page.on('request', (r) => r.url().endsWith('/-/lab') && reads++);
+  const change = async (button: string, yes: string, fill?: () => Promise<void>) => {
+    await page.getByRole('link', { name: 'People' }).click();
+    await row(page, 'dated').getByRole('button', { name: button, exact: true }).click();
+    await fill?.();
+    await dialog.getByRole('button', { name: yes, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('link', { name: 'Overview' }).click();
+  };
+  await expect(row(page, 'dated')).toContainText('Active');
+  reads = 0;
+  await change('Access', 'Save', () => dialog.getByRole('radio', { name: /^Tagger/ }).check());
+  await expect(row(page, 'dated')).toContainText('Active');
+  expect(reads).toBe(0);
+  await change('Pause', 'Pause');
+  await expect(row(page, 'dated')).toContainText('Paused');
+  expect(reads).toBe(1);
+  await change('Resume', 'Resume');
+  await expect(row(page, 'dated')).toContainText('Active');
+  await change('Rename', 'Save', () => dialog.getByLabel('Name', { exact: true }).fill('Dorothy'));
+  await expect(row(page, 'dated')).toContainText('Dorothy');
+  await page.context().close();
+});

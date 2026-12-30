@@ -77,9 +77,9 @@ function Tabs({ session, signOut }: { session: Session; signOut: () => void }) {
       )}
       {tab !== 'overview' && (
         <main key={tab} className="relative flex-1 min-h-0 overflow-y-auto">
-          {/* The Overview's totals count what was removed or brought back: it reads everything again when next shown. */}
+          {/* The Overview's totals count what was removed or brought back, and it lists who there is: it reads everything again when next shown. */}
           {tab === 'uploads' && <Uploads session={session} onChange={() => setSeen(false)} />}
-          {tab === 'people' && <People session={session} signOut={signOut} />}
+          {tab === 'people' && <People session={session} signOut={signOut} onChange={() => setSeen(false)} />}
           {tab === 'species' && <SpeciesList session={session} />}
           {tab === 'sites' && <Sites session={session} />}
           {tab === 'lab' && <LabSettings session={session} />}
