@@ -108,6 +108,14 @@ describe('the Access dialog', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it('refuses a year typed as two digits', async () => {
+    const onSave = open(person({}));
+    fireEvent.change(screen.getByLabelText('from'), { target: { value: '0026-11-17' } });
+    save();
+    expect(await screen.findByText(/^The first date isn't a full date\./)).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it('shows what the site list no longer has, to clear before saving', async () => {
     const onSave = open(person({ areas: ['Area 9'], sites: ['old-spring'] }));
     const gone = screen.getByRole('list', { name: 'Not in the site list' });

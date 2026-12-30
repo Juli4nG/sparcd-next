@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { Dialog, bigPrimary, bigSecondary, focusRing } from '@sparcd/auth-ui';
 import { isPersonCode, parseLab, type Session } from '@sparcd/bucket';
 import {
@@ -223,11 +223,19 @@ function PauseOrResume({ person: p, onChange, onClose }: { person: Person; onCha
 
 type Dates = Pick<Access, 'dataFrom' | 'dataTo'>;
 
-/** What stops access being saved: something given the site list no longer has, or dates that run backwards. */
-function accessProblem(given: Given, dates: Dates, groups: SiteGroup[]): string | null {
+type DateInputs = Record<keyof Dates, RefObject<HTMLInputElement>>;
+const useDateInputs = (): DateInputs => ({ dataFrom: useRef<HTMLInputElement>(null), dataTo: useRef<HTMLInputElement>(null) });
+/** No photo here is older. A year typed as 26 is the year 26. */
+const FIRST_DAY = '2000-01-01';
+
+/** What stops access being saved: something given the site list no longer has, a date that isn't one, or dates that run backwards. */
+function accessProblem(given: Given, dates: Dates, inputs: DateInputs, groups: SiteGroup[]): string | null {
   const gone = goneFrom(given, groups);
   const names = [...gone.areas, ...gone.sites];
   if (names.length) return `${names.join(', ')} ${names.length === 1 ? "isn't" : "aren't"} in the site list any more. Clear ${names.length === 1 ? 'it' : 'them'} to save.`;
+  // A date left half typed, or February 31, has no value, as an empty one has none, and may fire no event: only the input knows.
+  for (const [field, which] of [['dataFrom', 'first'], ['dataTo', 'last']] as const)
+    if (!inputs[field].current!.validity.valid) return `The ${which} date isn't a full date. Give its month, day and four-digit year, or clear all of it.`;
   if (dates.dataFrom && dates.dataTo && dates.dataFrom > dates.dataTo) return 'The first date is after the last one.';
   return null;
 }
@@ -238,11 +246,12 @@ function AddPerson({ people, groups, onAdd, onClose }: { people: Person[]; group
   const [kind, setKind] = useState<Kind>('volunteer');
   const [given, setGiven] = useState<Given>({ areas: [], sites: [] });
   const [dates, setDates] = useState<Dates>({ dataFrom: null, dataTo: null });
+  const inputs = useDateInputs();
   const problem = () => {
     if (!name.trim()) return 'Give the person a name.';
     if (people.some((p) => p.code === code)) return `${code} is already someone's login name.`;
     if (!isPersonCode(code)) return "A login name is 2 to 20 lowercase letters and digits and starts with a letter. It can't be settings, gate, admin or backups.";
-    return accessProblem(given, dates, groups);
+    return accessProblem(given, dates, inputs, groups);
   };
   return (
     <EditDialog
@@ -257,7 +266,7 @@ function AddPerson({ people, groups, onAdd, onClose }: { people: Person[]; group
       <TextField label="Login name" hint="Short and easy to type, such as ana. It can't be changed later." value={code} onText={(t) => setCode(t.trim().toLowerCase())} autoCapitalize="none" />
       <KindChoice kind={kind} onChange={setKind} />
       <SitePicker kind={kind} groups={groups} given={given} onChange={setGiven} />
-      <DateRange dates={dates} onChange={setDates} />
+      <DateRange dates={dates} inputs={inputs} onChange={setDates} />
     </EditDialog>
   );
 }
@@ -267,6 +276,7 @@ export function AccessDialog({ person: p, groups, onSave, onReload, onClose }: {
   const [kind, setKind] = useState(kindOf(p));
   const [given, setGiven] = useState<Given>({ areas: p.areas, sites: p.sites });
   const [dates, setDates] = useState<Dates>({ dataFrom: p.dataFrom, dataTo: p.dataTo });
+  const inputs = useDateInputs();
   const same = (a: string[], b: string[]) => a.join('\n') === b.join('\n');
   const dirty =
     kind !== kindOf(p) || !same(given.areas, p.areas) || !same(given.sites, p.sites) || dates.dataFrom !== p.dataFrom || dates.dataTo !== p.dataTo;
@@ -274,14 +284,14 @@ export function AccessDialog({ person: p, groups, onSave, onReload, onClose }: {
     <EditDialog
       title={`Access for ${p.name}`}
       dirty={dirty}
-      problem={() => accessProblem(given, dates, groups)}
+      problem={() => accessProblem(given, dates, inputs, groups)}
       onSave={() => onSave({ ...recordOf(kind), ...given, ...dates })}
       onReload={onReload}
       onClose={onClose}
     >
       <KindChoice kind={kind} onChange={setKind} />
       <SitePicker kind={kind} groups={groups} given={given} onChange={setGiven} />
-      <DateRange dates={dates} onChange={setDates} />
+      <DateRange dates={dates} inputs={inputs} onChange={setDates} />
     </EditDialog>
   );
 }
@@ -408,12 +418,12 @@ function AreaRow({ group: g, given, open, onOpen, onChange }: { group: SiteGroup
 }
 
 /** Photos taken from one day to another, both optional. */
-function DateRange({ dates, onChange }: { dates: Dates; onChange: (dates: Dates) => void }) {
+function DateRange({ dates, inputs, onChange }: { dates: Dates; inputs: DateInputs; onChange: (dates: Dates) => void }) {
   const id = useId();
   const day = (field: keyof Dates, label: string) => (
     <label className="flex flex-1 basis-44 items-center gap-2 text-body text-ink">
       {label}
-      <input type="date" value={dates[field] ?? ''} aria-describedby={`${id}-hint`} onChange={(e) => onChange({ ...dates, [field]: e.target.value || null })} className={inputClass} />
+      <input ref={inputs[field]} type="date" min={FIRST_DAY} value={dates[field] ?? ''} aria-describedby={`${id}-hint`} onChange={(e) => onChange({ ...dates, [field]: e.target.value || null })} className={inputClass} />
     </label>
   );
   return (
