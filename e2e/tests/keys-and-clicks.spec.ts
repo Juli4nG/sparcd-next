@@ -1,0 +1,70 @@
+import { rmSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { addVideoAt, makeFolder, type Folder } from './photos';
+import { signIn } from './tagging';
+
+// Clicks and keys one after the other, in uploads of photos and videos.
+test.describe.configure({ mode: 'serial' });
+
+let page: Page;
+const folders: Folder[] = [];
+
+async function upload(videos: [name: string, minute: number, second?: number][], daysAgo: number, photos: number): Promise<string> {
+  const folder = await makeFolder(page, 'owl-canyon', photos, daysAgo);
+  folders.push(folder);
+  for (const v of videos) addVideoAt(folder, ...v);
+  await page.goto('/upload/');
+  await page.goto('/upload/#send');
+  await page.locator('input[aria-label="Folder of photos"]').setInputFiles(folder.dir);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('list', { name: 'Sites' }).getByRole('button').first().click();
+  await page.getByRole('button', { name: /^From the folder name/ }).click();
+  await page.getByRole('button', { name: 'Finish' }).click();
+  await expect(page.getByTestId('saved')).toHaveText(/^All .* uploaded$/, { timeout: 60_000 });
+  return (await page.getByRole('link', { name: 'Tag them now' }).getAttribute('href'))!;
+}
+
+async function showing(name: string) {
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Photo' })).toHaveAttribute('data-shown', 'true');
+}
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(120_000);
+  page = await browser.newPage();
+  await page.context().route(/^https:\/\/arizona\.box\.com\//, (route) => route.abort());
+  await page.goto('/upload/');
+  await signIn(page, 'filmer');
+  await expect(page.getByRole('link', { name: 'Upload photos' })).toBeVisible();
+  // Photos at 06:00 and 06:03; two videos within the minute after the second make a burst of 2 to 4, and 5 and 6 stand alone.
+  const href = await upload([['VID_0011.MP4', 3, 20], ['VID_0012.MP4', 3, 40], ['VID_0013.MP4', 9], ['VID_0014.MP4', 12]], 30, 2);
+  await page.goto(href);
+  await showing('Photo 1 of 6');
+});
+
+test.afterAll(async () => {
+  await page?.close();
+  for (const f of folders) rmSync(dirname(f.dir), { recursive: true, force: true });
+});
+
+test('Shift+click after Select whole burst or Select all adds to it', async () => {
+  await page.getByRole('button', { name: 'All photos', exact: true }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  const tile = (n: number) => page.getByRole('list', { name: 'All photos' }).getByRole('button').nth(n - 1);
+  const chosen = () => page.getByRole('list', { name: 'All photos' }).getByRole('button').evaluateAll((els) => els.flatMap((e, i) => (e.getAttribute('aria-pressed') === 'true' ? [i + 1] : [])));
+  await tile(4).click();
+  await page.getByRole('button', { name: 'Select whole burst' }).click();
+  expect(await chosen()).toEqual([2, 3, 4]);
+  await tile(6).click({ modifiers: ['Shift'] });
+  expect(await chosen()).toEqual([2, 3, 4, 5, 6]);
+  // The range can still shrink, down to the burst.
+  await tile(5).click({ modifiers: ['Shift'] });
+  expect(await chosen()).toEqual([2, 3, 4, 5]);
+  await page.getByRole('button', { name: /^Select all/ }).click();
+  await tile(5).click({ modifiers: ['Shift'] });
+  expect(await chosen()).toEqual([1, 2, 3, 4, 5, 6]);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await showing('Photo 1 of 6');
+});
