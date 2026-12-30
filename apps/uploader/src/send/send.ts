@@ -198,6 +198,10 @@ export async function sendCard(job: Job): Promise<Outcome> {
   const shards = await openShards(session);
   const pool = createPool();
   job.signal.addEventListener('abort', pool.close);
+  /** How often the internet has gone during this run. */
+  let outages = 0;
+  const lost = () => void outages++;
+  window.addEventListener('offline', lost);
   const t0 = performance.now();
   try {
     const failed: Failure[] = [];
@@ -290,6 +294,8 @@ export async function sendCard(job: Job): Promise<Outcome> {
     const notTried: Photo[] = [];
     /** Uploads one photo, or says why it can't go while the rest still can. */
     const tryPhoto = async (photo: Photo, missing: (keyof PhotoKeys)[]): Promise<'stored' | Reason> => {
+      const online = navigator.onLine;
+      const before = outages;
       try {
         await putPhoto(shards, photo, missing, pool);
         return 'stored';
@@ -301,8 +307,9 @@ export async function sendCard(job: Job): Promise<Outcome> {
         if (unanswered(err) && (await isStored(photo)) === true) return 'stored';
         halted = true;
         // Otherwise starting the run again carries on sooner: before the answers are in, finishing would
-        // wait for them, and offline, uploading starts again by itself once the internet is back.
-        if (unanswered(err) && details && navigator.onLine) return 'connection';
+        // wait for them, and after an outage, uploading starts again by itself once the internet is back.
+        // It may be back already: the photo's tries and the look in storage can outlast the outage.
+        if (unanswered(err) && details && online && navigator.onLine && outages === before) return 'connection';
         throw new PhotoError(photo.path, err);
       }
     };
@@ -410,6 +417,7 @@ export async function sendCard(job: Job): Promise<Outcome> {
     };
   } finally {
     early = false;
+    window.removeEventListener('offline', lost);
     pool.close();
   }
 }
