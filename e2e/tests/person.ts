@@ -19,7 +19,8 @@ type Grant = { canUpload: false; areaAccess: 'tag' | 'view'; areas?: readonly st
  * `manager`, an admin, changes `dated`, and `relogger`, one too, makes herself a new password.
  * `twoPages` tags one upload from two tabs and two computers, and `hurried`
  * closes the page while it saves. `filmer` has uploads of photos and videos.
- * `sharer` shares uploads of different days with `sharee`. `dayOwner` uploads at the site `narrowed` tags, whose grant later gets dates.
+ * `sharer` shares uploads of different days with `sharee`. `humanOwner` uploads in the lab, where `finder` tags a photo
+ * Human and `nextHelper` tags the rest. `dayOwner` uploads at the site `narrowed` tags, whose grant later gets dates.
  */
 export const PEOPLE = {
   tester: ['e2e', 'E2E Tester'],
@@ -60,6 +61,9 @@ export const PEOPLE = {
   partner: ['pat', 'Pat', { canUpload: false, areaAccess: 'view', areas: ['East Range'] }],
   sharer: ['sia', 'Sia'],
   sharee: ['sam', 'Sam'],
+  humanOwner: ['hoa', 'Hoa'],
+  finder: ['fin', 'Fin'],
+  nextHelper: ['tes', 'Tess'],
   dayOwner: ['dov', 'Dov'],
   narrowed: ['nat', 'Nat', { canUpload: false, areaAccess: 'tag', sites: ['owl-canyon'] }],
 } as const satisfies Record<string, readonly [string, string, Grant?]>;

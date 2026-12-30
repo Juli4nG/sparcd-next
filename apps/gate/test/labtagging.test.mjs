@@ -120,6 +120,47 @@ describe('lab tagging reads', () => {
     assert.equal(await allowed('ben', 'HeadObject', 'deployments.csv'), false);
   });
 
+  test("media.csv marks a photo someone else tagged Human as not public, but not for them, the owner or an admin", async () => {
+    const F = 'f'.repeat(64);
+    const media = `${MEDIA}${row(F)}`;
+    const cals = `sparcd-next-ana/tags/${DEP}/cal.csv`;
+    const { store, ask, lab, clock, mediaReads } = setup({ 'sparcd-next-ana/media.csv': media, [cals]: `${TAGS_HEADER}c,${DEP},${F},animal\n` });
+    const read = async (who) => {
+      const verdict = await ask(who, 'GetObject', 'media.csv');
+      return verdict.rebuilt ? lab.answer(verdict, 'sparcd-next-ana', '') : verdict;
+    };
+    const tag = (type) => {
+      store[cals] = `${TAGS_HEADER}c,${DEP},${F},${type}\n`;
+      lab.forget('sparcd-next-ana', `tags/${DEP}/cal.csv`);
+    };
+    assert.deepEqual(await read('ben'), { allow: true });
+    tag('human');
+    const { body, etag } = await read('ben');
+    // Every row is there, so the upload still counts all its photos.
+    assert.equal(body, media.replace(row(F), row(F, { open: 'false' })));
+    assert.notEqual(etag, tagOf(media));
+    const reads = mediaReads();
+    assert.equal((await read('ben')).etag, etag);
+    assert.equal(mediaReads(), reads);
+    for (const who of ['ana', 'eve']) assert.deepEqual(await read(who), { allow: true }, who);
+    // Nothing the caller got can go back into the owner's bucket.
+    assert.equal((await ask('ben', 'PutObject', 'media.csv')).reason, NOT_YOURS);
+    store['sparcd-next-ana/media.csv'] = media + row('9'.repeat(64));
+    lab.forget('sparcd-next-ana', 'media.csv');
+    assert.match((await read('ben')).body, /^9{64},/m);
+    tag('animal');
+    // Ben's own Human tag leaves him the photo, to look at again and undo.
+    store[`sparcd-next-ana/tags/${DEP}/ben.csv`] = `${TAGS_HEADER}b,${DEP},${F},human\n`;
+    assert.deepEqual(await read('ben'), { allow: true });
+    // A tags file that can't be read may tag any photo of its upload.
+    store[cals] = 'x\n';
+    clock.t += 30_000;
+    assert.equal((await read('ben')).body.match(/true/g).length, 1);
+    store['sparcd-next-ana/media.csv'] = `${media}"x`;
+    lab.forget('sparcd-next-ana', 'media.csv');
+    assert.equal(await read('ben'), null);
+  });
+
   test('listings only inside tags/', async () => {
     const { allowed } = setup();
     const list = (prefix) => allowed('ben', 'ListObjectsV2', '', { query: prefix === null ? 'list-type=2' : `list-type=2&prefix=${encodeURIComponent(prefix)}` });

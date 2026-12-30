@@ -44,7 +44,8 @@ export async function readLabUploads(session: Session): Promise<LabUploads> {
         if (!u) continue;
         u.counts.files++;
         if (m.fileMediatype.startsWith('video/')) u.counts.videos++;
-        if (tagged.has(m.mediaID)) u.counts.tagged++;
+        // One a helper tagged Human comes as not public, without that tag (GATE.md, Lab tagging).
+        if (tagged.has(m.mediaID) || m.filePublic !== 'true') u.counts.tagged++;
         if (mine.has(m.mediaID)) u.mine++;
       }
       // An upload still being written has its deployment before any of its photos. An admin sees it with its count.

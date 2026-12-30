@@ -710,8 +710,9 @@ package.
 
 - The gate lets lab members read the owner's three tables and public photos
   (GATE.md), so nothing is copied: no share package, no signed links, and no
-  rows in the helper's own package. `media.csv` and `observations.csv` come as
-  stored. `deployments.csv` is rebuilt for them: positions rounded, and no
+  rows in the helper's own package. `observations.csv` comes as stored, and so
+  does `media.csv`, but for `filePublic=false` on the photos another helper
+  tagged Human. `deployments.csv` is rebuilt for them: positions rounded, and no
   `share:` rows. Another helper's tags file comes with only its rows on that
   upload's photos offered to the reader, and not at all with none; a
   helper's own comes as stored.

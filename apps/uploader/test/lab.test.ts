@@ -51,6 +51,12 @@ it("counts everyone's tags on each upload, and this person's apart", async () =>
   expect(failed).toEqual([]);
 });
 
+it('counts a photo a helper tagged Human, which the gate shows as not public, as tagged', async () => {
+  await savePackage(ana.bucket, { media: () => [a, b, { ...c, filePublic: 'false' }] }, { personName: 'Ana', lab });
+  const { uploads } = await readLabUploads(ben);
+  expect(uploads[0].counts).toEqual({ files: 3, videos: 0, tagged: 3 });
+});
+
 it('is empty when /-/lab lists nobody, after asking only that', async () => {
   ben = { ...ben, gate: async () => Response.json({ tagging: false, people: [] }) };
   const before = s3.current.requests.length;

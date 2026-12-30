@@ -219,6 +219,14 @@ A request that matches nothing below gets a 403 in S3 XML shape.
   - GetObject and HeadObject of exactly `media.csv` and `observations.csv`, of
     `tags/<deploymentID>/<code>.csv`, and of an authorized photo,
     header-signed or presigned for at most 7,200 s.
+    - `media.csv` and `observations.csv` come as stored, until a helper's
+      Human tag (below) withdraws a photo of that bucket from the caller. Then
+      `media.csv` is answered by the gate: every row, with `filePublic=false`
+      on the withdrawn photos, as on one the owner tagged Human, and the
+      gate's own ETag (as under Area access). It is built from a copy of the
+      stored file at most 30 s old, forgotten at once when the gate carries a
+      write of it. A `media.csv` over 64 MiB or that doesn't parse is then
+      refused. Admins always get the stored file.
     - Their own tags file comes as stored, with its ETag, which guards their
       next save. Someone else's is answered by the gate: its header and only
       its rows whose `deploymentID` is that upload's and whose `mediaID` is a
@@ -399,8 +407,8 @@ A request that matches nothing below gets a 403 in S3 XML shape.
     any of these: bringing the upload back shows it all.
   - Under lab tagging and area access, `deployments.csv` has no removed
     upload's row, and so area access offers none of its photos, tags files or
-    rows. Lab tagging still serves `media.csv` and `observations.csv` as
-    stored; the apps build an upload from its `deployments.csv` row, so a
+    rows. Lab tagging still serves its rows in `media.csv` and
+    `observations.csv`; the apps build an upload from its `deployments.csv` row, so a
     removed one shows nowhere. A `removals.json` over 1 MiB, or not
     `{ "events": [{ deploymentID, removed, by, at }] }`, could be hiding any
     upload: that owner's `deployments.csv` is then unusable to others, and a
